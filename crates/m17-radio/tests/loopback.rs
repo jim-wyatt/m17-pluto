@@ -199,6 +199,18 @@ fn a_new_transmission_interrupts_a_lost_one() {
     assert_eq!(events[split - 1], Event::End { timed_out: true });
 }
 
+/// m17-fme does this. It is one transmission, not two.
+#[test]
+fn a_repeated_lsf_is_one_transmission() {
+    let data = payloads(10, 9);
+    let mut symbols = tx::voice_symbols(&lsf(), &data).unwrap();
+    symbols.splice(192..192, m17_sys::lsf_frame(&lsf()));
+    let (mut modulator, mut iq) = (tx::Modulator::default(), Vec::new());
+    modulator.modulate(&symbols, &mut iq);
+    modulator.flush(&mut iq);
+    expect_exact(&receive(&iq, 4096), &data);
+}
+
 /// Two minutes of an empty channel must not produce a transmission.
 #[test]
 fn noise_alone_is_silent() {

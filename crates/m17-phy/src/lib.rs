@@ -4,6 +4,7 @@
 //! on how they are split into blocks. No I/O and no hardware access.
 
 pub mod filter;
+pub mod resample;
 pub mod rx;
 pub mod tx;
 

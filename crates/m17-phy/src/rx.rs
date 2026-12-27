@@ -83,6 +83,8 @@ pub struct Receiver {
     state: State,
     decoder: Decoder,
     lsf: Option<Lsf>,
+    /// Whether any frame followed the LSF.
+    started: bool,
     lich: [Option<[u8; 5]>; 6],
     /// Frame number the next frame should carry, without the end flag.
     expected: u16,
@@ -102,6 +104,7 @@ impl Default for Receiver {
             state: State::Search(0),
             decoder: Decoder::default(),
             lsf: None,
+            started: false,
             lich: [None; 6],
             expected: 0,
             previous_number: 0,
@@ -246,8 +249,13 @@ impl Receiver {
             if self.fit(at, Sync::Lsf).plausible() {
                 let start = self.peak(at, at + SPS - 1, Sync::Lsf);
                 if let Some(lsf) = self.try_lsf(start) {
-                    events.push(Event::End { timed_out: true });
-                    self.begin(start, lsf, events);
+                    if !self.started && self.lsf == Some(lsf) {
+                        // Some transmitters send the LSF twice.
+                        self.follow(start);
+                    } else {
+                        events.push(Event::End { timed_out: true });
+                        self.begin(start, lsf, events);
+                    }
                     return true;
                 }
             }
@@ -272,7 +280,13 @@ impl Receiver {
         self.lich = [None; 6];
         self.expected = 0;
         self.previous_number = 0x7FFF;
+        self.started = false;
         events.push(Event::Lsf(lsf));
+        self.follow(at);
+    }
+
+    /// Expect the first stream frame after the LSF at `at`.
+    fn follow(&mut self, at: usize) {
         self.state = State::Track {
             at: at + FRAME,
             confirmed: true,
@@ -318,6 +332,7 @@ impl Receiver {
     }
 
     fn deliver(&mut self, frame: StreamFrame, synced: bool, events: &mut Vec<Event>) {
+        self.started = true;
         events.push(Event::Frame { frame, synced });
         let Some((count, chunk)) = frame.lich.filter(|_| synced) else {
             return;
