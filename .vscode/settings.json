@@ -1,0 +1,15 @@
+{
+  "rust-analyzer.check.command": "clippy",
+  "rust-analyzer.cargo.targetDir": true,
+  "rust-analyzer.files.exclude": ["firmware", "recordings", "target"],
+  "[rust]": { "editor.formatOnSave": true },
+  "files.watcherExclude": {
+    "**/target/**": true,
+    "firmware/rt950pro/OpenRTX/**": true,
+    "firmware/rt950pro/build/**": true
+  },
+  "search.exclude": {
+    "**/target": true,
+    "firmware/rt950pro/OpenRTX": true
+  }
+}
