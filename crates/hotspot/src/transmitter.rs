@@ -10,7 +10,7 @@ use std::{
     io::{self, BufWriter, Write},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, Ordering::SeqCst},
         mpsc::{Receiver, Sender, SyncSender, channel, sync_channel},
     },
     thread::{self, JoinHandle},
@@ -143,7 +143,20 @@ impl Transmitter {
         let on_air = Arc::new(AtomicBool::new(false));
         let thread = thread::spawn({
             let on_air = on_air.clone();
-            move || work(&inbox, sink, limit, &on_air, &outbox)
+            move || {
+                let inbox = Inbox {
+                    orders: Some(inbox),
+                    on_air: &on_air,
+                    notes: &outbox,
+                };
+                work(
+                    inbox.orders.as_ref().unwrap(),
+                    sink,
+                    limit,
+                    &on_air,
+                    &outbox,
+                );
+            }
         });
         Transmitter {
             orders: Some(orders),
@@ -158,20 +171,20 @@ impl Transmitter {
     pub fn send(&self, order: Order) {
         let key = order == Order::Key;
         if key {
-            self.on_air.store(true, Relaxed);
+            self.on_air.store(true, SeqCst);
         }
         let sent = self
             .orders
             .as_ref()
             .is_some_and(|o| o.try_send(order).is_ok());
         if key && !sent {
-            self.on_air.store(false, Relaxed);
+            self.on_air.store(false, SeqCst);
         }
     }
 
     /// From `Key` until the sink has stopped.
     pub fn on_air(&self) -> bool {
-        self.on_air.load(Relaxed)
+        self.on_air.load(SeqCst)
     }
 
     /// What went wrong, for the log.
@@ -190,6 +203,25 @@ impl Drop for Transmitter {
     }
 }
 
+/// The thread's end of the queue. If the thread dies, an order it accepted just
+/// before must not look like a transmission that never ends.
+struct Inbox<'a> {
+    orders: Option<Receiver<Order>>,
+    on_air: &'a AtomicBool,
+    notes: &'a Sender<String>,
+}
+
+impl Drop for Inbox<'_> {
+    fn drop(&mut self) {
+        // In this order: from here on `send` notices by itself.
+        self.orders = None;
+        self.on_air.store(false, SeqCst);
+        if thread::panicking() {
+            let _ = self.notes.send("TX: crashed, and stays off".into());
+        }
+    }
+}
+
 /// Stops the sink however the transmission ends, a panic included.
 struct Keyed<'a> {
     sink: &'a mut dyn Sink,
@@ -202,7 +234,7 @@ impl Drop for Keyed<'_> {
         if let Err(e) = self.sink.stop() {
             let _ = self.notes.send(format!("TX: cannot stop: {e}"));
         }
-        self.on_air.store(false, Relaxed);
+        self.on_air.store(false, SeqCst);
     }
 }
 
@@ -369,15 +401,17 @@ mod tests {
 
     #[test]
     fn a_panic_still_stops_the_sink() {
-        let memory = Memory::default();
-        let t = Transmitter::with_limit(Box::new(Faulty(memory.clone())), LIMIT);
-        t.send(Order::Key);
-        t.send(Order::Symbols(m17_sys::preamble()));
-        wait(&t);
-        assert_eq!(memory.0.lock().unwrap().2, 1);
-        // And nothing hangs afterwards.
-        t.send(Order::Key);
-        assert!(!t.on_air());
+        // Often, because the second order has to meet the thread while it dies.
+        for _ in 0..200 {
+            let memory = Memory::default();
+            let t = Transmitter::with_limit(Box::new(Faulty(memory.clone())), LIMIT);
+            t.send(Order::Key);
+            t.send(Order::Symbols(m17_sys::preamble()));
+            wait(&t);
+            assert_eq!(memory.0.lock().unwrap().2, 1);
+            t.send(Order::Key);
+            wait(&t);
+        }
     }
 
     #[test]
