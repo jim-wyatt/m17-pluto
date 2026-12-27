@@ -145,7 +145,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     println!("listening on {:.4} MHz", options.signal_hz / 1e6);
 
     let mut receiver = Receiver::default();
-    let mut channel = filter::channel_filter();
+    let mut channel = filter::ChannelFilter::default();
     let mut totals: Option<Totals> = None;
     let mut mixer = Mixer::new(shift_hz, SAMPLE_RATE.into());
     let (mut iq, mut events) = (Vec::new(), Vec::new());

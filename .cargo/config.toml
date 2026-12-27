@@ -1,4 +1,4 @@
-# The Pluto and the PlutoSky R1: two Cortex-A9 cores.
+# The Pluto (one Cortex-A9 core in use) and the PlutoSky R1.
 [target.armv7-unknown-linux-gnueabihf]
 rustflags = ["-C", "target-cpu=cortex-a9"]
 

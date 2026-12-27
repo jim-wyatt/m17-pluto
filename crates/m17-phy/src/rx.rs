@@ -8,7 +8,7 @@
 //! plausible Viterbi metric, or by two stream frames in a row whose frame
 //! numbers follow on from each other.
 
-use crate::filter::{Fir, channel_filter};
+use crate::filter::{ChannelFilter, Fir};
 use crate::{BASEBAND_RATE, HZ_PER_UNIT, SPS};
 use m17_sys::{Decoder, FRAME_SYMBOLS, LSF_BYTES, Lsf, PAYLOAD_SYMBOLS, SYNC_SYMBOLS, StreamFrame};
 use num_complex::Complex32;
@@ -96,7 +96,7 @@ enum State {
 }
 
 pub struct Receiver {
-    channel: Fir<Complex32>,
+    channel: ChannelFilter,
     previous: Complex32,
     matched: Fir<f32>,
     baseband: Vec<f32>,
@@ -117,7 +117,7 @@ impl Default for Receiver {
         let scale = (SPS as f32).sqrt().recip();
         let taps = m17_sys::rrc_taps_48k().iter().map(|h| h * scale).collect();
         Receiver {
-            channel: channel_filter(),
+            channel: ChannelFilter::default(),
             previous: Complex32::default(),
             matched: Fir::new(taps, 1),
             baseband: Vec::new(),

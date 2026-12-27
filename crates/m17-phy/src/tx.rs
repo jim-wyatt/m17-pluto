@@ -1,10 +1,10 @@
 //! Transmitter: symbols to IQ.
 
-use crate::filter::{Fir, lowpass};
+use crate::filter::{Interpolator, lowpass};
+use crate::mixer::{circle, phasor};
 use crate::{BASEBAND_RATE, HZ_PER_UNIT, IQ_RATE, RATE_RATIO, SPS};
 use m17_sys::{Error, Lsf};
 use num_complex::Complex32;
-use std::f32::consts::PI;
 
 /// Symbols of a complete voice transmission: preamble, LSF, one stream frame
 /// per payload and the end-of-transmission marker.
@@ -23,9 +23,11 @@ pub fn voice_symbols(lsf: &Lsf, payloads: &[[u8; 16]]) -> Result<Vec<i8>, Error>
 
 /// Continuous-phase 4FSK modulator with unit-amplitude output at `IQ_RATE`.
 pub struct Modulator {
-    shape: Fir<f32>,
-    interpolate: Fir<f32>,
-    phase: f32,
+    shape: Interpolator,
+    interpolate: Interpolator,
+    circle: &'static [Complex32],
+    /// 2^32 is a whole turn.
+    phase: u32,
 }
 
 impl Default for Modulator {
@@ -34,32 +36,30 @@ impl Default for Modulator {
         // SPS, another sqrt(SPS) makes the matched-filter output equal the
         // transmitted symbol.
         let gain = (SPS as f32).sqrt();
-        let shape = m17_sys::rrc_taps_48k().iter().map(|h| h * gain).collect();
-        let interpolate = lowpass(97, 0.5 * BASEBAND_RATE / IQ_RATE)
+        let shape: Vec<f32> = m17_sys::rrc_taps_48k().iter().map(|h| h * gain).collect();
+        let interpolate: Vec<f32> = lowpass(97, 0.5 * BASEBAND_RATE / IQ_RATE)
             .iter()
             .map(|h| h * RATE_RATIO as f32)
             .collect();
         Modulator {
-            shape: Fir::new(shape, 1),
-            interpolate: Fir::new(interpolate, 1),
-            phase: 0.0,
+            shape: Interpolator::new(&shape, SPS),
+            interpolate: Interpolator::new(&interpolate, RATE_RATIO),
+            circle: circle(),
+            phase: 0,
         }
     }
 }
 
 impl Modulator {
     pub fn modulate(&mut self, symbols: &[i8], out: &mut Vec<Complex32>) {
+        const STEP: f32 = (HZ_PER_UNIT as f64 / IQ_RATE as f64 * 4_294_967_296.0) as f32;
         out.reserve(symbols.len() * SPS * RATE_RATIO);
         for &symbol in symbols {
-            for i in 0..SPS {
-                let impulse = if i == 0 { f32::from(symbol) } else { 0.0 };
-                let shaped = self.shape.push(impulse).unwrap();
-                for j in 0..RATE_RATIO {
-                    let x = if j == 0 { shaped } else { 0.0 };
-                    let units = self.interpolate.push(x).unwrap();
-                    self.phase += 2.0 * PI * HZ_PER_UNIT / IQ_RATE * units;
-                    self.phase = self.phase.rem_euclid(2.0 * PI);
-                    out.push(Complex32::from_polar(1.0, self.phase));
+            for shaped in self.shape.push(f32::from(symbol)) {
+                for units in self.interpolate.push(shaped) {
+                    let step = (units * STEP) as i32;
+                    self.phase = self.phase.wrapping_add_signed(step);
+                    out.push(phasor(self.circle, self.phase));
                 }
             }
         }
@@ -74,6 +74,7 @@ impl Modulator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::f32::consts::PI;
 
     /// The calibration rule in M17_spec 2.2.0: repeating +3 +3 -3 -3 gives a
     /// 1.2 kHz tone of 2400*sqrt(2) Hz peak deviation, and +1 +1 -1 -1 a third.

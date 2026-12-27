@@ -62,19 +62,105 @@ where
         self.phase = 0;
         // Every filter here is symmetric, so tap order does not matter.
         let window = &self.line[self.pos..self.pos + n];
-        Some(
-            window
-                .iter()
-                .zip(&self.taps)
-                .fold(T::default(), |acc, (&s, &h)| acc + s * h),
-        )
+        Some(dot(window, &self.taps))
+    }
+}
+
+/// Sum of products. Four sums side by side, because a processor can start an
+/// addition long before the one before it is finished.
+#[inline]
+fn dot<T>(x: &[T], h: &[f32]) -> T
+where
+    T: Copy + Default + Add<Output = T> + Mul<f32, Output = T>,
+{
+    let (x4, x_rest) = x.as_chunks::<4>();
+    let (h4, h_rest) = h.as_chunks::<4>();
+    let mut sums = [T::default(); 4];
+    for (x, h) in x4.iter().zip(h4) {
+        for i in 0..4 {
+            sums[i] = sums[i] + x[i] * h[i];
+        }
+    }
+    let rest = x_rest
+        .iter()
+        .zip(h_rest)
+        .fold(T::default(), |acc, (&x, &h)| acc + x * h);
+    (sums[0] + sums[1]) + (sums[2] + sums[3]) + rest
+}
+
+/// Raises the sample rate by a whole factor. The same as a `Fir` fed with
+/// zeros between the samples, but without the multiplications by zero.
+pub struct Interpolator {
+    /// The taps each of the outputs per input uses.
+    phases: Vec<Vec<f32>>,
+    line: Vec<f32>,
+    pos: usize,
+}
+
+impl Interpolator {
+    pub fn new(taps: &[f32], factor: usize) -> Self {
+        assert!(!taps.is_empty() && factor > 0);
+        let length = taps.len().div_ceil(factor);
+        let phases = (0..factor)
+            .map(|phase| {
+                // Oldest sample first, like the delay line.
+                (0..length)
+                    .rev()
+                    .map(|n| taps.get(n * factor + phase).copied().unwrap_or(0.0))
+                    .collect()
+            })
+            .collect();
+        Interpolator {
+            phases,
+            line: vec![0.0; length * 2],
+            pos: 0,
+        }
+    }
+
+    pub fn push(&mut self, x: f32) -> impl Iterator<Item = f32> {
+        let n = self.line.len() / 2;
+        self.line[self.pos] = x;
+        self.line[self.pos + n] = x;
+        self.pos = (self.pos + 1) % n;
+        let window = &self.line[self.pos..self.pos + n];
+        self.phases.iter().map(move |taps| dot(window, taps))
     }
 }
 
 /// Channel filter: 384 kS/s IQ down to 48 kS/s. The passband leaves room for
 /// the signal plus the 1 kHz carrier error the specification allows.
-pub fn channel_filter() -> Fir<Complex32> {
-    Fir::new(lowpass(385, 6_500.0 / crate::IQ_RATE), crate::RATE_RATIO)
+///
+/// The first stage only removes what would fold onto the channel at 96 kS/s.
+/// The second makes the channel, with a quarter of the taps it would need at
+/// 384 kS/s.
+pub struct ChannelFilter {
+    first: Fir<Complex32>,
+    second: Fir<Complex32>,
+}
+
+impl Default for ChannelFilter {
+    fn default() -> Self {
+        let (first, second) = channel_taps();
+        ChannelFilter {
+            first: Fir::new(first, 4),
+            second: Fir::new(second, 2),
+        }
+    }
+}
+
+impl ChannelFilter {
+    #[inline]
+    pub fn push(&mut self, z: Complex32) -> Option<Complex32> {
+        self.first.push(z).and_then(|z| self.second.push(z))
+    }
+}
+
+fn channel_taps() -> (Vec<f32>, Vec<f32>) {
+    let rate = crate::IQ_RATE;
+    (
+        lowpass(28, 48_000.0 / rate),
+        lowpass(96, 6_500.0 / (rate / 4.0)),
+    )
 }
 
 #[cfg(test)]
@@ -93,10 +179,29 @@ mod tests {
 
     #[test]
     fn channel_filter_passes_signal_and_rejects_neighbour() {
-        let h = lowpass(385, 6_500.0 / crate::IQ_RATE);
-        assert!(gain_db(&h, 3_500.0, crate::IQ_RATE).abs() < 0.2);
-        for f in [12_500.0, 25_000.0, 48_000.0, 96_000.0] {
-            assert!(gain_db(&h, f, crate::IQ_RATE) < -65.0, "{f} Hz");
+        let (first, second) = channel_taps();
+        // The second stage repeats every 96 kHz, which is what folds.
+        let gain =
+            |f| gain_db(&first, f, crate::IQ_RATE) + gain_db(&second, f, crate::IQ_RATE / 4.0);
+        for f in (0..=3_500).step_by(100) {
+            assert!(gain(f as f32).abs() < 0.2, "{f} Hz");
+        }
+        for f in (12_500..=192_000).step_by(100) {
+            assert!(gain(f as f32) < -65.0, "{f} Hz: {}", gain(f as f32));
+        }
+    }
+
+    #[test]
+    fn interpolator_equals_a_filter_fed_with_zeros() {
+        let taps: Vec<f32> = (0..23).map(|n| (n * n % 17) as f32 - 5.0).collect();
+        let reversed = taps.iter().rev().copied().collect();
+        let (mut fast, mut slow) = (Interpolator::new(&taps, 5), Fir::new(reversed, 1));
+        for n in 0..50 {
+            let x = (n * 7 % 13) as f32;
+            let want: Vec<_> = (0..5)
+                .map(|i| slow.push(if i == 0 { x } else { 0.0 }).unwrap())
+                .collect();
+            assert_eq!(fast.push(x).collect::<Vec<_>>(), want);
         }
     }
 
