@@ -40,7 +40,7 @@ fn run(snr_db: f64, frequency_error_hz: f64, clock_error_ppm: f64, seed: u64) ->
 
     let (mut good, mut wrong) = (vec![false; FRAMES], 0);
     for event in &events {
-        if let Event::Frame { frame, synced } = event {
+        if let Event::Frame { frame, synced, .. } = event {
             let i = usize::from(frame.frame_number & 0x7FFF);
             if data.get(i) == Some(&frame.payload) {
                 good[i] = true;

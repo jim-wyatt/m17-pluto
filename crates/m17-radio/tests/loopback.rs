@@ -42,7 +42,7 @@ fn expect_exact(events: &[Event], data: &[[u8; 16]]) {
     assert_eq!(events.len(), data.len() + 2);
     assert_eq!(events[0], Event::Lsf(lsf()));
     for (i, want) in data.iter().enumerate() {
-        let Event::Frame { frame, synced } = &events[i + 1] else {
+        let Event::Frame { frame, synced, .. } = &events[i + 1] else {
             panic!("event {i}: {:?}", events[i + 1]);
         };
         let last = if i + 1 == data.len() { 0x8000 } else { 0 };
@@ -159,7 +159,7 @@ fn a_fade_is_bridged_and_a_lost_signal_times_out() {
     let good = events
         .iter()
         .filter(|e| {
-            matches!(e, Event::Frame { frame, synced: true }
+            matches!(e, Event::Frame { frame, synced: true, .. }
             if data.get(usize::from(frame.frame_number & 0x7FFF)) == Some(&frame.payload))
         })
         .count();

@@ -41,10 +41,30 @@ pub enum Event {
     Lsf(Lsf),
     /// A stream frame. `synced` is false if its sync word was missed and the
     /// timing was carried over, in which case the contents are doubtful.
-    Frame { frame: StreamFrame, synced: bool },
+    Frame {
+        frame: StreamFrame,
+        synced: bool,
+        signal: Signal,
+    },
     /// The transmission ended. `timed_out` means no end marker was seen.
     End { timed_out: bool },
 }
+
+/// What a frame's symbols say about the transmitter and the receiver's tuning.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Signal {
+    /// Carrier frequency error.
+    pub offset_hz: f32,
+    /// Deviation of the outer symbols, nominally 2400 Hz.
+    pub deviation_hz: f32,
+}
+
+/// Viterbi metric above which a frame probably has errors left in it.
+///
+/// Stream frames carry no checksum, so this is an estimate. In simulation at
+/// 7 dB SNR about 1% of good frames are above it, and a third of bad ones are
+/// below it.
+pub const DOUBTFUL_METRIC: u32 = 33 * BIT_ERROR;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Sync {
@@ -71,7 +91,7 @@ enum State {
         at: usize,
         confirmed: bool,
         missed: u32,
-        last: Option<StreamFrame>,
+        last: Option<(StreamFrame, Signal)>,
     },
 }
 
@@ -186,7 +206,7 @@ impl Receiver {
         nominal: usize,
         confirmed: bool,
         missed: u32,
-        last: Option<StreamFrame>,
+        last: Option<(StreamFrame, Signal)>,
         events: &mut Vec<Event>,
     ) -> bool {
         if nominal + TRACK_WINDOW + FRAME_SPAN > self.baseband.len() {
@@ -210,11 +230,11 @@ impl Receiver {
             let frame = self.decode_stream(best, fit);
             match last {
                 Some(first)
-                    if first.frame_number.wrapping_add(1) == frame.frame_number & 0x7FFF =>
+                    if first.0.frame_number.wrapping_add(1) == frame.0.frame_number & 0x7FFF =>
                 {
                     self.lsf = None;
                     self.lich = [None; 6];
-                    self.expected = frame.frame_number & 0x7FFF;
+                    self.expected = frame.0.frame_number & 0x7FFF;
                     self.deliver(first, true, events);
                     self.advance(best, frame, true, 0, events);
                 }
@@ -299,12 +319,12 @@ impl Receiver {
     fn advance(
         &mut self,
         at: usize,
-        frame: StreamFrame,
+        (frame, signal): (StreamFrame, Signal),
         synced: bool,
         missed: u32,
         events: &mut Vec<Event>,
     ) {
-        self.deliver(frame, synced, events);
+        self.deliver((frame, signal), synced, events);
         // In a damaged frame the end flag is as likely as not to be set, so
         // believe it only if the rest of the frame number makes sense.
         let number = frame.frame_number & 0x7FFF;
@@ -331,9 +351,18 @@ impl Receiver {
         self.state = State::Search(resume);
     }
 
-    fn deliver(&mut self, frame: StreamFrame, synced: bool, events: &mut Vec<Event>) {
+    fn deliver(
+        &mut self,
+        (frame, signal): (StreamFrame, Signal),
+        synced: bool,
+        events: &mut Vec<Event>,
+    ) {
         self.started = true;
-        events.push(Event::Frame { frame, synced });
+        events.push(Event::Frame {
+            frame,
+            synced,
+            signal,
+        });
         let Some((count, chunk)) = frame.lich.filter(|_| synced) else {
             return;
         };
@@ -361,21 +390,21 @@ impl Receiver {
     }
 
     fn try_lsf(&mut self, at: usize) -> Option<Lsf> {
-        let symbols = self.symbols(at, self.fit(at, Sync::Lsf));
+        let (symbols, _) = self.symbols(at, self.fit(at, Sync::Lsf));
         let (lsf, metric) = self.decoder.lsf(&symbols);
         (lsf.crc_ok() && metric <= MAX_LSF_METRIC).then_some(lsf)
     }
 
-    fn decode_stream(&mut self, at: usize, fit: Fit) -> StreamFrame {
-        let symbols = self.symbols(at, fit);
-        self.decoder.stream(&symbols)
+    fn decode_stream(&mut self, at: usize, fit: Fit) -> (StreamFrame, Signal) {
+        let (symbols, signal) = self.symbols(at, fit);
+        (self.decoder.stream(&symbols), signal)
     }
 
     /// Payload symbols of the frame at `at`, normalised to -3, -1, +1, +3.
     ///
     /// Eight sync symbols give a noisy first estimate of deviation and carrier
     /// error, so it is refined against the nearest ideal symbols.
-    fn symbols(&self, at: usize, fit: Fit) -> [f32; PAYLOAD_SYMBOLS] {
+    fn symbols(&self, at: usize, fit: Fit) -> ([f32; PAYLOAD_SYMBOLS], Signal) {
         let raw: [f32; PAYLOAD_SYMBOLS] =
             std::array::from_fn(|i| self.baseband[at + (SYNC_SYMBOLS + i) * SPS]);
         let mut gain = fit.gain.clamp(0.7, 1.4);
@@ -391,7 +420,11 @@ impl Receiver {
             }
             (gain, offset) = (refined.gain, refined.offset);
         }
-        raw.map(|x| (x - offset) / gain)
+        let signal = Signal {
+            offset_hz: offset * HZ_PER_UNIT,
+            deviation_hz: 3.0 * gain * HZ_PER_UNIT,
+        };
+        (raw.map(|x| (x - offset) / gain), signal)
     }
 
     fn fit(&self, at: usize, sync: Sync) -> Fit {

@@ -28,6 +28,7 @@ fn expect_exact(iq: &[Complex32]) {
         let Event::Frame {
             frame,
             synced: true,
+            ..
         } = event
         else {
             panic!("frame {i}: {event:?}");

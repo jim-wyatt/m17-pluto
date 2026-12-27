@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     lsf.dst(),
                     lsf.type_field()
                 ),
-                Event::Frame { frame, synced } => {
+                Event::Frame { frame, synced, .. } => {
                     frames += 1;
                     unsynced += u32::from(!synced);
                     metric += u64::from(frame.metric);
