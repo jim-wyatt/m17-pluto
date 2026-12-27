@@ -1,0 +1,448 @@
+//! Receiver: IQ to frames.
+//!
+//! IQ -> channel filter and /8 -> FM discriminator -> RRC -> sync search ->
+//! symbol normalisation -> libm17 soft decoder.
+//!
+//! Noise alone produces sync patterns all the time, so nothing is reported
+//! until a transmission is confirmed: either by an LSF with a valid CRC and a
+//! plausible Viterbi metric, or by two stream frames in a row whose frame
+//! numbers follow on from each other.
+
+use crate::filter::{Fir, channel_filter};
+use crate::{BASEBAND_RATE, HZ_PER_UNIT, SPS};
+use m17_sys::{Decoder, FRAME_SYMBOLS, LSF_BYTES, Lsf, PAYLOAD_SYMBOLS, SYNC_SYMBOLS, StreamFrame};
+use num_complex::Complex32;
+use std::f32::consts::PI;
+
+const FRAME: usize = FRAME_SYMBOLS * SPS;
+/// Distance from the first to the last symbol of a sync word.
+const SYNC_SPAN: usize = (SYNC_SYMBOLS - 1) * SPS;
+/// Samples needed from the start of a frame to decode it.
+const FRAME_SPAN: usize = (FRAME_SYMBOLS - 1) * SPS + 1;
+
+/// Correlation needed to consider a sync word found while searching.
+const SEARCH_THRESHOLD: f32 = 0.85;
+/// Correlation needed at a position where a sync word is expected.
+const TRACK_THRESHOLD: f32 = 0.7;
+/// How far the expected position may move per frame, in samples.
+const TRACK_WINDOW: usize = 2;
+/// Stream timeout from M17_spec 2.2.0: six frame periods without a sync word.
+const MAX_MISSED: u32 = 6;
+/// Viterbi metric per corrected bit.
+const BIT_ERROR: u32 = 0xFFFF;
+/// The CRC is only 16 bits, and noise offers it many candidates per second.
+/// Real LSFs that pass the CRC need far fewer corrections than this.
+const MAX_LSF_METRIC: u32 = 45 * BIT_ERROR;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// Link setup data, from an LSF or rebuilt from LICH chunks. Sent again
+    /// only when it changes.
+    Lsf(Lsf),
+    /// A stream frame. `synced` is false if its sync word was missed and the
+    /// timing was carried over, in which case the contents are doubtful.
+    Frame { frame: StreamFrame, synced: bool },
+    /// The transmission ended. `timed_out` means no end marker was seen.
+    End { timed_out: bool },
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Sync {
+    Lsf,
+    Stream,
+    Eot,
+}
+
+/// Straight-line fit of received samples to a known sync word.
+#[derive(Clone, Copy)]
+struct Fit {
+    /// Normalised correlation, 1.0 for a perfect match.
+    rho: f32,
+    gain: f32,
+    offset: f32,
+}
+
+#[derive(Clone, Copy)]
+enum State {
+    /// Looking for a sync word at this buffer index.
+    Search(usize),
+    /// Expecting a frame that starts at `at`.
+    Track {
+        at: usize,
+        confirmed: bool,
+        missed: u32,
+        last: Option<StreamFrame>,
+    },
+}
+
+pub struct Receiver {
+    channel: Fir<Complex32>,
+    previous: Complex32,
+    matched: Fir<f32>,
+    baseband: Vec<f32>,
+    state: State,
+    decoder: Decoder,
+    lsf: Option<Lsf>,
+    lich: [Option<[u8; 5]>; 6],
+    /// Frame number the next frame should carry, without the end flag.
+    expected: u16,
+    /// Number the last frame did carry, right or wrong.
+    previous_number: u16,
+}
+
+impl Default for Receiver {
+    fn default() -> Self {
+        let scale = (SPS as f32).sqrt().recip();
+        let taps = m17_sys::rrc_taps_48k().iter().map(|h| h * scale).collect();
+        Receiver {
+            channel: channel_filter(),
+            previous: Complex32::default(),
+            matched: Fir::new(taps, 1),
+            baseband: Vec::new(),
+            state: State::Search(0),
+            decoder: Decoder::default(),
+            lsf: None,
+            lich: [None; 6],
+            expected: 0,
+            previous_number: 0,
+        }
+    }
+}
+
+impl Receiver {
+    /// Process IQ at `IQ_RATE`, appending whatever was received to `events`.
+    pub fn process(&mut self, iq: &[Complex32], events: &mut Vec<Event>) {
+        for &z in iq {
+            // A non-finite sample would poison the filters for good.
+            let z = if z.is_finite() {
+                z
+            } else {
+                Complex32::default()
+            };
+            if let Some(z) = self.channel.push(z) {
+                let turn = (z * self.previous.conj()).arg() / (2.0 * PI);
+                self.previous = z;
+                let units = turn * BASEBAND_RATE / HZ_PER_UNIT;
+                let units = if units.is_finite() { units } else { 0.0 };
+                self.baseband.extend(self.matched.push(units));
+            }
+        }
+        while self.step(events) {}
+        self.trim();
+    }
+
+    /// Advance the state machine. Returns false when it needs more samples.
+    fn step(&mut self, events: &mut Vec<Event>) -> bool {
+        match self.state {
+            State::Search(from) => self.search(from, events),
+            State::Track {
+                at,
+                confirmed,
+                missed,
+                last,
+            } => self.track(at, confirmed, missed, last, events),
+        }
+    }
+
+    fn search(&mut self, from: usize, events: &mut Vec<Event>) -> bool {
+        let mut at = from;
+        // Leave room to look one symbol ahead for the correlation peak, and
+        // for the whole frame.
+        while at + SPS + FRAME_SPAN <= self.baseband.len() {
+            for sync in [Sync::Lsf, Sync::Stream] {
+                if !self.fit(at, sync).plausible() {
+                    continue;
+                }
+                let best = self.peak(at, at + SPS - 1, sync);
+                match sync {
+                    Sync::Lsf => {
+                        if let Some(lsf) = self.try_lsf(best) {
+                            self.begin(best, lsf, events);
+                            return true;
+                        }
+                    }
+                    _ => {
+                        self.state = State::Track {
+                            at: best,
+                            confirmed: false,
+                            missed: 0,
+                            last: None,
+                        };
+                        return true;
+                    }
+                }
+            }
+            at += 1;
+        }
+        self.state = State::Search(at);
+        false
+    }
+
+    fn track(
+        &mut self,
+        nominal: usize,
+        confirmed: bool,
+        missed: u32,
+        last: Option<StreamFrame>,
+        events: &mut Vec<Event>,
+    ) -> bool {
+        if nominal + TRACK_WINDOW + FRAME_SPAN > self.baseband.len() {
+            return false;
+        }
+        let (lo, hi) = (nominal.saturating_sub(TRACK_WINDOW), nominal + TRACK_WINDOW);
+        let best = self.peak(lo, hi, Sync::Stream);
+        let fit = self.fit(best, Sync::Stream);
+        let synced = fit.rho >= TRACK_THRESHOLD && fit.gain > 0.0;
+
+        if !confirmed {
+            // `last` is the held-back first frame, one frame before this one.
+            let retry = State::Search(match last {
+                Some(_) => nominal.saturating_sub(FRAME) + SPS,
+                None => nominal + 1,
+            });
+            if !synced {
+                self.state = retry;
+                return true;
+            }
+            let frame = self.decode_stream(best, fit);
+            match last {
+                Some(first)
+                    if first.frame_number.wrapping_add(1) == frame.frame_number & 0x7FFF =>
+                {
+                    self.lsf = None;
+                    self.lich = [None; 6];
+                    self.expected = frame.frame_number & 0x7FFF;
+                    self.deliver(first, true, events);
+                    self.advance(best, frame, true, 0, events);
+                }
+                Some(_) => self.state = retry,
+                None => {
+                    self.state = State::Track {
+                        at: best + FRAME,
+                        confirmed: false,
+                        missed: 0,
+                        last: Some(frame),
+                    }
+                }
+            }
+            return true;
+        }
+
+        if synced {
+            let frame = self.decode_stream(best, fit);
+            self.advance(best, frame, true, 0, events);
+            return true;
+        }
+        let eot = self.fit(self.peak(lo, hi, Sync::Eot), Sync::Eot);
+        if eot.plausible() {
+            self.finish(nominal + SPS, false, events);
+            return true;
+        }
+        // A new LSF ends the stream, wherever it falls inside the gap.
+        for at in lo..nominal + FRAME {
+            if at + SPS + FRAME_SPAN > self.baseband.len() {
+                return false;
+            }
+            if self.fit(at, Sync::Lsf).plausible() {
+                let start = self.peak(at, at + SPS - 1, Sync::Lsf);
+                if let Some(lsf) = self.try_lsf(start) {
+                    events.push(Event::End { timed_out: true });
+                    self.begin(start, lsf, events);
+                    return true;
+                }
+            }
+        }
+        if missed + 1 >= MAX_MISSED {
+            self.finish(nominal + SPS, true, events);
+            return true;
+        }
+        // Keep the old timing, and normalise blind.
+        let blind = Fit {
+            rho: 0.0,
+            gain: 1.0,
+            offset: 0.0,
+        };
+        let frame = self.decode_stream(nominal, blind);
+        self.advance(nominal, frame, false, missed + 1, events);
+        true
+    }
+
+    fn begin(&mut self, at: usize, lsf: Lsf, events: &mut Vec<Event>) {
+        self.lsf = Some(lsf);
+        self.lich = [None; 6];
+        self.expected = 0;
+        self.previous_number = 0x7FFF;
+        events.push(Event::Lsf(lsf));
+        self.state = State::Track {
+            at: at + FRAME,
+            confirmed: true,
+            missed: 0,
+            last: None,
+        };
+    }
+
+    /// Deliver a frame of a confirmed stream and move on to the next.
+    fn advance(
+        &mut self,
+        at: usize,
+        frame: StreamFrame,
+        synced: bool,
+        missed: u32,
+        events: &mut Vec<Event>,
+    ) {
+        self.deliver(frame, synced, events);
+        // In a damaged frame the end flag is as likely as not to be set, so
+        // believe it only if the rest of the frame number makes sense.
+        let number = frame.frame_number & 0x7FFF;
+        let credible =
+            synced && (number == self.expected || number == (self.previous_number + 1) & 0x7FFF);
+        self.expected = (if credible { number } else { self.expected } + 1) & 0x7FFF;
+        self.previous_number = number;
+        if credible && frame.frame_number & 0x8000 != 0 {
+            self.finish(at + FRAME, false, events);
+        } else {
+            self.state = State::Track {
+                at: at + FRAME,
+                confirmed: true,
+                missed,
+                last: None,
+            };
+        }
+    }
+
+    fn finish(&mut self, resume: usize, timed_out: bool, events: &mut Vec<Event>) {
+        events.push(Event::End { timed_out });
+        self.lsf = None;
+        self.lich = [None; 6];
+        self.state = State::Search(resume);
+    }
+
+    fn deliver(&mut self, frame: StreamFrame, synced: bool, events: &mut Vec<Event>) {
+        events.push(Event::Frame { frame, synced });
+        let Some((count, chunk)) = frame.lich.filter(|_| synced) else {
+            return;
+        };
+        if count == 0 {
+            self.lich = [None; 6];
+        }
+        self.lich[usize::from(count)] = Some(chunk);
+        if self.lich.iter().all(Option::is_some) {
+            let mut bytes = [0; LSF_BYTES];
+            for (dst, src) in bytes
+                .as_chunks_mut::<5>()
+                .0
+                .iter_mut()
+                .zip(self.lich.iter().flatten())
+            {
+                *dst = *src;
+            }
+            self.lich = [None; 6];
+            let lsf = Lsf(bytes);
+            if lsf.crc_ok() && self.lsf != Some(lsf) {
+                self.lsf = Some(lsf);
+                events.push(Event::Lsf(lsf));
+            }
+        }
+    }
+
+    fn try_lsf(&mut self, at: usize) -> Option<Lsf> {
+        let symbols = self.symbols(at, self.fit(at, Sync::Lsf));
+        let (lsf, metric) = self.decoder.lsf(&symbols);
+        (lsf.crc_ok() && metric <= MAX_LSF_METRIC).then_some(lsf)
+    }
+
+    fn decode_stream(&mut self, at: usize, fit: Fit) -> StreamFrame {
+        let symbols = self.symbols(at, fit);
+        self.decoder.stream(&symbols)
+    }
+
+    /// Payload symbols of the frame at `at`, normalised to -3, -1, +1, +3.
+    ///
+    /// Eight sync symbols give a noisy first estimate of deviation and carrier
+    /// error, so it is refined against the nearest ideal symbols.
+    fn symbols(&self, at: usize, fit: Fit) -> [f32; PAYLOAD_SYMBOLS] {
+        let raw: [f32; PAYLOAD_SYMBOLS] =
+            std::array::from_fn(|i| self.baseband[at + (SYNC_SYMBOLS + i) * SPS]);
+        let mut gain = fit.gain.clamp(0.7, 1.4);
+        let mut offset = fit.offset;
+        for _ in 0..3 {
+            let ideal = raw.map(|x| {
+                let level = ((x - offset) / gain + 3.0) / 2.0;
+                level.round().clamp(0.0, 3.0) * 2.0 - 3.0
+            });
+            let refined = line_fit(&raw, &ideal);
+            if !(0.7..=1.4).contains(&refined.gain) {
+                break;
+            }
+            (gain, offset) = (refined.gain, refined.offset);
+        }
+        raw.map(|x| (x - offset) / gain)
+    }
+
+    fn fit(&self, at: usize, sync: Sync) -> Fit {
+        let word = match sync {
+            Sync::Lsf => m17_sys::lsf_sync(),
+            Sync::Stream => m17_sys::stream_sync(),
+            Sync::Eot => m17_sys::eot_sync(),
+        };
+        let window = &self.baseband[at..=at + SYNC_SPAN];
+        let received: [f32; SYNC_SYMBOLS] = std::array::from_fn(|i| window[i * SPS]);
+        line_fit(&received, &word.map(f32::from))
+    }
+
+    /// Position of the best correlation in `lo..=hi`.
+    fn peak(&self, lo: usize, hi: usize, sync: Sync) -> usize {
+        (lo..=hi)
+            .map(|at| (at, self.fit(at, sync).rho))
+            .fold((lo, f32::MIN), |a, b| if b.1 > a.1 { b } else { a })
+            .0
+    }
+
+    /// Drop baseband that can no longer be needed.
+    fn trim(&mut self) {
+        // One frame of history lets an unconfirmed start be searched again.
+        let keep = match self.state {
+            State::Search(at) => at,
+            State::Track { at, .. } => at.saturating_sub(FRAME + TRACK_WINDOW),
+        };
+        // A search may resume past the end of what has arrived so far.
+        let keep = keep.min(self.baseband.len());
+        self.baseband.drain(..keep);
+        match &mut self.state {
+            State::Search(at) | State::Track { at, .. } => *at -= keep,
+        }
+    }
+}
+
+impl Fit {
+    fn plausible(&self) -> bool {
+        self.rho >= SEARCH_THRESHOLD
+            && (0.6..=1.5).contains(&self.gain)
+            && self.offset.abs() * HZ_PER_UNIT <= 2_500.0
+    }
+}
+
+/// Least-squares fit of `y = gain * x + offset`.
+fn line_fit(y: &[f32], x: &[f32]) -> Fit {
+    let n = y.len() as f32;
+    let (mx, my) = (x.iter().sum::<f32>() / n, y.iter().sum::<f32>() / n);
+    let (mut xx, mut yy, mut xy) = (0.0, 0.0, 0.0);
+    for (&x, &y) in x.iter().zip(y) {
+        xx += (x - mx) * (x - mx);
+        yy += (y - my) * (y - my);
+        xy += (x - mx) * (y - my);
+    }
+    if xx <= f32::EPSILON || yy <= f32::EPSILON {
+        return Fit {
+            rho: 0.0,
+            gain: 0.0,
+            offset: my,
+        };
+    }
+    let gain = xy / xx;
+    Fit {
+        rho: xy / (xx * yy).sqrt(),
+        gain,
+        offset: my - gain * mx,
+    }
+}

@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/m17-sys", "crates/m17-phy", "crates/m17-radio"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+m17-sys = { path = "crates/m17-sys" }
+m17-phy = { path = "crates/m17-phy" }
+num-complex = "0.4"
+
+# DSP is far too slow unoptimised for the noise sweeps in the test suite.
+[profile.dev]
+opt-level = 2
