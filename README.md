@@ -1,7 +1,8 @@
 # M17 hotspot in Rust
 
 An M17 (amateur digital voice) hotspot for the ADALM-Pluto, and later the
-PlutoSky R1. It is under development: it receives, and does not transmit yet.
+PlutoSky R1. It is under development: it receives, and cannot transmit with a
+radio yet.
 
 ## Build
 
@@ -27,8 +28,8 @@ cargo run --release -p m17-radio --example listen
 
 ## Hotspot
 
-The `hotspot` program receives, and can pass what it hears to a reflector. It has
-no transmit code yet, so reflector traffic is only logged.
+The `hotspot` program receives, and can pass what it hears to a reflector.
+Reflector traffic is logged, and can be turned into an M17 signal in a file.
 
 ```bash
 cp hotspot.example.toml hotspot.toml    # then set your callsign
@@ -37,7 +38,12 @@ cargo run --release -p hotspot -- hotspot.toml
 
 Without a `[reflector]` section it only listens to the radio. With one, it relays
 only the callsigns in `relay_from`, which is your own if you leave it out. To use
-a recording in place of the radio, add `--iq FILE cs16 RATE`.
+a recording in place of the radio, add `--iq FILE cs16 RATE 0`.
+
+To see what the hotspot would transmit, set `enabled = true` under `[transmit]`
+and add `--transmit --tx-iq FILE`. That writes 16-bit IQ at 384 kS/s. It sends
+under your callsign and names the original talker in the extended callsign data.
+A transmission addressed to `ECHO` is recorded and sent back.
 
 ## Reflectors
 

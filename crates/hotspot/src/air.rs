@@ -1,0 +1,317 @@
+//! What goes on the air and when. No I/O: it turns reflector streams and echoes
+//! into orders for the transmitter.
+//!
+//! The channel is simplex. Nothing starts while somebody is heard, shortly
+//! after that, or while the previous transmission is still going out.
+
+use crate::playout::{FRAME_PERIOD, Step};
+use m17_net::packet::LAST_FRAME;
+use m17_phy::rx::Event;
+use m17_sys::{Error, Frame, Lsf, TYPE_VOICE_STREAM};
+use std::time::{Duration, Instant};
+
+/// Codec2 3200 silence, twice. An encoder fed with zeros settles on it.
+pub const SILENCE: [u8; 16] = [
+    0x01, 0x00, 0x09, 0x43, 0x9C, 0xE4, 0x21, 0x08, 0x01, 0x00, 0x09, 0x43, 0x9C, 0xE4, 0x21, 0x08,
+];
+/// Frames in a transmission, preamble and end marker included. Just under 180 s.
+pub const MAX_FRAMES: u32 = 180 * 25 - 1;
+/// Between hearing somebody, or transmitting, and transmitting again.
+pub const TURNAROUND: Duration = Duration::from_millis(200);
+/// Time for the user's radio to return to receive before an echo.
+pub const ECHO_DELAY: Duration = Duration::from_millis(500);
+/// The receiver still delivers our own signal for a moment after it ended.
+const DEAF_AFTER: Duration = Duration::from_millis(100);
+/// The receiver reports something every 40 ms while it hears somebody. If it
+/// stops without an end, it has failed.
+const STALE: Duration = Duration::from_secs(1);
+
+/// META holds extended callsign data.
+const META_CALLSIGNS: u16 = 0b10 << 5;
+const SIGNED: u16 = 1 << 11;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Order {
+    /// Start transmitting.
+    Key,
+    Symbols(Frame),
+    /// Stop after what has been sent so far.
+    Unkey,
+    /// Something for the log.
+    Note(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Origin {
+    Net,
+    Echo,
+}
+
+struct Sending {
+    origin: Origin,
+    lsf: Lsf,
+    frames: u32,
+    /// Of the next stream frame, without the end flag.
+    number: u16,
+    lich: u8,
+    substituted: u32,
+}
+
+/// The reflector stream that is playing.
+struct Net {
+    /// As it goes on the air. `None` if it does not.
+    lsf: Option<Lsf>,
+}
+
+struct Echo {
+    lsf: Lsf,
+    payloads: Vec<Option<[u8; 16]>>,
+    next: usize,
+    due: Instant,
+}
+
+pub struct Air {
+    callsign: [u8; 6],
+    reflector: Option<[u8; 6]>,
+    can: u16,
+    /// When somebody was last heard, if they have not finished.
+    heard: Option<Instant>,
+    clear_at: Option<Instant>,
+    deaf_until: Option<Instant>,
+    /// From `Key` until `finished`.
+    on_air: bool,
+    sending: Option<Sending>,
+    net: Option<Net>,
+    echo: Option<Echo>,
+}
+
+impl Air {
+    /// `reflector` is the name to show with its traffic.
+    pub fn new(callsign: &str, reflector: Option<&str>, can: u8) -> Result<Self, Error> {
+        Ok(Air {
+            callsign: m17_sys::address(callsign)?,
+            reflector: reflector.map(m17_sys::address).transpose()?,
+            can: u16::from(can & 0xF),
+            heard: None,
+            clear_at: None,
+            deaf_until: None,
+            on_air: false,
+            sending: None,
+            net: None,
+            echo: None,
+        })
+    }
+
+    /// Whether to ignore the receiver, which hears our own signal.
+    pub fn deaf(&self, now: Instant) -> bool {
+        self.on_air || self.deaf_until.is_some_and(|t| now < t)
+    }
+
+    /// Nothing on the air, and nothing waiting for it.
+    pub fn idle(&self) -> bool {
+        !self.on_air && self.echo.is_none()
+    }
+
+    /// Something from the radio.
+    pub fn heard(&mut self, now: Instant, event: &Event) {
+        match event {
+            Event::Lsf(_) | Event::Frame { .. } => self.heard = Some(now),
+            Event::End { .. } => {
+                self.heard = None;
+                self.clear_at = Some(now + TURNAROUND);
+            }
+        }
+    }
+
+    /// The transmitter has stopped, as ordered or because it failed.
+    pub fn finished(&mut self, now: Instant) {
+        self.on_air = false;
+        self.clear_at = Some(now + TURNAROUND);
+        self.deaf_until = Some(now + DEAF_AFTER);
+        if let Some(sending) = self.sending.take() {
+            self.give_up(sending.origin);
+        }
+    }
+
+    /// Reflector traffic, at the time it is to play.
+    pub fn step(&mut self, now: Instant, step: &Step, out: &mut Vec<Order>) {
+        match step {
+            Step::Start(lsf) => {
+                let refusal = unfit(lsf);
+                if let Some(why) = refusal {
+                    out.push(Order::Note(format!("TX: {} stays off: {why}", lsf.src())));
+                }
+                let lsf = refusal
+                    .is_none()
+                    .then(|| self.on_air_lsf(&[0xFF; 6], lsf, self.reflector));
+                self.net = Some(Net { lsf });
+            }
+            Step::Frame(packet) => {
+                if self.sending.is_none()
+                    && let Some(packet) = packet
+                    && let Some(Net { lsf: Some(lsf) }) = self.net
+                    && self.echo.is_none()
+                    && self.clear(now)
+                {
+                    // Perhaps in the middle, if the channel was busy before.
+                    self.begin(Origin::Net, lsf, packet.frame_number, out);
+                }
+                if self.sending_from(Origin::Net) {
+                    let last = packet.is_some_and(|p| p.is_last());
+                    self.frame(packet.map(|p| p.payload), last, out);
+                }
+            }
+            Step::End => {
+                if self.sending_from(Origin::Net) {
+                    // The end marker was lost. The frame before is gone, so
+                    // carry the flag in one more.
+                    self.frame(None, true, out);
+                }
+                self.net = None;
+            }
+        }
+    }
+
+    /// Send somebody's own transmission back to them. `None` for frames that
+    /// were not received.
+    pub fn echo(&mut self, now: Instant, heard: &Lsf, payloads: Vec<Option<[u8; 16]>>) {
+        if payloads.is_empty() || unfit(heard).is_some() {
+            return;
+        }
+        let from = heard.0[6..12].try_into().unwrap();
+        self.echo = Some(Echo {
+            lsf: self.on_air_lsf(&from, heard, None),
+            payloads,
+            next: 0,
+            due: now + ECHO_DELAY,
+        });
+    }
+
+    /// Call it every few milliseconds.
+    pub fn poll(&mut self, now: Instant, out: &mut Vec<Order>) {
+        while let Some(echo) = &self.echo
+            && echo.due <= now
+        {
+            if !self.sending_from(Origin::Echo) {
+                if !self.clear(now) {
+                    return;
+                }
+                let lsf = echo.lsf;
+                self.begin(Origin::Echo, lsf, 0, out);
+                self.echo.as_mut().unwrap().due = now;
+            }
+            let echo = self.echo.as_mut().unwrap();
+            let payload = echo.payloads[echo.next];
+            echo.next += 1;
+            echo.due += FRAME_PERIOD;
+            let last = echo.next == echo.payloads.len();
+            self.frame(payload, last, out);
+            if last {
+                self.echo = None;
+            }
+        }
+    }
+
+    fn clear(&self, now: Instant) -> bool {
+        !self.on_air
+            && self.heard.is_none_or(|t| now >= t + STALE)
+            && self.clear_at.is_none_or(|t| now >= t)
+    }
+
+    fn sending_from(&self, origin: Origin) -> bool {
+        self.sending.as_ref().is_some_and(|s| s.origin == origin)
+    }
+
+    /// The source of a transmission is the station that transmits, which is the
+    /// hotspot. The originator goes into META. See "Address fields" and
+    /// "Extended Callsign Data" in M17_spec 2.2.0.
+    fn on_air_lsf(&self, dst: &[u8; 6], original: &Lsf, reflector: Option<[u8; 6]>) -> Lsf {
+        let kind =
+            TYPE_VOICE_STREAM | META_CALLSIGNS | self.can << 7 | original.type_field() & SIGNED;
+        let mut lsd = [0; 28];
+        lsd[..6].copy_from_slice(dst);
+        lsd[6..12].copy_from_slice(&self.callsign);
+        lsd[12..14].copy_from_slice(&kind.to_be_bytes());
+        lsd[14..20].copy_from_slice(&original.0[6..12]);
+        lsd[20..26].copy_from_slice(&reflector.unwrap_or_default());
+        Lsf::from_lsd(&lsd)
+    }
+
+    fn begin(&mut self, origin: Origin, lsf: Lsf, number: u16, out: &mut Vec<Order>) {
+        self.on_air = true;
+        self.sending = Some(Sending {
+            origin,
+            lsf,
+            frames: 2,
+            number: number & !LAST_FRAME,
+            lich: 0,
+            substituted: 0,
+        });
+        let original = m17_sys::callsign(lsf.0[14..20].try_into().unwrap());
+        let what = match origin {
+            Origin::Net => "from the reflector",
+            Origin::Echo => "echo",
+        };
+        out.push(Order::Note(format!("TX: {original}, {what}")));
+        out.push(Order::Key);
+        out.push(Order::Symbols(m17_sys::preamble()));
+        out.push(Order::Symbols(m17_sys::lsf_frame(&lsf)));
+    }
+
+    /// Send one stream frame, and the end marker after the last one.
+    fn frame(&mut self, payload: Option<[u8; 16]>, last: bool, out: &mut Vec<Order>) {
+        let Some(s) = &mut self.sending else {
+            return;
+        };
+        // This frame and the end marker have to fit.
+        let cut = !last && s.frames + 2 >= MAX_FRAMES;
+        let flag = if last || cut { LAST_FRAME } else { 0 };
+        s.substituted += u32::from(payload.is_none());
+        let payload = payload.unwrap_or(SILENCE);
+        let symbols = m17_sys::stream_frame(&payload, &s.lsf, s.lich, s.number | flag)
+            .expect("the LICH counter is below 6");
+        out.push(Order::Symbols(symbols));
+        s.frames += 1;
+        s.number = (s.number + 1) & !LAST_FRAME;
+        s.lich = (s.lich + 1) % 6;
+        if flag == 0 {
+            return;
+        }
+        out.push(Order::Symbols(m17_sys::eot()));
+        out.push(Order::Unkey);
+        out.push(Order::Note(format!(
+            "TX: end, {:.1} s, {} frames replaced by silence{}",
+            f64::from(s.frames + 1) * 0.04,
+            s.substituted,
+            if cut { ", cut off at 180 s" } else { "" }
+        )));
+        let origin = s.origin;
+        self.sending = None;
+        if cut {
+            self.give_up(origin);
+        }
+    }
+
+    /// Do not start on the rest of it.
+    fn give_up(&mut self, origin: Origin) {
+        match origin {
+            Origin::Net => self.net = None,
+            Origin::Echo => self.echo = None,
+        }
+    }
+}
+
+/// Why this may not be transmitted.
+fn unfit(lsf: &Lsf) -> Option<&'static str> {
+    let kind = lsf.type_field();
+    if kind & 0b11000 != 0 {
+        // Amateur stations may not send messages encoded to hide their meaning.
+        Some("encrypted")
+    } else if kind & 0b111 != TYPE_VOICE_STREAM {
+        // Voice with data would need silence for one half of a lost frame, and
+        // there is nothing to put in the other.
+        Some("not a plain voice stream")
+    } else {
+        None
+    }
+}

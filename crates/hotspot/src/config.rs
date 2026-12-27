@@ -12,6 +12,8 @@ pub struct Config {
     pub callsign: String,
     #[serde(default)]
     pub radio: Radio,
+    #[serde(default)]
+    pub transmit: Transmit,
     /// Leave it out to only listen to the radio.
     pub reflector: Option<Reflector>,
 }
@@ -45,10 +47,21 @@ impl Radio {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Transmit {
+    /// Transmitting also needs a command-line flag.
+    pub enabled: bool,
+    /// Channel access number, 0 to 15.
+    pub can: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Reflector {
     pub host: String,
+    /// Sent along with its traffic on the air, such as "M17-ABC C".
+    pub name: Option<String>,
     #[serde(default = "default_port")]
     pub port: u16,
     pub module: char,
@@ -109,7 +122,13 @@ impl Config {
         if self.radio.gain_db.is_some_and(|g| !g.is_finite()) {
             return Err("radio.gain_db must be a number".into());
         }
+        if self.transmit.can > 15 {
+            return Err("transmit.can must be 0 to 15".into());
+        }
         if let Some(reflector) = &self.reflector {
+            if let Some(name) = &reflector.name {
+                callsign("reflector.name", name)?;
+            }
             if !reflector.module.is_ascii_uppercase() {
                 return Err("reflector.module must be a letter from A to Z".into());
             }

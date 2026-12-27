@@ -9,10 +9,15 @@ frequency_mhz = 441.150
 # gain_db = 40      # automatic if left out
 ppm = 0.0           # how far your Pluto tunes low
 
+[transmit]
+enabled = false     # also needs --transmit; only writes a file for now
+can = 0             # channel access number
+
 # Without this section the hotspot only listens to the radio.
 # [reflector]
 # host = "127.0.0.1"
 # port = 17000
+# name = "M17-ABC A"               # shown on radios that hear its traffic
 # module = "A"
 # listen_only = false
 # relay_from = ["CALL1", "CALL2"]   # only your own callsign if left out

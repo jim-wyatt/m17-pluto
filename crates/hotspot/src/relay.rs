@@ -12,7 +12,7 @@ pub const MAX_FRAMES: u32 = 180 * 25;
 pub enum Refusal {
     Callsign,
     Encrypted,
-    /// Data without voice, or a TYPE this version of M17 does not define.
+    /// Data without voice.
     NotVoice,
     TooLong,
 }
@@ -124,8 +124,9 @@ impl Relay {
 
     fn verdict(&self, lsf: &Lsf) -> Result<(), Refusal> {
         let kind = lsf.type_field();
-        // Bit 0 stream, bits 1-2 data type, bits 3-4 encryption, 12-15 reserved.
-        if kind >> 12 != 0 || kind & 0b101 != 0b101 {
+        // Bit 0 stream, bits 1-2 data type, bits 3-4 encryption. The spec does
+        // not allow the reserved bits 12-15 to be a reason to discard it.
+        if kind & 0b101 != 0b101 {
             Err(Refusal::NotVoice)
         } else if kind & 0b11000 != 0 {
             Err(Refusal::Encrypted)

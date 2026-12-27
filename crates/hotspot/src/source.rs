@@ -43,31 +43,42 @@ pub enum Heard {
 pub struct Source {
     pub events: Channel<Heard>,
     thread: Option<JoinHandle<()>>,
-    stop: Arc<AtomicBool>,
+    switches: Arc<Switches>,
+}
+
+#[derive(Default)]
+struct Switches {
+    stop: AtomicBool,
+    deaf: AtomicBool,
 }
 
 impl Source {
-    fn spawn(work: impl FnOnce(&SyncSender<Heard>, &AtomicBool) + Send + 'static) -> Self {
+    fn spawn(work: impl FnOnce(&SyncSender<Heard>, &Switches) + Send + 'static) -> Self {
         let (send, events) = sync_channel(QUEUE);
-        let stop = Arc::new(AtomicBool::new(false));
+        let switches = Arc::new(Switches::default());
         let thread = thread::spawn({
-            let stop = stop.clone();
-            move || work(&send, &stop)
+            let switches = switches.clone();
+            move || work(&send, &switches)
         });
         Source {
             events,
             thread: Some(thread),
-            stop,
+            switches,
         }
+    }
+
+    /// Ignore the signal, because it is our own.
+    pub fn set_deaf(&self, deaf: bool) {
+        self.switches.deaf.store(deaf, Relaxed);
     }
 
     /// A Pluto, which may come and go. Its transmitter is switched off each time
     /// it connects.
     pub fn pluto(radio: Radio) -> Self {
-        Self::spawn(move |send, stop| {
+        Self::spawn(move |send, switches| {
             let mut last_error = String::new();
-            while !stop.load(Relaxed) {
-                let error = match listen(&radio, send, stop) {
+            while !switches.stop.load(Relaxed) {
+                let error = match listen(&radio, send, switches) {
                     Ok(()) => return,
                     Err(e) => e.to_string(),
                 };
@@ -76,7 +87,7 @@ impl Source {
                     last_error = error;
                 }
                 let until = Instant::now() + RECONNECT;
-                while Instant::now() < until && !stop.load(Relaxed) {
+                while Instant::now() < until && !switches.stop.load(Relaxed) {
                     thread::sleep(Duration::from_millis(50));
                 }
             }
@@ -89,13 +100,13 @@ impl Source {
             return Err(io::Error::from(io::ErrorKind::InvalidInput));
         }
         let mut input = BufReader::new(File::open(path)?);
-        Ok(Self::spawn(move |send, stop| {
+        Ok(Self::spawn(move |send, switches| {
             let mut mixer = Mixer::new(offset_hz, rate.into());
             let mut resampler = Resampler::new(rate, IQ_RATE as u32);
-            let mut receiver = Receiver::default();
+            let mut listener = Listener::new(send, &switches.deaf);
             let block = (rate / 25).max(1) as usize;
             let (start, mut samples) = (Instant::now(), 0u64);
-            while !stop.load(Relaxed) {
+            while !switches.stop.load(Relaxed) {
                 let mut iq = match file::read(&mut input, format, block) {
                     Ok(iq) if !iq.is_empty() => iq,
                     Ok(_) => break,
@@ -108,10 +119,11 @@ impl Source {
                 mixer.process(&mut iq);
                 let mut resampled = Vec::new();
                 resampler.process(&iq, &mut resampled);
-                decode(&mut receiver, &resampled, send);
+                listener.process(&resampled);
                 let due = start + Duration::from_secs_f64(samples as f64 / f64::from(rate));
                 thread::sleep(due.saturating_duration_since(Instant::now()));
             }
+            drop(listener);
             let _ = send.send(Heard::Finished);
         }))
     }
@@ -119,7 +131,7 @@ impl Source {
 
 impl Drop for Source {
     fn drop(&mut self) {
-        self.stop.store(true, Relaxed);
+        self.switches.stop.store(true, Relaxed);
         // The thread may be waiting for room in the queue.
         while self.thread.as_ref().is_some_and(|t| !t.is_finished()) {
             let _ = self.events.recv_timeout(Duration::from_millis(10));
@@ -130,7 +142,7 @@ impl Drop for Source {
     }
 }
 
-fn listen(radio: &Radio, send: &SyncSender<Heard>, stop: &AtomicBool) -> Result<(), iio::Error> {
+fn listen(radio: &Radio, send: &SyncSender<Heard>, switches: &Switches) -> Result<(), iio::Error> {
     let pluto = Pluto::connect(&radio.uri)?;
     let signal_hz = radio.frequency_mhz * 1e6;
     let lo_hz = (signal_hz - LO_OFFSET_HZ).round() as u64;
@@ -149,16 +161,16 @@ fn listen(radio: &Radio, send: &SyncSender<Heard>, stop: &AtomicBool) -> Result<
         ),
     );
     let mut mixer = Mixer::new(shift_hz, SAMPLE_RATE.into());
-    let mut receiver = Receiver::default();
+    let mut listener = Listener::new(send, &switches.deaf);
     let mut iq = Vec::new();
     for block in 1u64.. {
-        if stop.load(Relaxed) {
+        if switches.stop.load(Relaxed) {
             break;
         }
         iq.clear();
         input.read(&mut iq)?;
         mixer.process(&mut iq);
-        decode(&mut receiver, &iq, send);
+        listener.process(&iq);
         if block.is_multiple_of(25) && input.overflowed()? {
             note(send, "radio: overrun, samples were lost".into());
         }
@@ -166,11 +178,51 @@ fn listen(radio: &Radio, send: &SyncSender<Heard>, stop: &AtomicBool) -> Result<
     Ok(())
 }
 
-fn decode(receiver: &mut Receiver, iq: &[Complex32], send: &SyncSender<Heard>) {
-    let mut events = Vec::new();
-    receiver.process(iq, &mut events);
-    for event in events {
-        deliver(send, Heard::Radio(event));
+/// Every transmission it reports the start of gets an end.
+struct Listener<'a> {
+    receiver: Receiver,
+    /// In the middle of a transmission.
+    active: bool,
+    send: &'a SyncSender<Heard>,
+    deaf: &'a AtomicBool,
+}
+
+impl<'a> Listener<'a> {
+    fn new(send: &'a SyncSender<Heard>, deaf: &'a AtomicBool) -> Self {
+        Listener {
+            receiver: Receiver::default(),
+            active: false,
+            send,
+            deaf,
+        }
+    }
+
+    fn process(&mut self, iq: &[Complex32]) {
+        if self.deaf.load(Relaxed) {
+            // Start afresh afterwards. Somebody who is talking by then is
+            // picked up in the middle.
+            self.end();
+            self.receiver = Receiver::default();
+            return;
+        }
+        let mut events = Vec::new();
+        self.receiver.process(iq, &mut events);
+        for event in events {
+            self.active = !matches!(event, Event::End { .. });
+            deliver(self.send, Heard::Radio(event));
+        }
+    }
+
+    fn end(&mut self) {
+        if std::mem::take(&mut self.active) {
+            deliver(self.send, Heard::Radio(Event::End { timed_out: true }));
+        }
+    }
+}
+
+impl Drop for Listener<'_> {
+    fn drop(&mut self) {
+        self.end();
     }
 }
 

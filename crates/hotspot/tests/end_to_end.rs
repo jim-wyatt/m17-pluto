@@ -6,6 +6,7 @@ use hotspot::{
     playout::Step,
     run::{Output, run},
     source::Source,
+    transmitter::{Permit, Sink, Transmitter},
 };
 use m17_net::{
     client::{self, Event},
@@ -13,12 +14,13 @@ use m17_net::{
     packet::LAST_FRAME,
     sim::Reflector,
 };
-use m17_radio::file::Format;
+use m17_phy::{Complex32, IQ_RATE, rx, tx};
+use m17_radio::file::{Format, write_cs16};
 use m17_sys::{Lsf, TYPE_VOICE_STREAM};
 use std::{
     net::UdpSocket,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
     thread::{self, JoinHandle},
@@ -84,16 +86,65 @@ impl Output for Steps {
     }
 }
 
-fn hotspot(port: u16, relay_from: &str) -> (Steps, Vec<String>) {
+/// Collects what would go on the air, at the speed of a radio.
+#[derive(Clone, Default)]
+struct Antenna(Arc<Mutex<Vec<Vec<Complex32>>>>, Option<(Instant, usize)>);
+
+impl Sink for Antenna {
+    fn start(&mut self) -> std::io::Result<()> {
+        self.0.lock().unwrap().push(Vec::new());
+        self.1 = Some((Instant::now(), 0));
+        Ok(())
+    }
+    fn write(&mut self, iq: &[Complex32]) -> std::io::Result<()> {
+        self.0.lock().unwrap().last_mut().unwrap().extend(iq);
+        let (start, samples) = self.1.as_mut().unwrap();
+        *samples += iq.len();
+        let due = *start + Duration::from_secs_f64(*samples as f64 / f64::from(IQ_RATE));
+        thread::sleep(due.saturating_duration_since(Instant::now()));
+        Ok(())
+    }
+    fn stop(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+fn decode(iq: &[Complex32]) -> Vec<rx::Event> {
+    let mut events = Vec::new();
+    rx::Receiver::default().process(iq, &mut events);
+    events
+}
+
+fn payloads(events: &[rx::Event]) -> Vec<[u8; 16]> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            rx::Event::Frame { frame, .. } => Some(frame.payload),
+            _ => None,
+        })
+        .collect()
+}
+
+fn hotspot(port: u16, relay_from: &str, antenna: &Antenna) -> (Steps, Vec<String>) {
     let config = Config::parse(&format!(
         "callsign = \"W1AW\"\n[reflector]\nhost = \"127.0.0.1\"\nport = {port}\n\
-         module = \"A\"\nrelay_from = [{relay_from}]\n"
+         module = \"A\"\nrelay_from = [{relay_from}]\n[transmit]\nenabled = true\n"
     ))
     .unwrap();
+    let permit = Permit::new(&config, true).unwrap();
+    let transmitter = Transmitter::new(&permit, Box::new(antenna.clone()));
     let source = Source::recording(RECORDING, Format::Cs16, 125_000, 0.0).unwrap();
     let (mut output, mut log) = (Steps::default(), Vec::new());
     let stop = AtomicBool::new(false);
-    run(&config, source, &mut output, &mut |t| log.push(t), &stop).unwrap();
+    run(
+        &config,
+        source,
+        Some(transmitter),
+        &mut output,
+        &mut |t| log.push(t),
+        &stop,
+    )
+    .unwrap();
     (output, log)
 }
 
@@ -113,7 +164,11 @@ fn radio_to_reflector_and_back() {
     let server = Server::start();
     let mut other = other_client(server.port);
     let port = server.port;
-    let program = thread::spawn(move || hotspot(port, "\"N0CALL\""));
+    let antenna = Antenna::default();
+    let program = thread::spawn({
+        let antenna = antenna.clone();
+        move || hotspot(port, "\"N0CALL\"", &antenna)
+    });
 
     let mut heard = Vec::new();
     loop {
@@ -155,6 +210,15 @@ fn radio_to_reflector_and_back() {
         assert_eq!(f.payload, [n as u8; 16]);
     }
     assert_eq!(output.0[11], Step::End);
+    // The same went on the air, and only that.
+    let sent = antenna.0.lock().unwrap();
+    assert_eq!(sent.len(), 1, "{log:?}");
+    let events = decode(&sent[0]);
+    assert!(matches!(&events[0], rx::Event::Lsf(l) if l.src() == "W1AW"));
+    assert_eq!(
+        payloads(&events),
+        std::array::from_fn::<_, 10, _>(|n| [n as u8; 16])
+    );
     assert!(
         log.iter().any(|l| l.contains("0 of 20 frames lost")),
         "{log:?}"
@@ -165,8 +229,48 @@ fn radio_to_reflector_and_back() {
 fn a_callsign_that_is_not_listed_stays_local() {
     let server = Server::start();
     let mut other = other_client(server.port);
-    let (output, log) = hotspot(server.port, "\"K1ABC\"");
+    let antenna = Antenna::default();
+    let (output, log) = hotspot(server.port, "\"K1ABC\"", &antenna);
+    assert!(antenna.0.lock().unwrap().is_empty());
     assert_eq!(output.0, []);
     assert!(log.iter().any(|l| l.contains("not relayed")), "{log:?}");
     assert_eq!(other.next(Duration::from_millis(100)), None);
+}
+
+/// No reflector: record an over addressed to ECHO and send it back.
+#[test]
+fn echo() {
+    let lsf = Lsf::new("W1AW", "ECHO", TYPE_VOICE_STREAM).unwrap();
+    let over: Vec<[u8; 16]> = (0..15).map(|n| [n; 16]).collect();
+    let (mut iq, mut file) = (vec![Complex32::default(); 40_000], Vec::new());
+    let mut modulator = tx::Modulator::default();
+    modulator.modulate(&tx::voice_symbols(&lsf, &over).unwrap(), &mut iq);
+    modulator.flush(&mut iq);
+    iq.extend([Complex32::default(); 4_000]);
+    write_cs16(&mut file, &iq).unwrap();
+    let path = std::env::temp_dir().join(format!("m17-echo-{}.cs16", std::process::id()));
+    std::fs::write(&path, file).unwrap();
+
+    let config = Config::parse("callsign = \"W1AW\"\n[transmit]\nenabled = true\n").unwrap();
+    let antenna = Antenna::default();
+    let permit = Permit::new(&config, true).unwrap();
+    let transmitter = Transmitter::new(&permit, Box::new(antenna.clone()));
+    let source = Source::recording(path.to_str().unwrap(), Format::Cs16, IQ_RATE as u32, 0.0);
+    std::fs::remove_file(&path).unwrap();
+    let (mut output, mut log) = (Steps::default(), Vec::new());
+    let stop = AtomicBool::new(false);
+    run(
+        &config,
+        source.unwrap(),
+        Some(transmitter),
+        &mut output,
+        &mut |t| log.push(t),
+        &stop,
+    )
+    .unwrap();
+    let sent = antenna.0.lock().unwrap();
+    assert_eq!(sent.len(), 1, "{log:?}");
+    let events = decode(&sent[0]);
+    assert_eq!(payloads(&events), over, "{log:?}");
+    assert_eq!(events.last(), Some(&rx::Event::End { timed_out: false }));
 }

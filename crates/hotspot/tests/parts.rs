@@ -70,11 +70,13 @@ fn relays_only_listed_callsigns_with_plain_voice() {
             assert_eq!(out, [Action::Start(lsf, Err(Refusal::Callsign))]);
         }
     }
+    // Reserved bits.
+    assert_eq!(verdict("W1AW", 0xF005), Ok(()));
     for encryption in 1..4 {
         let kind = TYPE_VOICE_STREAM | encryption << 3;
         assert_eq!(verdict("W1AW", kind), Err(Refusal::Encrypted));
     }
-    for kind in [0x0000, 0x0001, 0x0003, 0x0004, 0x1005, 0xF005] {
+    for kind in [0x0000, 0x0001, 0x0003, 0x0004] {
         assert_eq!(verdict("W1AW", kind), Err(Refusal::NotVoice), "{kind:04x}");
     }
 }
