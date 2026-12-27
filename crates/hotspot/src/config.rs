@@ -1,0 +1,128 @@
+//! The configuration file.
+
+use m17_net::link::DEFAULT_PORT;
+use m17_radio::pluto::Gain;
+use serde::Deserialize;
+use std::time::Duration;
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    /// The hotspot's own callsign, used on the reflector link.
+    pub callsign: String,
+    #[serde(default)]
+    pub radio: Radio,
+    /// Leave it out to only listen to the radio.
+    pub reflector: Option<Reflector>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Radio {
+    pub uri: String,
+    pub frequency_mhz: f64,
+    /// Receive gain in dB. Automatic if left out.
+    pub gain_db: Option<f64>,
+    /// How far this device tunes low, in parts per million.
+    pub ppm: f64,
+}
+
+impl Default for Radio {
+    fn default() -> Self {
+        Radio {
+            uri: "ip:192.168.2.1".into(),
+            // See "Frequency" in CLAUDE.md.
+            frequency_mhz: 441.150,
+            gain_db: None,
+            ppm: 0.0,
+        }
+    }
+}
+
+impl Radio {
+    pub fn gain(&self) -> Gain {
+        self.gain_db.map_or(Gain::Auto, Gain::ManualDb)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reflector {
+    pub host: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    pub module: char,
+    /// Relay nothing from the radio.
+    #[serde(default)]
+    pub listen_only: bool,
+    /// Whose transmissions to relay. Only the hotspot's own callsign if left
+    /// out.
+    pub relay_from: Option<Vec<String>>,
+    /// How long to hold frames from the reflector, to even out the network.
+    #[serde(default = "default_buffer")]
+    pub buffer_ms: u64,
+}
+
+impl Reflector {
+    pub fn buffer(&self) -> Duration {
+        Duration::from_millis(self.buffer_ms)
+    }
+}
+
+fn default_port() -> u16 {
+    DEFAULT_PORT
+}
+
+fn default_buffer() -> u64 {
+    200
+}
+
+impl Config {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let config: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+        config.check()?;
+        Ok(config)
+    }
+
+    pub fn relay_from(&self) -> Vec<String> {
+        match &self.reflector {
+            Some(Reflector {
+                relay_from: Some(list),
+                ..
+            }) => list.clone(),
+            _ => vec![self.callsign.clone()],
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        let callsign = |what: &str, c: &str| match m17_sys::address(c) {
+            Ok(_) => Ok(()),
+            Err(_) => Err(format!("{what}: {c:?} is not a callsign")),
+        };
+        callsign("callsign", &self.callsign)?;
+        if !(70.0..=6000.0).contains(&self.radio.frequency_mhz) {
+            return Err("radio.frequency_mhz must be 70 to 6000".into());
+        }
+        if !(-200.0..=200.0).contains(&self.radio.ppm) {
+            return Err("radio.ppm must be -200 to 200".into());
+        }
+        if self.radio.gain_db.is_some_and(|g| !g.is_finite()) {
+            return Err("radio.gain_db must be a number".into());
+        }
+        if let Some(reflector) = &self.reflector {
+            if !reflector.module.is_ascii_uppercase() {
+                return Err("reflector.module must be a letter from A to Z".into());
+            }
+            if reflector.host.is_empty() {
+                return Err("reflector.host is empty".into());
+            }
+            if reflector.buffer_ms > 2000 {
+                return Err("reflector.buffer_ms must be 0 to 2000".into());
+            }
+            for c in reflector.relay_from.iter().flatten() {
+                callsign("reflector.relay_from", c)?;
+            }
+        }
+        Ok(())
+    }
+}

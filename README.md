@@ -25,6 +25,20 @@ With a Pluto at 192.168.2.1:
 cargo run --release -p m17-radio --example listen
 ```
 
+## Hotspot
+
+The `hotspot` program receives, and can pass what it hears to a reflector. It has
+no transmit code yet, so reflector traffic is only logged.
+
+```bash
+cp hotspot.example.toml hotspot.toml    # then set your callsign
+cargo run --release -p hotspot -- hotspot.toml
+```
+
+Without a `[reflector]` section it only listens to the radio. With one, it relays
+only the callsigns in `relay_from`, which is your own if you leave it out. To use
+a recording in place of the radio, add `--iq FILE cs16 RATE`.
+
 ## Reflectors
 
 `m17-net` links to a reflector. Its tests run against a simulated one. To try it

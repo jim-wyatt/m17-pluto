@@ -4,9 +4,9 @@
 //!
 //! OFFSET_HZ is where the signal sits relative to the centre of the recording.
 
-use m17_phy::{Complex32, IQ_RATE, resample::Resampler, rx::Event, rx::Receiver};
+use m17_phy::{IQ_RATE, mixer::Mixer, resample::Resampler, rx::Event, rx::Receiver};
 use m17_radio::file::{self, Format};
-use std::{error::Error, f64::consts::TAU, fs::File, io::BufReader};
+use std::{error::Error, fs::File, io::BufReader};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -24,17 +24,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut input = BufReader::new(File::open(path)?);
     let mut resampler = Resampler::new(rate, IQ_RATE as u32);
     let mut receiver = Receiver::default();
-    let (mut turns, step) = (0.0, -offset / f64::from(rate));
+    let mut mixer = Mixer::new(offset, rate.into());
     let (mut frames, mut unsynced, mut metric) = (0u32, 0u32, 0u64);
     loop {
         let mut iq = file::read(&mut input, format, 1 << 16)?;
         if iq.is_empty() {
             break;
         }
-        for z in &mut iq {
-            *z *= Complex32::from_polar(1.0, (turns * TAU) as f32);
-            turns = (turns + step).fract();
-        }
+        mixer.process(&mut iq);
         let (mut resampled, mut events) = (Vec::new(), Vec::new());
         resampler.process(&iq, &mut resampled);
         receiver.process(&resampled, &mut events);

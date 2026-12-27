@@ -11,12 +11,11 @@
 //!   --seconds N      stop by itself
 
 use m17_phy::rx::{DOUBTFUL_METRIC, Event, Receiver, Signal};
-use m17_phy::{Complex32, filter};
+use m17_phy::{filter, mixer::Mixer};
 use m17_radio::file;
 use m17_radio::pluto::{Gain, Pluto, SAMPLE_RATE, Settings};
 use m17_sys::StreamFrame;
 use std::error::Error;
-use std::f64::consts::TAU;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::process::ExitCode;
@@ -148,7 +147,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut receiver = Receiver::default();
     let mut channel = filter::channel_filter();
     let mut totals: Option<Totals> = None;
-    let (mut turns, step) = (0.0, -shift_hz / f64::from(SAMPLE_RATE));
+    let mut mixer = Mixer::new(shift_hz, SAMPLE_RATE.into());
     let (mut iq, mut events) = (Vec::new(), Vec::new());
     let (mut band, mut in_channel) = ((0.0, 0), (0.0, 0));
     let (mut blocks, mut overruns) = (0u64, 0u32);
@@ -170,10 +169,9 @@ fn run() -> Result<(), Box<dyn Error>> {
         if let Some(out) = &mut recording {
             file::write_cs16(out, &iq)?;
         }
-        for z in &mut iq {
+        mixer.process(&mut iq);
+        for z in &iq {
             band = (band.0 + f64::from(z.norm_sqr()), band.1 + 1);
-            *z *= Complex32::from_polar(1.0, (turns * TAU) as f32);
-            turns = (turns + step).fract();
             if let Some(z) = channel.push(*z) {
                 in_channel = (in_channel.0 + f64::from(z.norm_sqr()), in_channel.1 + 1);
             }

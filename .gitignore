@@ -2,6 +2,7 @@
 *.iq
 *.sigmf-data
 /recordings
+/hotspot.toml
 # Downloads and output of firmware/rt950pro/build.sh
 /firmware/rt950pro/*/
 !/firmware/rt950pro/tx-signal/
