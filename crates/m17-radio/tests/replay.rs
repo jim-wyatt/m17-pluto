@@ -16,8 +16,7 @@ fn recording() -> Vec<Complex32> {
 }
 
 fn expect_exact(iq: &[Complex32]) {
-    let mut events = Vec::new();
-    Receiver::default().process(iq, &mut events);
+    let events = decode(iq);
     assert_eq!(events.len(), 22);
     let Event::Lsf(lsf) = &events[0] else {
         panic!("{:?}", events[0]);
@@ -62,4 +61,93 @@ fn decodes_it_with_noise_and_carrier_and_clock_errors() {
         };
         expect_exact(&channel.apply(&iq));
     }
+}
+
+/// FM-modulate a 48 kHz, 16-bit baseband recording the way a radio would.
+fn modulated(baseband: &[u8], hz_per_unit: f32) -> Vec<Complex32> {
+    let mut phase = 0.0f32;
+    let iq: Vec<_> = baseband
+        .as_chunks()
+        .0
+        .iter()
+        .map(|b| {
+            let hz = f32::from(i16::from_le_bytes(*b)) * hz_per_unit;
+            phase = (phase + std::f32::consts::TAU * hz / 48_000.0) % std::f32::consts::TAU;
+            Complex32::from_polar(1.0, phase)
+        })
+        .collect();
+    let mut out = Vec::new();
+    Resampler::new(48_000, IQ_RATE as u32).process(&iq, &mut out);
+    out
+}
+
+fn decode(iq: &[Complex32]) -> Vec<Event> {
+    let mut events = Vec::new();
+    Receiver::default().process(iq, &mut events);
+    events
+}
+
+/// Scales that give 2400 Hz outer deviation.
+const OPENRTX_TX_HZ: f32 = 0.0968;
+const OPENRTX_REFERENCE_HZ: f32 = 0.3537;
+
+#[test]
+fn decodes_the_openrtx_transmitter() {
+    let baseband = include_bytes!("data/openrtx_tx_48k.s16");
+    expect_exact(&modulated(baseband, OPENRTX_TX_HZ));
+}
+
+#[test]
+fn rejects_inverted_polarity() {
+    let baseband = include_bytes!("data/openrtx_tx_48k.s16");
+    assert_eq!(decode(&modulated(baseband, -OPENRTX_TX_HZ)), []);
+}
+
+/// The source, the frame numbers and the payload of a run of OpenRTX's
+/// reference recording.
+fn expect_reference(events: &[Event], first: u16) {
+    const PAYLOAD: [u8; 16] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 0x2a, 0xab, 0x88, 0x7a, 0x5e, 0x7f, 0, 0,
+    ];
+    let mut numbers = Vec::new();
+    let mut links = 0;
+    for event in events {
+        match event {
+            Event::Lsf(lsf) => {
+                links += 1;
+                assert_eq!((lsf.src().as_str(), lsf.dst().as_str()), ("OPNRTX", "@ALL"));
+            }
+            Event::Frame {
+                frame,
+                synced,
+                signal,
+            } => {
+                assert!(synced);
+                assert_eq!(frame.payload, PAYLOAD);
+                assert!((signal.deviation_hz - 2400.0).abs() < 50.0, "{signal:?}");
+                numbers.push(frame.frame_number);
+            }
+            Event::End { .. } => panic!("the recording has no end"),
+        }
+    }
+    assert_eq!(links, 1);
+    assert_eq!(numbers, (first..72).collect::<Vec<_>>());
+}
+
+#[test]
+fn decodes_the_openrtx_reference_recording() {
+    let baseband = include_bytes!("data/openrtx_reference_48k.s16");
+    let events = decode(&modulated(baseband, OPENRTX_REFERENCE_HZ));
+    assert!(matches!(events[0], Event::Lsf(_)));
+    expect_reference(&events, 0);
+}
+
+#[test]
+fn joins_the_openrtx_reference_recording_late() {
+    // One second in, so the callsign has to come from the link data that is
+    // spread over the voice frames.
+    let baseband = &include_bytes!("data/openrtx_reference_48k.s16")[96_000..];
+    let events = decode(&modulated(baseband, OPENRTX_REFERENCE_HZ));
+    assert!(matches!(events[0], Event::Frame { .. }));
+    expect_reference(&events, 23);
 }

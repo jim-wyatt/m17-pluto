@@ -12,3 +12,24 @@ come from `testStream(t, 20)` in its test suite, modulated by
 `SX1255.modulateBursts` and scaled to half of full scale.
 
 It is a generated signal, not an off-air recording.
+
+## openrtx_tx_48k.s16
+
+A 20-frame voice transmission with the same addresses and payload as above, as
+16-bit little-endian mono baseband at 48 kS/s. The tests FM-modulate it.
+
+Made on 27 December 2026 with the frame encoder and transmit modulator from the
+radio firmware https://github.com/OpenRTX/OpenRTX at commit 081eb87
+(GPL-3.0-or-later), compiled for a PC. They do not use libm17. The calls were
+`sendPreamble`, `encodeLsf`, `encodeStreamFrame` 20 times and `encodeEotFrame`,
+with `invertPhase(false)`. The preamble is 160 ms, as the firmware sends it.
+
+## openrtx_reference_48k.s16
+
+The first 3 seconds of `tests/unit/assets/M17_test_baseband.raw` from the same
+OpenRTX commit (GPL-3.0-or-later): OPNRTX to @ALL, 16-bit little-endian mono
+baseband at 48 kS/s. The original is 26.6 seconds long and stops before the end
+of the transmission. OpenRTX's tests describe the sister file
+`M17_test_baseband_dc.raw` as made in 2021 with a software modulator.
+
+Neither is an off-air recording.
