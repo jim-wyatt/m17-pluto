@@ -30,7 +30,8 @@ pub type PayloadSymbols = [f32; PAYLOAD_SYMBOLS];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
-    /// A callsign cannot be encoded, or a hash address was used as the source.
+    /// A callsign cannot be encoded, or the source is a hash address or the
+    /// broadcast address.
     Callsign,
     /// The LICH counter is above 5.
     LichCounter,
@@ -67,11 +68,20 @@ impl Lsf {
                 std::ptr::null(),
             )
         };
-        if ret == 0 {
+        // libm17 accepts the broadcast address as a source.
+        if ret == 0 && raw.src != [0xFF; 6] {
             Ok(Self::from_raw(&raw))
         } else {
             Err(Error::Callsign)
         }
+    }
+
+    /// From everything but the CRC, which is how reflectors carry it.
+    pub fn from_lsd(lsd: &[u8; LSF_BYTES - 2]) -> Self {
+        let mut b = [0; LSF_BYTES];
+        b[..LSF_BYTES - 2].copy_from_slice(lsd);
+        b[LSF_BYTES - 2..].copy_from_slice(&crc(lsd).to_be_bytes());
+        Lsf(b)
     }
 
     pub fn crc_ok(&self) -> bool {
@@ -110,6 +120,13 @@ impl Lsf {
         b[28..30].copy_from_slice(&raw.crc);
         Lsf(b)
     }
+}
+
+/// Encode the callsign of a station that sends. Hash addresses and the
+/// broadcast address are errors.
+pub fn address(callsign: &str) -> Result<[u8; 6], Error> {
+    let lsf = Lsf::new(callsign, "@ALL", 0)?;
+    Ok(lsf.0[6..12].try_into().unwrap())
 }
 
 /// Decode a 6-byte address. Reserved addresses give an empty string.
@@ -284,11 +301,14 @@ mod tests {
         assert_eq!(lsf.0[0..6], [0xff; 6]);
         assert_eq!((lsf.src().as_str(), lsf.dst().as_str()), ("AB1CD", "@ALL"));
         assert!(lsf.crc_ok());
+        assert_eq!(Lsf::from_lsd(lsf.0[..28].try_into().unwrap()), lsf);
+        assert_eq!(address("AB1CD").unwrap(), lsf.0[6..12]);
+        assert_eq!(address("@ALL"), Err(Error::Callsign));
     }
 
     #[test]
     fn bad_input_is_an_error() {
-        for src in ["", "TOOLONGCALL", "A\0B", "#ABC", "A_B"] {
+        for src in ["", "TOOLONGCALL", "A\0B", "#ABC", "A_B", "@ALL"] {
             assert_eq!(Lsf::new(src, "@ALL", 0), Err(Error::Callsign), "{src:?}");
         }
         let lsf = Lsf::new("AB1CD", "@ALL", 0).unwrap();

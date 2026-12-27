@@ -1,0 +1,10 @@
+[package]
+name = "m17-net"
+description = "M17 reflector client, and a simulated reflector to test it with"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+m17-sys.workspace = true

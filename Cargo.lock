@@ -159,6 +159,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "m17-net"
+version = "0.1.0"
+dependencies = [
+ "m17-sys",
+]
+
+[[package]]
 name = "m17-phy"
 version = "0.1.0"
 dependencies = [

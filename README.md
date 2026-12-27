@@ -25,6 +25,16 @@ With a Pluto at 192.168.2.1:
 cargo run --release -p m17-radio --example listen
 ```
 
+## Reflectors
+
+`m17-net` links to a reflector. Its tests run against a simulated one. To try it
+by hand, run [mrefd](https://github.com/n7tae/mrefd) on your own computer and use
+your callsign:
+
+```bash
+cargo run -p m17-net --example link -- 127.0.0.1 A CALLSIGN --send PARROT 50
+```
+
 ## Firmware for the test radio
 
 [firmware/rt950pro](firmware/rt950pro) builds M17 firmware for the Radtel
