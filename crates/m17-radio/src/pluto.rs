@@ -1,11 +1,18 @@
-//! ADALM-Pluto and compatible AD936x boards. Receive only.
+//! ADALM-Pluto and compatible AD936x boards.
 //!
 //! The transmitter is on after every boot, so the first thing done with a
-//! connection is to switch it off and check that it is off.
+//! connection is to switch it off and check that it is off. Only `transmit`
+//! switches it on, and only on `CHANNELS_HZ`.
+//!
+//! A program that is killed cannot switch it off again, nor can one whose cable
+//! is pulled. That is up to `device/tx-watchdog.sh`, which runs on the board.
 
-use iio::{Context, Direction, InputStream, Result};
+use iio::{Context, Direction, InputStream, OutputStream, Result};
 use num_complex::Complex32;
-use std::time::Duration;
+use std::{
+    thread::sleep,
+    time::{Duration, Instant},
+};
 
 /// Rate of the AD936x, before the FPGA's decimator.
 const ADC_RATE: u32 = 3_072_000;
@@ -20,6 +27,35 @@ const TX_OFF_GAIN_DB: f64 = -89.75;
 const BLOCK: usize = SAMPLE_RATE as usize / 25;
 /// About 0.6 s of slack in the device for scheduling and USB hiccups.
 const KERNEL_BUFFERS: u32 = 16;
+
+/// The hotspot channels of the SERA band plan, in Hz. See "Frequency" in
+/// CLAUDE.md. Nothing transmits anywhere else.
+pub const CHANNELS_HZ: [u32; 10] = [
+    440_925_000,
+    440_950_000,
+    440_975_000,
+    441_025_000,
+    441_050_000,
+    441_075_000,
+    441_100_000,
+    441_125_000,
+    441_150_000,
+    441_175_000,
+];
+
+/// 20 ms.
+const TX_BLOCK: usize = SAMPLE_RATE as usize / 50;
+const TX_BUFFERS: usize = 16;
+/// Silence sent ahead, in blocks. It is how late the next samples may be.
+const TX_LEAD: usize = 6;
+/// Room for the overshoot of the FPGA's interpolation filter.
+const TX_AMPLITUDE: f32 = 0.7;
+/// The watchdog has to act within this time to pass `check_watchdog`.
+const WATCHDOG: Duration = Duration::from_secs(2);
+
+/// Status register of the DAC core, cleared by writing it.
+const DAC_STATUS: u32 = 0x8000_0088;
+const DAC_UNDERFLOW: u32 = 1 << 0;
 
 /// Status register of the ADC core. The overflow bit is cleared by writing it.
 const ADC_STATUS: u32 = 0x8000_0088;
@@ -37,6 +73,35 @@ pub struct Settings {
     /// Local oscillator, not necessarily the wanted signal: see `Receiver`.
     pub lo_hz: u64,
     pub gain: Gain,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TxSettings {
+    /// One of `CHANNELS_HZ`.
+    pub channel_hz: u32,
+    /// How far the device tunes low, in parts per million.
+    pub ppm: f64,
+    /// 0 is full power, about 9 dBm. The least is -89.75.
+    pub gain_db: f64,
+    /// Do everything except switch the transmitter on, for tests.
+    pub silent: bool,
+}
+
+impl TxSettings {
+    /// What to tune to, if that is allowed.
+    fn lo_hz(&self) -> Result<u64> {
+        let refuse = |why: String| Err(iio::Error::invalid(why));
+        if !CHANNELS_HZ.contains(&self.channel_hz) {
+            return refuse(format!("{} Hz is not a hotspot channel", self.channel_hz));
+        }
+        if !(-200.0..=200.0).contains(&self.ppm) {
+            return refuse(format!("a correction of {} ppm", self.ppm));
+        }
+        if !(TX_OFF_GAIN_DB..=0.0).contains(&self.gain_db) {
+            return refuse(format!("a transmit gain of {} dB", self.gain_db));
+        }
+        Ok((f64::from(self.channel_hz) * (1.0 + self.ppm * 1e-6)).round() as u64)
+    }
 }
 
 /// A connected device with its transmitter off.
@@ -63,10 +128,16 @@ impl Pluto {
         let phy = self.context.device("ad9361-phy")?;
         let lo = phy.channel("altvoltage1", Direction::Output)?;
         let tx = phy.channel("voltage0", Direction::Output)?;
-        // Try both even if one fails.
+        // Try everything even if something fails.
         let gain = tx.write("hardwaregain", TX_OFF_GAIN_DB);
+        // The second transmitter of a 2R2T board, which nothing here uses.
+        let second = match phy.channel("voltage1", Direction::Output) {
+            Ok(tx2) => tx2.write("hardwaregain", TX_OFF_GAIN_DB),
+            Err(_) => Ok(()),
+        };
         lo.write("powerdown", 1)?;
         gain?;
+        second?;
         expect("TX LO powerdown", lo.read_number("powerdown")?, 1.0, 0.0)?;
         expect(
             "TX gain",
@@ -74,6 +145,96 @@ impl Pluto {
             TX_OFF_GAIN_DB,
             0.01,
         )
+    }
+
+    /// Tune and set up everything for transmitting, with the transmitter off.
+    fn prepare(&self, lo_hz: u64) -> Result<()> {
+        self.silence_transmitter()?;
+        let phy = self.context.device("ad9361-phy")?;
+        let tx = phy.channel("voltage0", Direction::Output)?;
+        let lo = phy.channel("altvoltage1", Direction::Output)?;
+        let dac = self.context.device("cf-ad9361-dds-core-lpc")?;
+        // The core's own test tones, which it sends while there is no stream.
+        // A 2R2T board has eight.
+        for n in 0..8 {
+            if let Ok(tone) = dac.channel(&format!("altvoltage{n}"), Direction::Output) {
+                tone.write("scale", 0)?;
+                expect("test tone", tone.read_number("scale")?, 0.0, 0.0)?;
+            }
+        }
+        // Writing these can start a calibration that disturbs the receiver, and
+        // the receiver shares the first one.
+        let set = |channel: &iio::Channel, attr, value: u32, tolerance| {
+            let right = |got: f64| (got - f64::from(value)).abs() <= tolerance;
+            if !right(channel.read_number(attr)?) {
+                channel.write(attr, value)?;
+            }
+            expect(attr, channel.read_number(attr)?, value.into(), tolerance)
+        };
+        set(&tx, "sampling_frequency", ADC_RATE, 2.0)?;
+        set(&tx, "rf_bandwidth", RF_BANDWIDTH, 1000.0)?;
+        let i = dac.channel("voltage0", Direction::Output)?;
+        set(&i, "sampling_frequency", SAMPLE_RATE, 1.0)?;
+        lo.write("frequency", lo_hz)?;
+        expect("TX LO", lo.read_number("frequency")?, lo_hz as f64, 10.0)?;
+        expect("TX LO powerdown", lo.read_number("powerdown")?, 1.0, 0.0)
+    }
+
+    /// Switch the transmitter on. It is off again when the result is dropped.
+    pub fn transmit(&self, settings: &TxSettings) -> Result<Transmission<'_>> {
+        self.prepare(settings.lo_hz()?)?;
+        let phy = self.context.device("ad9361-phy")?;
+        let tx = phy.channel("voltage0", Direction::Output)?;
+        let dac = self.context.device("cf-ad9361-dds-core-lpc")?;
+        let i = dac.channel("voltage0", Direction::Output)?;
+        let q = dac.channel("voltage1", Direction::Output)?;
+        let mut transmission = Transmission {
+            stream: dac.output_iq(i, q, TX_BLOCK, TX_BUFFERS as u32)?,
+            lo: phy.channel("altvoltage1", Direction::Output)?,
+            pluto: self,
+            block: Vec::with_capacity(TX_BLOCK),
+            silent: settings.silent,
+        };
+        if !settings.silent {
+            transmission.lo.write("powerdown", 0)?;
+            transmission.check_power()?;
+        }
+        for _ in 0..TX_LEAD {
+            transmission.send_block()?;
+        }
+        // Starting may set the flag.
+        transmission.underflowed()?;
+        if !settings.silent {
+            tx.write("hardwaregain", settings.gain_db)?;
+            let gain = tx.read_number("hardwaregain")?;
+            expect("TX gain", gain, settings.gain_db, 0.25)?;
+        }
+        Ok(transmission)
+    }
+
+    /// See whether the watchdog on the board works: switch the oscillator on,
+    /// with the largest attenuation and no samples, and leave it to the watchdog
+    /// to switch it off.
+    pub fn check_watchdog(&self, settings: &TxSettings) -> Result<()> {
+        self.prepare(settings.lo_hz()?)?;
+        let phy = self.context.device("ad9361-phy")?;
+        let lo = phy.channel("altvoltage1", Direction::Output)?;
+        let deadline = Instant::now() + WATCHDOG;
+        let mut result = lo.write("powerdown", 0);
+        while result.is_ok() {
+            match lo.read_number("powerdown") {
+                Ok(1.0) => break,
+                Ok(_) if Instant::now() > deadline => {
+                    result = Err(iio::Error::invalid(
+                        "the transmit watchdog is not running on the board, see device/README.md",
+                    ));
+                }
+                Ok(_) => sleep(Duration::from_millis(50)),
+                Err(e) => result = Err(e),
+            }
+        }
+        let silenced = self.silence_transmitter();
+        result.and(silenced)
     }
 
     pub fn receive(&self, settings: &Settings) -> Result<Receiver<'_>> {
@@ -121,8 +282,8 @@ impl Pluto {
 
 impl Drop for Pluto {
     fn drop(&mut self) {
-        // Nothing here turns the transmitter on. This is only a last check,
-        // and there is nobody left to report a failure to.
+        // The last of several chances, and there is nobody left to report a
+        // failure to.
         let _ = self.silence_transmitter();
     }
 }
@@ -156,6 +317,80 @@ impl Receiver<'_> {
     }
 }
 
+/// The transmitter, on, at `SAMPLE_RATE`.
+pub struct Transmission<'a> {
+    stream: OutputStream<'a>,
+    lo: iio::Channel<'a>,
+    pluto: &'a Pluto,
+    block: Vec<Complex32>,
+    silent: bool,
+}
+
+impl Transmission<'_> {
+    /// Send samples of amplitude 1 at most. Waits while the device has plenty.
+    pub fn write(&mut self, iq: &[Complex32]) -> Result<()> {
+        for &z in iq {
+            self.block.push(z);
+            if self.block.len() == TX_BLOCK {
+                self.send_block()?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Wait until everything has gone out, and switch off. Whether samples came
+    /// too late, leaving gaps.
+    pub fn finish(mut self) -> Result<bool> {
+        self.send_block()?;
+        // When the device has taken as many blocks of silence as it can hold,
+        // nothing else is left in it.
+        for _ in 0..TX_BUFFERS {
+            self.send_block()?;
+        }
+        let gaps = self.underflowed()?;
+        // The watchdog or another program may have switched it off.
+        self.check_power()?;
+        self.pluto.silence_transmitter()?;
+        Ok(gaps)
+    }
+
+    /// Send what there is, filled up with silence.
+    fn send_block(&mut self) -> Result<()> {
+        let mut samples = self.block.drain(..);
+        self.stream.write(|| {
+            let z = samples.next().unwrap_or_default() * TX_AMPLITUDE;
+            (z.re, z.im)
+        })
+    }
+
+    fn check_power(&self) -> Result<()> {
+        let want = if self.silent { 1.0 } else { 0.0 };
+        expect(
+            "TX LO powerdown",
+            self.lo.read_number("powerdown")?,
+            want,
+            0.0,
+        )
+    }
+
+    /// Whether samples were missing since the last call.
+    fn underflowed(&self) -> Result<bool> {
+        let dac = self.stream.device();
+        let set = dac.read_register(DAC_STATUS)? & DAC_UNDERFLOW != 0;
+        if set {
+            dac.write_register(DAC_STATUS, DAC_UNDERFLOW)?;
+        }
+        Ok(set)
+    }
+}
+
+impl Drop for Transmission<'_> {
+    fn drop(&mut self) {
+        // Before the stream goes, so that its end is not heard.
+        let _ = self.pluto.silence_transmitter();
+    }
+}
+
 /// The driver rounds or clamps what it cannot do, so check what it did.
 fn expect(what: &str, got: f64, want: f64, tolerance: f64) -> Result<()> {
     if (got - want).abs() <= tolerance {
@@ -164,5 +399,33 @@ fn expect(what: &str, got: f64, want: f64, tolerance: f64) -> Result<()> {
         Err(iio::Error::invalid(format!(
             "{what} is {got}, expected {want}"
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tunes_only_to_hotspot_channels() {
+        let ok = TxSettings {
+            channel_hz: 441_150_000,
+            ppm: 10.0,
+            gain_db: -30.0,
+            silent: false,
+        };
+        assert_eq!(ok.lo_hz().unwrap(), 441_154_412);
+        for channel_hz in CHANNELS_HZ {
+            assert!(TxSettings { channel_hz, ..ok }.lo_hz().is_ok());
+        }
+        for channel_hz in [0, 441_000_000, 441_150_001, 436_000_000, 2_450_000_000] {
+            assert!(TxSettings { channel_hz, ..ok }.lo_hz().is_err());
+        }
+        for ppm in [201.0, -201.0, f64::NAN, f64::INFINITY] {
+            assert!(TxSettings { ppm, ..ok }.lo_hz().is_err());
+        }
+        for gain_db in [0.25, -90.0, f64::NAN] {
+            assert!(TxSettings { gain_db, ..ok }.lo_hz().is_err());
+        }
     }
 }

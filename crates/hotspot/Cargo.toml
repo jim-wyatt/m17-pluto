@@ -1,6 +1,6 @@
 [package]
 name = "hotspot"
-description = "M17 hotspot. It has no transmit code for a radio yet"
+description = "M17 hotspot"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

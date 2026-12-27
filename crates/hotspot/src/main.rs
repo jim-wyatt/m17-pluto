@@ -1,12 +1,14 @@
 //! hotspot CONFIG [--check] [--iq FILE cs16|cf32 RATE OFFSET_HZ]
-//!                [--transmit --tx-iq FILE]
+//!                [--transmit [--tx-iq FILE]]
 //!
 //! --check only reads the configuration. --iq plays a recording in place of the
-//! radio, and stops after it. --transmit --tx-iq writes what would go on the air
-//! to a file, as cs16 at 384 kS/s. There is no way to transmit with a radio yet.
+//! radio, and stops after it. --transmit switches the transmitter on when there
+//! is something to send, if the configuration allows it too. With --tx-iq that
+//! goes to a file instead, as cs16 at 384 kS/s.
 
 use hotspot::{
     config::Config,
+    pluto_sink::PlutoSink,
     run::{LogOutput, run},
     source::Source,
     transmitter::{FileSink, Permit, Transmitter},
@@ -21,7 +23,7 @@ use std::{
 };
 
 const USAGE: &str = "usage: hotspot CONFIG [--check] \
-    [--iq FILE cs16|cf32 RATE OFFSET_HZ] [--transmit --tx-iq FILE]";
+    [--iq FILE cs16|cf32 RATE OFFSET_HZ] [--transmit [--tx-iq FILE]]";
 
 fn main() -> ExitCode {
     match start() {
@@ -72,7 +74,15 @@ fn start() -> Result<(), String> {
     }
     let transmitter = match (transmit, tx_file) {
         (false, None) => None,
-        (true, None) => return Err("--transmit needs --tx-iq: there is no radio for it yet".into()),
+        (true, None) => {
+            let permit = Permit::new(&config, true)?;
+            let sink = PlutoSink::new(&permit, &config).map_err(|e| format!("TX: {e}"))?;
+            println!(
+                "TX: the radio transmits on {:.4} MHz, gain {} dB",
+                config.radio.frequency_mhz, config.transmit.gain_db
+            );
+            Some(Transmitter::new(&permit, Box::new(sink)))
+        }
         (flag, Some(file)) => {
             let permit = Permit::new(&config, flag)?;
             let sink = FileSink::create(file).map_err(|e| format!("{file}: {e}"))?;

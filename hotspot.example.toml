@@ -10,7 +10,8 @@ frequency_mhz = 441.150
 ppm = 0.0           # how far your Pluto tunes low
 
 [transmit]
-enabled = false     # also needs --transmit; only writes a file for now
+enabled = false     # also needs --transmit
+gain_db = -30.0     # 0 is full power, about 9 dBm on a Pluto
 can = 0             # channel access number
 
 # Without this section the hotspot only listens to the radio.

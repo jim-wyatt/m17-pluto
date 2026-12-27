@@ -1,10 +1,8 @@
-//! Turns orders into IQ in a thread of its own.
-//!
-//! There is no radio behind it yet: the only `Sink` writes a file.
+//! Turns orders into IQ in a thread of its own, for a `Sink`.
 
 use crate::{air::Order, config::Config};
 use m17_phy::{Complex32, IQ_RATE, tx::Modulator};
-use m17_radio::file::write_cs16;
+use m17_radio::{file::write_cs16, pluto::CHANNELS_HZ};
 use std::{
     fs::File,
     io::{self, BufWriter, Write},
@@ -16,21 +14,6 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
-
-/// The hotspot channels of the SERA band plan, in Hz. See "Frequency" in
-/// CLAUDE.md.
-pub const CHANNELS_HZ: [u32; 10] = [
-    440_925_000,
-    440_950_000,
-    440_975_000,
-    441_025_000,
-    441_050_000,
-    441_075_000,
-    441_100_000,
-    441_125_000,
-    441_150_000,
-    441_175_000,
-];
 
 /// The transmitter stops here by itself, whatever it is told.
 const LIMIT: Duration = Duration::from_secs(180);
@@ -78,7 +61,7 @@ pub trait Sink: Send {
     /// Wait for room. The amplitude is at most 1.
     fn write(&mut self, iq: &[Complex32]) -> io::Result<()>;
     /// Return when nothing is on the air any more. It is called after every
-    /// `start`, even one that failed.
+    /// `start`, even one that failed. An error says what went wrong since then.
     fn stop(&mut self) -> io::Result<()>;
 }
 
@@ -232,7 +215,7 @@ struct Keyed<'a> {
 impl Drop for Keyed<'_> {
     fn drop(&mut self) {
         if let Err(e) = self.sink.stop() {
-            let _ = self.notes.send(format!("TX: cannot stop: {e}"));
+            let _ = self.notes.send(format!("TX: {e}"));
         }
         self.on_air.store(false, SeqCst);
     }

@@ -1,6 +1,6 @@
 [package]
 name = "m17-radio"
-description = "Radio backends: IQ files, a simulated channel and the Pluto (receive only)"
+description = "Radio backends: IQ files, a simulated channel and the Pluto"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

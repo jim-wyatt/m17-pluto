@@ -1,8 +1,8 @@
 # M17 hotspot in Rust
 
 An M17 (amateur digital voice) hotspot for the ADALM-Pluto, and later the
-PlutoSky R1. It is under development: it receives, and cannot transmit with a
-radio yet.
+PlutoSky R1. It is under development: it receives, and its transmitter has not
+been tested on the air yet.
 
 ## Build
 
@@ -44,6 +44,13 @@ To see what the hotspot would transmit, set `enabled = true` under `[transmit]`
 and add `--transmit --tx-iq FILE`. That writes 16-bit IQ at 384 kS/s. It sends
 under your callsign and names the original talker in the extended callsign data.
 A transmission addressed to `ECHO` is recorded and sent back.
+
+Without `--tx-iq` it transmits with the Pluto. You need an amateur radio licence,
+a filter for the band between the Pluto and an antenna, and the
+[transmit watchdog](device/README.md) on the Pluto. Only the hotspot channels of
+the local band plan are allowed, listed as `CHANNELS_HZ` in
+`crates/m17-radio/src/pluto.rs`. If you connect the transmitter to a receiver with
+a cable, put 30 dB of attenuation in between.
 
 ## Build for the boards
 

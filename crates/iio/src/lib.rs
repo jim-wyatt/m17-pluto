@@ -175,37 +175,19 @@ impl<'a> Device<'a> {
         samples: usize,
         kernel_buffers: u32,
     ) -> Result<InputStream<'a>> {
-        let device = self.raw.as_ptr();
-        // SAFETY: valid device, with every index below the reported count, and
-        // both channels belong to a live context.
-        let raw = unsafe {
-            for n in 0..ffi::iio_device_get_channels_count(device) {
-                ffi::iio_channel_disable(ffi::iio_device_get_channel(device, n));
-            }
-            ffi::iio_channel_enable(i.raw.as_ptr());
-            ffi::iio_channel_enable(q.raw.as_ptr());
-            let ret = ffi::iio_device_set_kernel_buffers_count(device, kernel_buffers);
-            check(ret.into(), || format!("setting {} buffer count", self.name))?;
-            ffi::iio_device_create_buffer(device, samples, false)
-        };
-        let raw = NonNull::new(raw).ok_or_else(|| {
-            error(
-                format!("creating a buffer on {}", self.name),
-                io::Error::last_os_error(),
-            )
-        })?;
-        // Constructed first, so that an error below still frees the buffer.
-        let stream = InputStream {
-            raw,
-            device: self,
-            scale: i.scale()?,
-            i,
-            q,
-        };
-        if stream.q.scale()? != stream.scale {
-            return Err(missing("matching I and Q formats"));
-        }
-        Ok(stream)
+        IqBuffer::new(self, i, q, samples, kernel_buffers).map(InputStream)
+    }
+
+    /// Start streaming to exactly the `i` and `q` channels. Nothing goes out
+    /// before the first `write`.
+    pub fn output_iq(
+        self,
+        i: Channel<'a>,
+        q: Channel<'a>,
+        samples: usize,
+        kernel_buffers: u32,
+    ) -> Result<OutputStream<'a>> {
+        IqBuffer::new(self, i, q, samples, kernel_buffers).map(OutputStream)
     }
 }
 
@@ -282,7 +264,8 @@ impl Channel<'_> {
     }
 }
 
-pub struct InputStream<'a> {
+/// A buffer with one I and one Q channel.
+struct IqBuffer<'a> {
     raw: NonNull<ffi::iio_buffer>,
     device: Device<'a>,
     i: Channel<'a>,
@@ -290,25 +273,59 @@ pub struct InputStream<'a> {
     scale: f32,
 }
 
-impl<'a> InputStream<'a> {
-    pub fn device(&self) -> &Device<'a> {
-        &self.device
+impl<'a> IqBuffer<'a> {
+    fn new(
+        device: Device<'a>,
+        i: Channel<'a>,
+        q: Channel<'a>,
+        samples: usize,
+        kernel_buffers: u32,
+    ) -> Result<Self> {
+        let d = device.raw.as_ptr();
+        // SAFETY: valid device, with every index below the reported count, and
+        // both channels belong to a live context.
+        let raw = unsafe {
+            for n in 0..ffi::iio_device_get_channels_count(d) {
+                ffi::iio_channel_disable(ffi::iio_device_get_channel(d, n));
+            }
+            ffi::iio_channel_enable(i.raw.as_ptr());
+            ffi::iio_channel_enable(q.raw.as_ptr());
+            let ret = ffi::iio_device_set_kernel_buffers_count(d, kernel_buffers);
+            check(ret.into(), || {
+                format!("setting {} buffer count", device.name)
+            })?;
+            ffi::iio_device_create_buffer(d, samples, false)
+        };
+        let raw = NonNull::new(raw).ok_or_else(|| {
+            error(
+                format!("creating a buffer on {}", device.name),
+                io::Error::last_os_error(),
+            )
+        })?;
+        // Constructed first, so that an error below still frees the buffer.
+        let buffer = IqBuffer {
+            raw,
+            device,
+            scale: i.scale()?,
+            i,
+            q,
+        };
+        if buffer.q.scale()? != buffer.scale {
+            return Err(missing("matching I and Q formats"));
+        }
+        Ok(buffer)
     }
 
-    /// Wait for the next buffer and pass each (I, Q) pair to `sink`.
-    pub fn read(&mut self, mut sink: impl FnMut(f32, f32)) -> Result<()> {
+    /// Visit the place of each (I, Q) pair. Both pointers are good for two
+    /// bytes, and may be unaligned.
+    fn for_each(&mut self, mut visit: impl FnMut(*mut i16, *mut i16)) -> Result<()> {
         let raw = self.raw.as_ptr();
-        // SAFETY: valid buffer, exclusively borrowed.
-        let ret = unsafe { ffi::iio_buffer_refill(raw) };
-        check(ret as i64, || {
-            format!("receiving from {}", self.device.name)
-        })?;
-        // SAFETY: valid buffer, and both channels belong to it. The pointers
-        // stay valid until the next refill.
+        // SAFETY: valid buffer, exclusively borrowed, and both channels belong
+        // to it. The pointers stay valid until the next refill or push.
         let (mut i, mut q, end, step) = unsafe {
             (
-                ffi::iio_buffer_first(raw, self.i.raw.as_ptr()) as *const u8,
-                ffi::iio_buffer_first(raw, self.q.raw.as_ptr()) as *const u8,
+                ffi::iio_buffer_first(raw, self.i.raw.as_ptr()) as *mut u8,
+                ffi::iio_buffer_first(raw, self.q.raw.as_ptr()) as *mut u8,
                 ffi::iio_buffer_end(raw) as usize,
                 ffi::iio_buffer_step(raw),
             )
@@ -318,18 +335,7 @@ impl<'a> InputStream<'a> {
             return Err(error("buffer layout", io::ErrorKind::InvalidData.into()));
         }
         while (i as usize).max(q as usize) + 2 <= end {
-            // SAFETY: both samples lie before `end`, checked just above. The
-            // layout comes from libiio, so alignment is not assumed.
-            let (a, b) = unsafe {
-                (
-                    i.cast::<i16>().read_unaligned(),
-                    q.cast::<i16>().read_unaligned(),
-                )
-            };
-            sink(
-                f32::from(i16::from_le(a)) * self.scale,
-                f32::from(i16::from_le(b)) * self.scale,
-            );
+            visit(i.cast(), q.cast());
             i = i.wrapping_add(step);
             q = q.wrapping_add(step);
         }
@@ -337,10 +343,63 @@ impl<'a> InputStream<'a> {
     }
 }
 
-impl Drop for InputStream<'_> {
+impl Drop for IqBuffer<'_> {
     fn drop(&mut self) {
         // SAFETY: owned, and its context is still borrowed.
         unsafe { ffi::iio_buffer_destroy(self.raw.as_ptr()) }
+    }
+}
+
+pub struct InputStream<'a>(IqBuffer<'a>);
+
+impl<'a> InputStream<'a> {
+    pub fn device(&self) -> &Device<'a> {
+        &self.0.device
+    }
+
+    /// Wait for the next buffer and pass each (I, Q) pair to `sink`.
+    pub fn read(&mut self, mut sink: impl FnMut(f32, f32)) -> Result<()> {
+        // SAFETY: valid buffer, exclusively borrowed.
+        let ret = unsafe { ffi::iio_buffer_refill(self.0.raw.as_ptr()) };
+        check(ret as i64, || {
+            format!("receiving from {}", self.0.device.name)
+        })?;
+        let scale = self.0.scale;
+        self.0.for_each(|i, q| {
+            // SAFETY: `for_each` promises two readable bytes at each.
+            let (a, b) = unsafe { (i.read_unaligned(), q.read_unaligned()) };
+            sink(
+                f32::from(i16::from_le(a)) * scale,
+                f32::from(i16::from_le(b)) * scale,
+            );
+        })
+    }
+}
+
+pub struct OutputStream<'a>(IqBuffer<'a>);
+
+impl<'a> OutputStream<'a> {
+    pub fn device(&self) -> &Device<'a> {
+        &self.0.device
+    }
+
+    /// Fill a buffer with (I, Q) pairs from `source`, clipped to full scale
+    /// 1.0, and queue it. Waits while the queue is full.
+    pub fn write(&mut self, mut source: impl FnMut() -> (f32, f32)) -> Result<()> {
+        // The converter ignores bits below its own, so use all sixteen.
+        let raw = |x: f32| ((x * 32768.0).round() as i16).to_le();
+        self.0.for_each(|i, q| {
+            let (a, b) = source();
+            // SAFETY: `for_each` promises two writable bytes at each.
+            unsafe {
+                i.write_unaligned(raw(a));
+                q.write_unaligned(raw(b));
+            }
+        })?;
+        // SAFETY: valid buffer, exclusively borrowed.
+        let ret = unsafe { ffi::iio_buffer_push(self.0.raw.as_ptr()) };
+        check(ret as i64, || format!("sending to {}", self.0.device.name))?;
+        Ok(())
     }
 }
 

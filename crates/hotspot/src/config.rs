@@ -47,13 +47,25 @@ impl Radio {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Transmit {
     /// Transmitting also needs a command-line flag.
     pub enabled: bool,
     /// Channel access number, 0 to 15.
     pub can: u8,
+    /// 0 is full power, about 9 dBm on a Pluto. The least is -89.75.
+    pub gain_db: f64,
+}
+
+impl Default for Transmit {
+    fn default() -> Self {
+        Transmit {
+            enabled: false,
+            can: 0,
+            gain_db: -30.0,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -124,6 +136,9 @@ impl Config {
         }
         if self.transmit.can > 15 {
             return Err("transmit.can must be 0 to 15".into());
+        }
+        if !(-89.75..=0.0).contains(&self.transmit.gain_db) {
+            return Err("transmit.gain_db must be -89.75 to 0".into());
         }
         if let Some(reflector) = &self.reflector {
             if let Some(name) = &reflector.name {
