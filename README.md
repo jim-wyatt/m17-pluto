@@ -45,6 +45,21 @@ and add `--transmit --tx-iq FILE`. That writes 16-bit IQ at 384 kS/s. It sends
 under your callsign and names the original talker in the extended callsign data.
 A transmission addressed to `ECHO` is recorded and sent back.
 
+## Build for the boards
+
+One program runs on both the Pluto and the PlutoSky R1. It uses the board's own
+libiio, and is linked for the old C library in the R1's firmware:
+
+```bash
+sudo apt install pipx
+pipx install --include-deps cargo-zigbuild
+export CARGO_ZIGBUILD_ZIG_PATH=~/.local/bin/python-zig
+rustup target add armv7-unknown-linux-gnueabihf
+cargo zigbuild --release -p hotspot --target armv7-unknown-linux-gnueabihf.2.25
+```
+
+The result is `target/armv7-unknown-linux-gnueabihf/release/hotspot`.
+
 ## Reflectors
 
 `m17-net` links to a reflector. Its tests run against a simulated one. To try it
