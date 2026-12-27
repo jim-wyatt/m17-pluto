@@ -32,4 +32,17 @@ baseband at 48 kS/s. The original is 26.6 seconds long and stops before the end
 of the transmission. OpenRTX's tests describe the sister file
 `M17_test_baseband_dc.raw` as made in 2021 with a software modulator.
 
-Neither is an off-air recording.
+It is not an off-air recording.
+
+## rt950pro_48k.s16
+
+The same 20-frame transmission as `openrtx_tx_48k.s16`, as the Radtel RT-950 Pro
+should send it: 16-bit little-endian FM deviation at 48 kS/s, 0.25 Hz a unit.
+
+Made on 27 December 2026 by `firmware/rt950pro/tx-signal/generate.sh`, which runs
+the radio's transmit code from https://github.com/sp5wwp/OpenRTX at commit
+79a0d53 (GPL-3.0-or-later) and decodes the register writes it makes. The radio
+chip's response is a model built from the few figures in that firmware's README.
+
+It is not an off-air recording. The model gives a modulation error ratio of
+23 dB, where the README reports 31 dB on the air, so it is the harder signal.

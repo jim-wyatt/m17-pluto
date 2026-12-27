@@ -151,3 +151,28 @@ fn joins_the_openrtx_reference_recording_late() {
     assert!(matches!(events[0], Event::Frame { .. }));
     expect_reference(&events, 23);
 }
+
+/// What the RT-950 Pro should put on the air. Its symbols are less clean than
+/// the others: 23 dB modulation error ratio.
+fn rt950pro() -> Vec<Complex32> {
+    modulated(include_bytes!("data/rt950pro_48k.s16"), 0.25)
+}
+
+#[test]
+fn decodes_the_rt950pro_transmitter() {
+    expect_exact(&rt950pro());
+}
+
+#[test]
+fn decodes_the_rt950pro_with_noise_and_carrier_and_clock_errors() {
+    for (hz, ppm) in [(1000.0, 100.0), (-1000.0, -100.0)] {
+        let channel = Channel {
+            sample_rate: f64::from(IQ_RATE),
+            snr_db: Some(14.0),
+            frequency_error_hz: hz,
+            clock_error_ppm: ppm,
+            seed: 1,
+        };
+        expect_exact(&channel.apply(&rt950pro()));
+    }
+}

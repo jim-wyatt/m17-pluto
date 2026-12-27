@@ -1,3 +1,9 @@
 [submodule "crates/m17-sys/libm17"]
 	path = crates/m17-sys/libm17
 	url = https://github.com/M17-Project/libm17
+[submodule "firmware/rt950pro/OpenRTX"]
+	path = firmware/rt950pro/OpenRTX
+	url = https://github.com/sp5wwp/OpenRTX
+	branch = rt950pro-next
+	update = none
+	shallow = true

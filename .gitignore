@@ -2,3 +2,6 @@
 *.iq
 *.sigmf-data
 /recordings
+# Downloads and output of firmware/rt950pro/build.sh
+/firmware/rt950pro/*/
+!/firmware/rt950pro/tx-signal/
