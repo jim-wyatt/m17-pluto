@@ -92,6 +92,9 @@ merged when all checks are green, its branch is up to date with `main`, and ever
 review comment is resolved. The checks take about five minutes. For pull
 requests from other people, the maintainer has to start them first.
 
+A change to `ci/`, the release workflow, `Cargo.lock` or the compiler version also
+builds the files of a release, as a [dry run](#making-a-release).
+
 ```bash
 ci/check.sh lint
 ci/check.sh test
@@ -136,12 +139,34 @@ work that you may license that way, and say where copied code or data came from.
 For the maintainer:
 
 1. In a pull request, raise `version` in `Cargo.toml`, and in `CHANGELOG.md` put
-   the changes under `## [X.Y.Z] - DATE`.
-2. Try it: `ci/release.sh X.Y.Z /some/new/folder`. It needs `cargo-cyclonedx`, and
-   publishes nothing.
-3. Push a signed tag `vX.Y.Z` of the merged commit. GitHub builds it and makes a
-   draft release.
-4. Look at the draft and its files, then publish it.
+   the changes under `## [X.Y.Z] - DATE`. Correct the text there, in `README.md`
+   and in `SECURITY.md` that says there is no release. In `ci/release.sh`, check
+   what `about` says has run on hardware, and delete the targets that are not to
+   be released.
+2. Look at the files of that pull request's dry run: at the bottom of its Release
+   run, under "Artifacts".
+3. Push a signed tag of the merged commit. GitHub builds it and makes a draft
+   release, which only you can see:
+
+   ```bash
+   git fetch origin
+   git tag -s vX.Y.Z -m vX.Y.Z origin/main
+   git push origin vX.Y.Z
+   ```
+
+4. Download the files of the draft with `gh release download vX.Y.Z` and
+   [check them](SECURITY.md#check-a-download). Try the programs.
+5. Publish it by hand, when it is complete. From then on its files and its tag
+   cannot be changed, and no file can be added. Only its text can.
+
+Before step 5, a mistake is easy to correct: delete the draft and then the tag, and
+start again. Its signatures stay in a public log, which does no harm. After step 5,
+a mistake is followed by a new version. Even if you delete the release, its tag can
+never be used again.
+
+To try the pipeline without a pull request, start the Release workflow by hand, or
+run `ci/release.sh --dry-run /some/new/folder`. That needs `cargo-cyclonedx`. A dry
+run signs and publishes nothing.
 
 ## Governance
 

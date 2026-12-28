@@ -4,8 +4,8 @@
 
 `install-hotspot.sh` puts the hotspot into the Pluto's permanent storage, so that
 it starts at power-up. Build it first, see
-[Run it on the Pluto](../README.md#run-it-on-the-pluto), unless you unpacked a
-release for the board, which has it already. In the configuration, set
+[Run it on the Pluto](../README.md#run-it-on-the-pluto), unless you unpacked the
+armv7 archive of a release, which has it already. In the configuration, set
 `uri = "local:"`.
 
 ```sh

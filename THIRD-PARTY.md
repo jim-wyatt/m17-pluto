@@ -22,7 +22,12 @@ must come with its source, including both submodules.
 
 The C library of the system is linked dynamically and is not part of this project.
 ARM builds also link in code from Zig's toolchain: LLVM's libunwind (Apache-2.0
-with the LLVM exception) and compiler support code.
+with the LLVM exception), compiler support code (MIT) and the start-up code of glibc
+(LGPL-2.1-or-later, with an exception for linking).
+
+`ci/release.sh` puts the licence texts of all of this into each archive with
+programs, in `licences/`. It takes those of the crates from the crates themselves,
+and stops if one has none.
 
 ## Rust crates
 
@@ -43,7 +48,7 @@ Used only while building (bindings, compilers and macros):
 | autocfg, cc, cexpr, cmake, find-msvc-tools, glob, log, minimal-lexical, pkg-config, prettyplease, proc-macro2, quote, regex, regex-automata, regex-syntax, rustc-hash, serde_derive, shlex, syn | MIT or Apache-2.0 |
 | memchr | MIT or Unlicense |
 | clang-sys | Apache-2.0 |
-| nom | MIT |
+| cfg_aliases, nom | MIT |
 | bindgen | BSD-3-Clause |
 | libloading | ISC |
 | unicode-ident | (MIT or Apache-2.0) and Unicode-3.0 |
