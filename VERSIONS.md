@@ -1,0 +1,102 @@
+# Versions
+
+Every component this project runs on or is built with. The aim is the latest
+stable version that its maintainers support. Last checked 27 December 2026.
+
+## Behind
+
+| Component | In use | Latest | Notes |
+|---|---|---|---|
+| libiio service on the Pluto | 0.26 | 1.0.0 (22 Sep 2026) | Part of firmware v0.40. It serves programs on the PC, which use 1.0.0. 0.x is "legacy" and gets only important bug fixes. |
+| Parts inside the Pluto firmware | see below | newer | v0.40 is ADI's latest release. Newer parts need a firmware image of our own. |
+
+## Pluto
+
+There is no package manager: ADI releases the whole system as one image.
+
+| Component | In use | Latest | Notes |
+|---|---|---|---|
+| ADI firmware | v0.40 | v0.40 (14 Dec 2026) | |
+| FPGA design (hdl) | 2026.1.0 | part of the firmware | |
+| Linux | 6.12.77 | 6.12.123 | longterm series, still maintained |
+| Buildroot | 2026.02 | 2026.11 | |
+| Dropbear (SSH) | 2025.89 | 2026.95 | |
+| BusyBox | 1.37.0 | 1.38.0 | |
+| glibc | 2.40 | not checked | sets the oldest system our ARM build must run on |
+| Transmit watchdog | `device/tx-watchdog.sh` | ours | installed in `/mnt/jffs2` |
+
+## PC
+
+| Component | In use | Latest |
+|---|---|---|
+| Windows 11 Pro | 26H2, build 26300 | not checked |
+| WSL | 3.0.5 | 3.0.5 (3.1.0 is a prerelease) |
+| WSL kernel | 6.18.58.1 | comes with WSL |
+| PlutoSDR USB drivers | 0.9 | 0.9 (Apr 2022) |
+| Visual Studio Code | 1.151.1 | 1.151.1 |
+| Ubuntu | 26.04.1 LTS | 26.04.1, supported until 2031 |
+
+libiio is 1.0.0 (22 Sep 2026), the latest, from ADI's own package, as Ubuntu has only
+0.26. Ubuntu had no upgrades waiting. Its packages that the build uses:
+
+| Package | Version |
+|---|---|
+| build-essential | 12.12ubuntu2.26.04.2 |
+| gcc | 15.2.0 |
+| clang, libclang-dev | 21.1.6 |
+| cmake | 4.2.3 |
+| pkg-config (pkgconf) | 2.5.1 |
+| git | 2.53.0 |
+
+## Rust
+
+`Cargo.lock` has the exact version of every crate. None has an update waiting.
+
+| Component | In use | Latest |
+|---|---|---|
+| Rust, Cargo, Clippy | 1.101.0 | 1.101.0 |
+| rustup | 1.29.4 | 1.29.4 |
+| ctrlc | 3.5.4 | 3.5.4 |
+| serde | 1.0.230 | 1.0.230 |
+| toml | 1.2.3 | 1.2.3 |
+| cmake crate | 0.1.58 | 0.1.58 |
+| cargo-zigbuild (ARM builds) | 0.25.1 | 0.25.1 |
+| Zig (ARM builds) | 0.17.1 | 0.17.1 |
+
+## Source code we include
+
+libm17 and the radio firmware have no numbered releases for what we use, so they
+are pinned to a commit.
+
+| Component | In use | Latest |
+|---|---|---|
+| libiio, for the boards | v1.0.0 | v1.0.0 |
+| libm17 | `c749bb4` (9 Dec 2026) | same |
+| OpenRTX for the RT-950 Pro, branch `rt950pro-next` | `79a0d53b` (24 Nov 2026) | same |
+
+The radio firmware brings its own tools. The fork chooses Zephyr, and the SDK has
+to suit it, so these are not ours to raise:
+
+| Component | In use | Latest |
+|---|---|---|
+| Zephyr | a4de2eb3d1756c445d2e2ecb72e6d562674c118b | 4.5.1 |
+| Zephyr SDK | 0.16.9 | 1.0.1 |
+| uv | 0.14.0 | 0.14.0 |
+
+## Check again
+
+```bash
+sudo apt update && apt list --upgradable
+rustup check
+cargo update --dry-run --verbose
+git submodule status
+git ls-remote https://github.com/M17-Project/libm17 HEAD
+git ls-remote https://github.com/sp5wwp/OpenRTX rt950pro-next
+ssh root@192.168.2.1 cat /opt/VERSIONS
+wsl.exe --version
+```
+
+Releases: [Pluto firmware](https://github.com/analogdevicesinc/plutosdr-fw/releases),
+[Pluto Windows drivers](https://github.com/analogdevicesinc/plutosdr-m2k-drivers-win/releases),
+[libiio](https://github.com/analogdevicesinc/libiio/releases),
+[WSL](https://github.com/microsoft/WSL/releases).

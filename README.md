@@ -21,6 +21,16 @@ cargo test
 If you cloned without `--recurse-submodules`, run `git submodule update --init`.
 The libiio package replaces Ubuntu's older `libiio-dev`, which does not work here.
 
+Before you commit, switch on the checks: formatting, Clippy, the tests and the
+ARM build. They take about 20 seconds.
+
+```bash
+git config core.hooksPath .githooks
+```
+
+[VERSIONS.md](VERSIONS.md) lists the version of every component, and how to check
+for newer ones.
+
 ## Receive
 
 With a Pluto at 192.168.2.1:
