@@ -110,8 +110,13 @@ A push to `main` publishes the site.
 
 Nobody can push to `main` directly, the maintainer included. A pull request can be
 merged when all checks are green, its branch is up to date with `main`, and every
-review comment is resolved. The checks take about five minutes. For pull
-requests from other people, the maintainer has to start them first.
+review comment is resolved. Nobody can switch that off for a single pull request. The
+checks take about five minutes. For pull requests from other people, the maintainer has
+to start them first.
+
+A pull request also needs an approving review from the maintainer. GitHub does not let
+anyone approve their own, so the maintainer merges their own without one, once
+everything else is in order.
 
 A change to `ci/`, the release workflow, `Cargo.lock` or the compiler version also
 builds the files of a release, as a [dry run](#making-a-release).
