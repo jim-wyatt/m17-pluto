@@ -1,10 +1,10 @@
 #!/bin/sh
 # Fuzz the parsers, all targets at once. See README.md here.
 #
-# usage: run.sh [SECONDS]
+# usage: run.sh [SECONDS [address|none]]     only those with this sanitizer
 set -eu
 cd "$(dirname "$0")/.."
-seconds=${1:-60}
+seconds=${1:-60} only=${2:-}
 mkdir -p fuzz/logs
 
 # A nightly compiler, as libFuzzer needs one. This is the only place that sets
@@ -13,6 +13,9 @@ nightly="nightly-2026-12-27"
 rustup toolchain list | grep -q "^$nightly-" ||
     rustup toolchain install --profile minimal "$nightly"
 export RUSTUP_TOOLCHAIN=$nightly
+# cargo-fuzz takes the target that it was itself built for, which is another one if
+# it comes ready-made.
+host=$(rustc -vV | sed -n 's/^host: //p')
 
 # `receiver` rarely finds a whole transmission by itself, so it gets a few.
 seeds=fuzz/target/seeds
@@ -33,9 +36,9 @@ fuzz() {
     shift 3
     # What else to start from. New finds go to the first folder only.
     mkdir -p "fuzz/corpus/$target"
-    cargo fuzz build --sanitizer "$sanitizer" \
+    cargo fuzz build --target "$host" --sanitizer "$sanitizer" \
         --target-dir "fuzz/target/$sanitizer" "$target" &&
-        cargo fuzz run --sanitizer "$sanitizer" \
+        cargo fuzz run --target "$host" --sanitizer "$sanitizer" \
             --target-dir "fuzz/target/$sanitizer" "$target" \
             "fuzz/corpus/$target" "$@" -- \
             -max_total_time="$seconds" -max_len=4096 -timeout=10 \
@@ -43,6 +46,7 @@ fuzz() {
 }
 running=
 start() {
+    case $2 in *"$only"*) ;; *) return ;; esac
     fuzz "$@" >"fuzz/logs/$1" 2>&1 &
     running="$running $1:$!"
 }
@@ -51,6 +55,7 @@ start frames address ,address
 start receiver none "" $seeds
 start relay address ,address
 start http none ""
+[ -n "$running" ] || { echo "no target has the sanitizer $only" >&2; exit 2; }
 
 bad=0
 for job in $running; do

@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
           submodules: true
       - run: ci/install-libiio.sh
-      - run: sudo apt-get install -qy reuse
+      - run: ci/install-packages.sh reuse
       - run: rustup toolchain install # the one in rust-toolchain.toml
       - run: ci/check.sh lint
 
@@ -74,7 +74,7 @@ jobs:
           persist-credentials: false
           submodules: true
       - run: ci/install-libiio.sh
-      - run: sudo apt-get install -qy qemu-user libc6-armhf-cross
+      - run: ci/install-packages.sh qemu-user libc6-armhf-cross
       - run: pip install --user --break-system-packages --require-hashes -r ci/zig-requirements.txt
       - run: rustup toolchain install
       - run: ci/check.sh arm-test
@@ -88,7 +88,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install
-      - run: cargo install --locked cargo-deny@0.22.3
+      - run: ci/install-tool.sh cargo-deny
       - run: ci/check.sh deny
 
   site:

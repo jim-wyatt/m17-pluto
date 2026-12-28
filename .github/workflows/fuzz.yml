@@ -17,10 +17,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  fuzz:
-    name: Fuzz
+  run:
+    name: Fuzz with sanitizer ${{ matrix.sanitizer }}
     runs-on: ubuntu-26.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer: [address, none]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,15 +32,29 @@ jobs:
           submodules: true
       - run: ci/install-libiio.sh
       - run: rustup toolchain install
-      - run: cargo install --locked cargo-fuzz@0.13.2
-      # All targets run at once, each for this many seconds.
-      - run: ci/check.sh fuzz "$TIME"
+      - run: ci/install-tool.sh cargo-fuzz
+      # The targets of a sanitizer run at once, each for this many seconds.
+      - run: ci/check.sh fuzz "$TIME" "$SANITIZER"
         env:
+          SANITIZER: ${{ matrix.sanitizer }}
           TIME: ${{ github.event_name == 'schedule' && 900 || 60 }}
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fuzz
+          name: fuzz-${{ matrix.sanitizer }}
           path: |
             fuzz/artifacts
             fuzz/logs
+
+  # The check that main requires. It fails unless both of the above passed.
+  fuzz:
+    name: Fuzz
+    needs: run
+    if: always()
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.run.result }}
