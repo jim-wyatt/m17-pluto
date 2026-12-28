@@ -51,6 +51,9 @@ One person maintains this project, in spare time.
 ## What is tested
 
 The handling of reflector datagrams, radio frames, radio signals, relayed
-transmissions and requests to the status page is fuzzed every week, and for each
-pull request that changes code, with libm17's C code built with sanitizers for most
-of them. [fuzz](fuzz/README.md) lists what each target checks.
+transmissions and requests to the status page is fuzzed for every pull request and
+for longer every week, with libm17's C code built with sanitizers for most of them.
+[fuzz](fuzz/README.md) lists what each target checks.
+
+Every pull request also goes through CodeQL, for the Rust code and the GitHub
+workflows, and its crates are checked against the known security holes.
