@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to this project are written here. The layout follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+Nothing has been released yet. This is what the first version has so far. It has
+not been tried with a real handheld, and has transmitted only through a cable.
+
+### Added
+
+- An M17 receiver and transmitter for the ADALM-Pluto, in software.
+- The `hotspot` program: passes the callsigns you list to a reflector, and can
+  send reflector traffic out on the air.
+- Echo: a transmission addressed to `ECHO` is sent back to you.
+- A read-only status page, off unless configured: the reflector link, who is
+  talking, the radio, the transmitter, the last stations heard, the load and the
+  log.
+- `--check` checks the configuration without a radio and says what it means. It
+  refuses an enabled transmitter on a channel that is not allowed, and a hotspot
+  on a Pluto then does not start. `--help` and `--version`.
+- Transmitting is off unless switched on in the configuration and on the command
+  line. It is limited to ten channels, 180 seconds and about -11 dBm, with a
+  watchdog on the Pluto that switches the transmitter off if the hotspot cannot.
+- IQ recordings can be used in place of the radio, and the transmit signal can be
+  written to a file.
+- The hotspot can run on the Pluto itself, start at power-up, and reach a
+  reflector through the computer it is plugged into (`m17-tunnel`).
+- A simulated reflector, to try the hotspot without the internet.
+- Optional scripts that build M17 firmware for the Radtel RT-950 Pro. That
+  firmware has not been flashed or tried by this project.

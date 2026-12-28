@@ -1,78 +1,262 @@
-# M17 hotspot in Rust
+# M17 hotspot for the ADALM-Pluto, in Rust
 
-An M17 (amateur digital voice) hotspot for the ADALM-Pluto, and later the
-PlutoSky R1. It is under development: it receives, and its transmitter has not
-been tested on the air yet.
+A hotspot for M17 amateur digital voice. The radio is an ADALM-Pluto. The program
+runs on a Linux PC or on the Pluto itself.
 
-## Build
+![The status page: a station heard on the radio, the reflector link, the radio, the transmitter and the last stations heard](docs/status-page.png)
 
-On Ubuntu:
+The status page, shown with made-up example data.
+
+**It is experimental and has no release yet. It has not yet received a real
+handheld.**
+
+What it does:
+
+- receives M17 voice and logs who is talking;
+- relays the callsigns you list to one reflector, and can transmit what the
+  reflector sends;
+- records a transmission addressed to `ECHO` and sends it back to you;
+- serves a read-only status page;
+- keeps the transmitter off unless you switch it on in two places.
+
+What to know before you start:
+
+- **Transmitting is limited to ten channels of one US region's band plan**
+  (SERA, 440.925 to 441.175 MHz). If that plan is not yours, do not transmit with
+  it. You can still receive.
+- Nothing has been transmitted into an antenna, and harmonics and frequency
+  accuracy have not been measured.
+- Voice only. No packet mode.
+
+More in [Status and limits](#status-and-limits).
+
+## What you need
+
+| For | You need |
+|---|---|
+| Trying it on a recording | A computer with Ubuntu 26.04, or Windows with WSL2 running it |
+| Receiving | Also an ADALM-Pluto (tested with firmware v0.40) and an M17 radio |
+| Transmitting | Also an amateur radio licence, a dummy load or a filter and antenna, and the [transmit watchdog](device/README.md#transmit-watchdog) on the Pluto |
+
+The receive frequency can be set from 70 MHz to 6 GHz, but your Pluto has to
+tune there. A stock Pluto tunes 325 to 3800 MHz.
+
+Other Linux systems, such as Debian or Raspberry Pi OS, have not been tried. The
+build needs libiio 1.x, which their packages may not have; you would have to
+[build libiio from source](https://github.com/analogdevicesinc/libiio). macOS is
+untested. On Windows, use WSL2.
+
+## Quick start: receive
+
+1. Install the tools, libiio and Rust:
+
+   ```bash
+   sudo apt install build-essential pkg-config cmake clang libclang-dev curl git
+   curl -LO https://github.com/analogdevicesinc/libiio/releases/download/v1.0.0/libiio-1.0.0.g9a92966-Linux-Ubuntu-26.04.deb
+   sudo apt install ./libiio-1.0.0.g9a92966-Linux-Ubuntu-26.04.deb
+   curl --proto '=https' -sSf https://sh.rustup.rs | sh    # if you do not have Rust
+   . ~/.cargo/env
+   ```
+
+2. Download and build:
+
+   ```bash
+   git clone --recurse-submodules https://github.com/jim-wyatt/m17-pluto.git
+   cd m17-pluto
+   cargo build --release -p hotspot
+   ```
+
+3. Make your configuration. Open `hotspot.toml` and set `callsign`:
+
+   ```bash
+   cp hotspot.example.toml hotspot.toml
+   nano hotspot.toml
+   target/release/hotspot hotspot.toml --check
+   ```
+
+   With `W1AW` as the callsign, the check prints:
+
+   ```text
+   hotspot.toml is fine
+   W1AW on 441.1500 MHz, radio at ip:192.168.2.1
+   reflector: none, only listening to the radio
+   web page: off
+   transmitter: off, it needs enabled = true under [transmit] and also --transmit
+   ```
+
+4. Optional, and no Pluto needed: decode a recording that comes with the source.
+
+   ```bash
+   target/release/hotspot hotspot.toml --iq crates/m17-radio/tests/data/jancona_voice_125k.cs16 cs16 125000 0
+   ```
+
+   After the summary it prints:
+
+   ```text
+   recording: playing crates/m17-radio/tests/data/jancona_voice_125k.cs16, not listening to a radio
+   RF: N0CALL -> @ALL
+   RF: end, 0.8 s, 0 of 20 frames lost
+   recording: finished
+   ```
+
+5. Plug in the Pluto, check that it answers, and start the hotspot:
+
+   ```bash
+   iio_info -u ip:192.168.2.1
+   target/release/hotspot hotspot.toml
+   ```
+
+   It should print a line like this, with your Pluto's name, and then:
+
+   ```text
+   radio: ..., firmware v0.40, listening on 441.1500 MHz, transmitter off
+   radio: ready, key your M17 radio on 441.1500 MHz to see it here
+   ```
+
+6. Set your M17 radio to 441.150 MHz (or the frequency you configured), use low
+   power, and talk. You should see an `RF:` line with your callsign, and another
+   when you stop. Press Ctrl+C to stop the hotspot.
+
+If the radio does not answer, or nothing is decoded, see
+[Troubleshooting](#troubleshooting). To watch in a browser, switch on the
+[status page](#status-page).
+
+## Hear yourself (ECHO)
+
+Send a transmission to the destination `ECHO` and the hotspot sends it back when
+you stop. It does this only for callsigns it would relay: your own, unless
+`relay_from` says otherwise.
+
+For this, set `enabled = true` under `[transmit]` in `hotspot.toml`. Nothing
+transmits unless `--transmit` is also given.
+
+### First into a file
+
+This needs no radio and transmits nothing. (With a `[reflector]` section the
+hotspot would still link to it.) Make a test transmission from your
+callsign to `ECHO`, then let the hotspot answer it into a file. Replace `W1AW`
+with the callsign in your `hotspot.toml`.
 
 ```bash
-sudo apt install build-essential pkg-config cmake clang libclang-dev
-curl -LO https://github.com/analogdevicesinc/libiio/releases/download/v1.0.0/libiio-1.0.0.g9a92966-Linux-Ubuntu-26.04.deb
-sudo apt install ./libiio-1.0.0.g9a92966-Linux-Ubuntu-26.04.deb
-curl --proto '=https' -sSf https://sh.rustup.rs | sh    # if you do not have Rust
-git clone --recurse-submodules REPOSITORY_URL m17-pluto
-cd m17-pluto
-cargo test
+cargo run --release -p m17-radio --example generate -- echo.cs16 384000 75 W1AW ECHO
+target/release/hotspot hotspot.toml --iq echo.cs16 cs16 384000 0 --transmit --tx-iq reply.cs16
 ```
 
-If you cloned without `--recurse-submodules`, run `git submodule update --init`.
-The libiio package replaces Ubuntu's older `libiio-dev`, which does not work here.
+After the summary:
 
-Before you commit, switch on the checks: formatting, Clippy, the tests and the
-ARM build. They take about 20 seconds.
+```text
+TX: writing to reply.cs16, not to a radio
+recording: playing echo.cs16, not listening to a radio
+RF: W1AW -> ECHO, echo
+RF: end, 3.0 s, 0 of 75 frames lost
+recording: finished
+TX: W1AW, echo
+TX: end, 3.1 s, 0 frames replaced by silence
+```
+
+`reply.cs16` now holds what would have gone on the air.
+
+### Then on the air
+
+This transmits. Read [Transmitting](#transmitting) first. Then:
 
 ```bash
-git config core.hooksPath .githooks
+target/release/hotspot hotspot.toml --transmit
 ```
 
-[VERSIONS.md](VERSIONS.md) lists the version of every component, and how to check
-for newer ones.
+The start-up summary should say `transmitter: on`, followed by
+`TX: the radio transmits on 441.1500 MHz, gain -30 dB`. On your radio, set the
+destination to `ECHO`, talk, and release. The log should show the same `RF:` and
+`TX:` lines as above, and the status page shows `On the air` while it sends.
+This has not yet been done with a real handheld.
 
-## Receive
+## Link to a reflector
 
-With a Pluto at 192.168.2.1:
+Uncomment and fill in the `[reflector]` section of `hotspot.toml`:
 
-```bash
-cargo run --release -p m17-radio --example listen
+```toml
+[reflector]
+host = "reflector.example"   # the reflector's host name or IP address
+module = "A"
+name = "M17-ABC A"           # its name, shown on radios
 ```
 
-## Hotspot
+Find the host and module in a published M17 reflector list, or ask whoever runs
+the reflector.
 
-The `hotspot` program receives, and can pass what it hears to a reflector.
-Reflector traffic is logged, and can be turned into an M17 signal in a file.
+- Only your own callsign is relayed from the radio. To allow others, set
+  `relay_from = ["W1AW", "N0CALL"]`. Any suffix or country prefix matches.
+  You are responsible for what goes out under your callsign.
+- On the link your callsign carries an `H` in the ninth place, as other hotspots
+  do.
+- `listen_only = true` relays nothing from the radio.
+- Without `--transmit`, traffic from the reflector is only logged.
 
-```bash
-cp hotspot.example.toml hotspot.toml    # then set your callsign
-cargo run --release -p hotspot -- hotspot.toml
+While somebody is heard on the radio, a transmission from the reflector waits for
+at most 2 s. After that its beginning is lost, and one shorter than the wait may
+not go out at all.
+
+If the hotspot runs on a Pluto, see [Internet for a Pluto](#internet-for-a-pluto).
+
+## Transmitting
+
+Transmitting needs all of these:
+
+1. An amateur radio licence that covers it.
+2. A dummy load on the transmit port, or a filter for the band and an antenna.
+3. `frequency_mhz` set to one of the ten channels: 440.925, 440.950, 440.975,
+   441.025, 441.050, 441.075, 441.100, 441.125, 441.150 or 441.175.
+4. The [transmit watchdog](device/README.md#transmit-watchdog) running on the
+   Pluto.
+5. Both `enabled = true` under `[transmit]` and `--transmit` on the command line.
+
+`target/release/hotspot hotspot.toml --check` refuses an enabled transmitter on
+another frequency. It cannot check the watchdog; the hotspot does that when it
+starts.
+
+Limits in the software: no transmission longer than 180 s, then a pause of 10 s,
+and a gain of at most -20 dB, which is about -11 dBm on a Pluto. The default is
+-30 dB. These limits hold for this program only. The Pluto itself can tune and transmit far outside
+them.
+
+**Never connect a handheld's antenna socket to the Pluto's input.** A 1 W
+handheld will destroy it. Use a dummy load and some distance, or about 60 dB of
+suitably rated attenuation. If another program transmits through a cable from the
+Pluto to its own receiver, put 30 dB of attenuation in the cable.
+
+Legal notes:
+
+- You are responsible for what your station sends.
+- The ten channels are the hotspot channels of the SERA band plan, in the
+  south-eastern USA. Elsewhere they may be wrong or not allowed.
+- The hotspot transmits under your callsign, in the M17 data. Whether that is
+  enough identification under your rules (in the USA, 47 CFR 97.119) has not
+  been settled.
+- There is no warranty, see [LICENSE](LICENSE).
+
+## Status page
+
+The page shows who is talking, the reflector link, the radio, the transmitter,
+the last twenty stations heard with their signal quality, the load and the log.
+It is off unless `hotspot.toml` has a `[web]` section:
+
+```toml
+[web]
+listen = "127.0.0.1:8017"
 ```
 
-Without a `[reflector]` section it only listens to the radio. With one, it relays
-only the callsigns in `relay_from`, which is your own if you leave it out. They
-match with any suffix or country prefix. The link itself carries your callsign
-with an `H` in the ninth place, as other hotspots do; `suffix` changes that. To use
-a recording in place of the radio, add `--iq FILE cs16 RATE 0`.
+Then open <http://127.0.0.1:8017/> on the same computer. To listen on any other
+address, set `password` (12 characters or more); the user name is `m17`.
 
-To see what the hotspot would transmit, set `enabled = true` under `[transmit]`
-and add `--transmit --tx-iq FILE`. That writes 16-bit IQ at 384 kS/s. It sends
-under your callsign and names the original talker in the extended callsign data.
-A transmission addressed to `ECHO` is recorded and sent back.
+The page only reads. It cannot change anything or switch the transmitter on.
+There is no encryption: the password and everything shown cross the network in
+the clear, so use it over the Pluto's USB cable or on a network you trust. For a
+hotspot on the Pluto, see [Web page on the Pluto](device/README.md#web-page-on-the-pluto).
 
-Without `--tx-iq` it transmits with the Pluto. You need an amateur radio licence,
-a filter for the band between the Pluto and an antenna, and the
-[transmit watchdog](device/README.md) on the Pluto. Only the hotspot channels of
-the local band plan are allowed, listed as `CHANNELS_HZ` in
-`crates/m17-radio/src/pluto.rs`. The power is limited to about -11 dBm, so that a cable
-from the transmitter to the receiver does no harm. Other programs can use more
-and damage the receiver, so put 30 dB of attenuation in the cable for them.
+## Run it on the Pluto
 
-## Build for the boards
-
-One program runs on both the Pluto and the PlutoSky R1. It contains its own
-libiio, because their firmware has an older one, and is linked for the old C
-library in the R1's firmware. On a board, set `uri = "local:"`.
+The same program can run on the Pluto and start at power-up. Cross-compile it on
+your computer:
 
 ```bash
 sudo apt install pipx
@@ -82,7 +266,23 @@ rustup target add armv7-unknown-linux-gnueabihf
 cargo zigbuild --release -p hotspot -p m17-net --target armv7-unknown-linux-gnueabihf.2.25
 ```
 
-The result is `target/armv7-unknown-linux-gnueabihf/release/hotspot`.
+If `cargo zigbuild` is not found, run `pipx ensurepath` and open a new terminal.
+
+`ci/check.sh cross` builds the same, and also for 64-bit ARM (aarch64). No aarch64
+board has been tried: that program can only use a radio on the board it runs on.
+
+In `hotspot.toml`, the radio line must start with exactly `uri = "local:"`. Then,
+with the Pluto plugged in (the usual password is `analog`):
+
+```bash
+device/install-hotspot.sh hotspot.toml
+```
+
+[device/README.md](device/README.md) explains how to start, stop, update and
+remove it, where its log is, and how to let it transmit.
+
+Do not flash ADALM-Pluto firmware onto a PlutoSky R1. It is built for a
+different chip and can leave the board unable to start.
 
 ### Internet for a Pluto
 
@@ -90,35 +290,119 @@ A Pluto has no network but its USB cable. `m17-tunnel` lets a hotspot on it reac
 one reflector through the computer it is plugged into, inside an ssh connection.
 It carries nothing else, and works only while that computer is awake.
 
-Install the hotspot as in [device/README.md](device/README.md), with
-`host = "127.0.0.1"` for the reflector. Then, on the computer:
+In the hotspot's configuration, set `host = "127.0.0.1"` under `[reflector]` and
+install it. Then, on the computer, with the reflector's real host name in place
+of `REFLECTOR`:
 
 ```bash
 cargo build --release -p m17-net
 target/release/m17-tunnel REFLECTOR -- ssh root@192.168.2.1 /tmp/hotspot.run/m17-tunnel --board
 ```
 
-## Reflectors
+## Troubleshooting
 
-`m17-net` links to a reflector. Its tests run against a simulated one. To try it
-by hand, run [mrefd](https://github.com/n7tae/mrefd) on your own computer and use
-your callsign:
+| What you see | What to try |
+|---|---|
+| `radio: connecting to ip:192.168.2.1: ...; trying again` | Check the cable and the USB driver. Run `iio_info -u ip:192.168.2.1`. Use the IP address, not `pluto.local` |
+| `Device or resource busy` | Another program has the radio, such as SDRangel or a second hotspot. Stop it |
+| The radio is ready but shows nothing | Check the frequency and that the handheld is in M17 mode. Set `ppm` |
+| `not relayed: callsign is not in relay_from` | Add the callsign to `relay_from` |
+| `reflector: no answer from ...` | Check the host, port and module, your network and your callsign |
 
-```bash
-cargo run -p m17-net --example link -- 127.0.0.1 A CALLSIGN --send PARROT 50
+More in [docs/troubleshooting.md](docs/troubleshooting.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    pluto["Pluto"] <--> radio["m17-radio<br>(with iio)"]
+    radio <--> phy["m17-phy<br>modem"]
+    phy <--> hot["hotspot<br>relay, playback, transmit limits"]
+    hot <--> net["m17-net"]
+    net <-->|UDP| refl["reflector"]
+    hot --> web["status page"]
+    watchdog["tx-watchdog.sh<br>on the Pluto"] -.->|switches the transmitter off| pluto
 ```
 
-## Fuzzing
+| Part | Job |
+|---|---|
+| `iio` | A small wrapper around ADI's libiio |
+| `m17-radio` | Reads and writes IQ samples: the Pluto, files and a simulated channel |
+| `m17-phy` | Filtering, demodulation, synchronisation and transmit shaping. No I/O |
+| `m17-sys` | Bindings to [libm17](https://github.com/M17-Project/libm17): framing, coding and callsigns |
+| `m17-net` | The reflector link, a simulated reflector and `m17-tunnel` |
+| `hotspot` | The program: relay rules, playback, transmitter control and the status page |
 
-[fuzz](fuzz) feeds hostile input to everything that reads from the network or the
-air. Run `fuzz/run.sh` after changing any of that.
+The hotspot has no voice codec. It passes Codec2 frames through unchanged.
 
-## Firmware for the test radio
+## Status and limits
 
-[firmware/rt950pro](firmware/rt950pro) builds M17 firmware for the Radtel
-RT-950 Pro. Its sources are a separate, optional submodule that an ordinary clone
-skips.
+Measured on 27 and 28 December 2026 with one ADALM-Pluto, firmware v0.40, its own
+transmitter cabled to its own receiver at -40 dB:
+
+- From the radio to a simulated reflector on the PC, for 90 minutes: 663
+  transmissions of up to 8 s, 69,500 frames, all arrived exactly as sent.
+- From that reflector to the radio, for 90 minutes: 795 transmissions at least a
+  second apart, 85,440 frames, all arrived.
+- An earlier version received 291 transmissions of 1 to 160 s whole: 37,044
+  frames, none lost.
+- ECHO sent back all 75 frames of a test transmission.
+- The hotspot used about 43 % of the Pluto's processor and 3 MB of memory. An
+  open status page added under 1 %.
+- With the program killed while transmitting, the watchdog switched the
+  transmitter off in about 1 s. A transmission of 196 s was cut off at 180 s, and
+  one whose sender vanished ended after 1.3 s.
+- An earlier version on the Pluto reached a public reflector through the PC.
+
+Decoding signals made by other M17 programs (jancona/m17 and OpenRTX) is tested
+in software.
+
+Not done or not measured:
+
+- No real handheld has been received.
+- Nothing has been transmitted into an antenna.
+- Harmonics and frequency accuracy have not been measured.
+- What happens to a transmission when the USB link is lost has not been tested.
+- Only the ADALM-Pluto has been tried. The same program is meant for the
+  PlutoSky R1, but has not run on one.
+
+Limits:
+
+- Voice only, no packet mode.
+- Traffic from the reflector falls at most 2 s behind while the channel is busy.
+  After that, beginnings are lost.
+- The transmitter needs about 0.8 s between two transmissions.
+- A transmission ends when nothing has arrived from the reflector for 1 s. If the
+  stream goes on, so does the hotspot, up to three times.
+- After a transmission cut off at 180 s, the transmitter rests for 10 s.
+- There is no limit over several transmissions. A busy reflector can keep the
+  transmitter on almost all the time, with short breaks. Whatever is on its output
+  has to stand that.
+- An echo goes out before reflector traffic.
+- The status page has no encryption.
+- A password in `hotspot.toml` is stored as plain text. Keep the file private.
+- The reflector link is plain UDP with no authentication. Anyone who can forge
+  the reflector's packets, and the reflector itself, can put audio into your
+  hotspot. With transmitting on, it goes on the air under your callsign.
+- M17 does not prove who is talking. `relay_from` keeps out other callsigns, not
+  somebody who uses yours.
+
+## More
+
+- [docs/configuration.md](docs/configuration.md): every setting and command-line
+  option.
+- [CONTRIBUTING.md](CONTRIBUTING.md): building, testing and sending a change.
+- [CHANGELOG.md](CHANGELOG.md): what changed.
+- [firmware/rt950pro](firmware/rt950pro/README.md): optional M17 firmware for the
+  Radtel RT-950 Pro test radio. Nobody on this project has flashed it.
+
+Report bugs in the [issue tracker](https://github.com/jim-wyatt/m17-pluto/issues). Report
+security problems privately, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-GPL-3.0-or-later.
+GPL-3.0-or-later: see [LICENSE](LICENSE). [THIRD-PARTY.md](THIRD-PARTY.md) lists
+the code and data by others, among them libm17 and libiio, and their licences.
+
+This project is not affiliated with Analog Devices, the M17 Project, OpenRTX or
+Radtel.

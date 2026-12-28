@@ -3,8 +3,10 @@
 ## Hotspot
 
 `install-hotspot.sh` puts the hotspot into the Pluto's permanent storage, so that
-it starts at power-up. Build it first, see "Build for the boards" in the main
-README. In the configuration, set `uri = "local:"`.
+it starts at power-up. Build it first, see
+[Run it on the Pluto](../README.md#run-it-on-the-pluto), unless you unpacked a
+release for the board, which has it already. In the configuration, set
+`uri = "local:"`.
 
 ```sh
 device/install-hotspot.sh hotspot.toml
@@ -12,7 +14,9 @@ device/install-hotspot.sh hotspot.toml
 
 Run it again to update the program or the configuration. The programs are stored
 compressed and unpacked into memory at every start. The hotspot is started again
-if it ends, unless the configuration is wrong.
+if it ends. If `--check` refuses the configuration, it is not started, and the log
+says `not started:` with the reason. That includes an enabled transmitter on a
+frequency that is not one of the allowed channels, even to receive only.
 
 It only receives. To let it transmit, install the watchdog below, set
 `enabled = true` under `[transmit]`, and add ` --transmit` to the end of the
@@ -31,6 +35,40 @@ grep hotspot: /var/log/messages     # what it did, since power-up
 To remove it, stop it, delete its line in `/mnt/jffs2/autorun.sh`, and delete
 `hotspot.sh`, `hotspot.toml`, `hotspot.xz` and `m17-tunnel.xz` beside it.
 
+## Web page on the Pluto
+
+The [status page](../README.md#status-page) is off unless `hotspot.toml` has a
+`[web]` section. After editing it, run `install-hotspot.sh` again. That restarts
+the hotspot, which transmits at once if its line in `autorun.sh` has
+`--transmit`. There are two ways to reach the page.
+
+Directly over the USB cable, with a password of 12 characters or more:
+
+```toml
+[web]
+listen = "192.168.2.1:8017"
+password = "choose your own, 12 or more"
+```
+
+Then open <http://192.168.2.1:8017/> and give the user name `m17`.
+
+Or on the Pluto's loopback address only, through ssh, with no password needed:
+
+```toml
+[web]
+listen = "127.0.0.1:8017"
+```
+
+```sh
+ssh -L 8017:127.0.0.1:8017 root@192.168.2.1
+```
+
+While that is connected, open <http://127.0.0.1:8017/>.
+
+The page is served only under the address it listens on, or a loopback name for a
+loopback address. List any other name you type in the browser in `hosts`. With
+`listen = "0.0.0.0:8017"`, list every name and address, with a password.
+
 ## Transmit watchdog
 
 `tx-watchdog.sh` runs on the Pluto and switches its transmitter off when the
@@ -41,17 +79,25 @@ does not transmit unless the watchdog is running, and tests that at every start.
 It stops a transmission when no samples have arrived for half a second, or after
 185 s. That also applies to other programs that transmit with this Pluto.
 
-Install it, so that it starts with the Pluto (the usual password is `analog`):
+The Pluto runs `/mnt/jffs2/autorun.sh` at every start. See first whether there is
+one already, and what is in it (the usual password is `analog`):
+
+```sh
+ssh root@192.168.2.1 'cat /mnt/jffs2/autorun.sh'
+```
+
+Then install the watchdog, so that it starts with the Pluto. This adds a line to
+that file, unless it is there already, and restarts the Pluto:
 
 ```sh
 ssh root@192.168.2.1 'cat > /mnt/jffs2/tx-watchdog.sh' < device/tx-watchdog.sh
-ssh root@192.168.2.1 'chmod +x /mnt/jffs2/tx-watchdog.sh &&
-  echo "/mnt/jffs2/tx-watchdog.sh </dev/null >/dev/null 2>&1 &" >> /mnt/jffs2/autorun.sh &&
+ssh root@192.168.2.1 'cd /mnt/jffs2 && chmod +x tx-watchdog.sh &&
+  { grep -q tx-watchdog.sh autorun.sh 2>/dev/null ||
+    echo "/mnt/jffs2/tx-watchdog.sh </dev/null >/dev/null 2>&1 &" >> autorun.sh; } &&
   reboot'
 ```
 
-If `/mnt/jffs2/autorun.sh` exists already, look at it first. To remove the
-watchdog, delete its line there and the script, and reboot.
+To remove the watchdog, delete its line there and the script, and reboot.
 
 What it did is in the Pluto's log: `grep tx-watchdog /var/log/messages`.
 

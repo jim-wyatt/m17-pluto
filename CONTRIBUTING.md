@@ -1,0 +1,117 @@
+# Contributing
+
+Bug reports, ideas and pull requests are welcome. Please follow the
+[code of conduct](CODE_OF_CONDUCT.md). Report security problems privately, see
+[SECURITY.md](SECURITY.md).
+
+## Reports and ideas
+
+Open an issue: <https://github.com/jim-wyatt/m17-pluto/issues>. The bug form asks for what
+is needed. Leave your callsign and any password out of what you attach.
+
+## Build and test
+
+Install the tools as in the [README](README.md#quick-start-receive), then:
+
+```bash
+git clone --recurse-submodules https://github.com/jim-wyatt/m17-pluto.git
+cd m17-pluto
+cargo test
+```
+
+`cargo test` needs no radio. If you cloned without `--recurse-submodules`, run
+`git submodule update --init`. The libiio package replaces Ubuntu's older
+`libiio-dev`, which does not work here. [VERSIONS.md](VERSIONS.md) lists the
+version of every component.
+
+Switch on the pre-commit checks once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+The hook runs `lint`, `test` and, if `cargo-zigbuild` is installed, `cross` of
+[ci/check.sh](ci/check.sh). GitHub runs the same for every pull request, and also
+`deny`, which checks the crates for known holes and licences. The fuzzers run
+every week and for each pull request that changes code.
+
+## Tools for working on it
+
+Receive with a Pluto at 192.168.2.1, without the hotspot. It never transmits.
+
+```bash
+cargo run --release -p m17-radio --example listen
+```
+
+`m17-net` links to a reflector, and its tests run against a simulated one. To try
+it by hand, run [mrefd](https://github.com/n7tae/mrefd) or the simulated
+reflector (`cargo run -p m17-net --example reflector`) on your own computer, and
+use your callsign:
+
+```bash
+cargo run -p m17-net --example link -- 127.0.0.1 A CALLSIGN --send PARROT 50
+```
+
+[fuzz](fuzz/README.md) feeds hostile input to everything that reads from the
+network or the air. Run `fuzz/run.sh` after changing any of that.
+
+## Pull requests
+
+1. Fork, and make a branch from `main`.
+2. Make your change, with tests.
+3. Check that the two commands below pass. `lint` needs `shellcheck`.
+4. Open a pull request against `main`, and say how you tested it.
+
+```bash
+ci/check.sh lint
+ci/check.sh test
+```
+
+## Rules for changes
+
+- New behaviour needs tests.
+- Every bug seen on the air gets an IQ recording and a regression test.
+- A loopback test alone proves nothing: an encoder and a decoder can share the
+  same mistake. Check against libm17, the M17 specification or a recording made
+  by another program.
+- Take sync words, filter taps and bit maps from libm17 or the specification.
+  Never type them from memory. Where they disagree, the specification wins.
+- Treat everything from the radio and the network as hostile: check bounds, do
+  not panic on it, and fuzz parsers (see [fuzz](fuzz/README.md)).
+- Keep `unsafe` inside the `m17-sys` and `iio` crates, with a comment that
+  justifies each block.
+- Keep the DSP crate, `m17-phy`, deterministic and free of I/O.
+- Control interfaces listen on localhost by default, and need a password on any
+  other address.
+- Do not weaken a transmit limit: off by default, the frequency list, the time
+  limit, the power cap and the watchdog.
+
+## Transmitting
+
+Never test a transmitter without an amateur radio licence that covers it. Use a
+dummy load, or enough attenuation. Never connect a handheld's antenna socket
+straight to an SDR input: it will destroy the input. Say in your pull request if
+you have not tried a change on hardware.
+
+## Licence
+
+Contributions are under GPL-3.0-or-later, like the rest of the project. Only send
+work that you may license that way, and say where copied code or data came from.
+
+## Making a release
+
+For the maintainer:
+
+1. In a pull request, raise `version` in `Cargo.toml`, and in `CHANGELOG.md` put
+   the changes under `## [X.Y.Z] - DATE`.
+2. Try it: `ci/release.sh X.Y.Z /some/new/folder`. It needs `cargo-cyclonedx`, and
+   publishes nothing.
+3. Push a signed tag `vX.Y.Z` of the merged commit. GitHub builds it and makes a
+   draft release.
+4. Look at the draft and its files, then publish it.
+
+## Governance
+
+One maintainer decides what goes in. Reviews may be slow, and nobody else reviews
+the maintainer's own changes. You are free to fork the project. Anyone who would
+like to help review is welcome to say so in an issue.

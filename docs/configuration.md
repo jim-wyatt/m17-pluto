@@ -1,0 +1,53 @@
+# Configuration and command line
+
+## The configuration file
+
+Copy [hotspot.example.toml](../hotspot.example.toml) to `hotspot.toml` and edit
+it. Only `callsign` is required. A key that is not listed here is an error.
+Small letters in callsigns, `module` and `suffix` become capitals.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `callsign` | none, required | Your callsign |
+| `radio.uri` | `"ip:192.168.2.1"` | The Pluto's address, starting with `ip:` or `usb:`; `"local:"` on the Pluto itself |
+| `radio.frequency_mhz` | `441.150` | 70 to 6000. Your Pluto has to tune there. Transmitting allows only the ten channels below |
+| `radio.gain_db` | automatic | Receive gain in dB, -10 to 73. The Pluto does not reach both ends on every frequency |
+| `radio.ppm` | `0.0` | How far the Pluto tunes low, -200 to 200. A wrong value also moves your transmission off the channel. [How to find it](troubleshooting.md#the-frequency-is-a-little-off) |
+| `transmit.enabled` | `false` | Allows transmitting; `--transmit` is needed too |
+| `transmit.gain_db` | `-30.0` | -89.75 to -20 |
+| `transmit.can` | `0` | Channel access number of what is transmitted, 0 to 15 |
+| `reflector` | no section | Without it the hotspot only listens to the radio |
+| `reflector.host` | required | Name or address of the reflector, without the port |
+| `reflector.port` | `17000` | Its UDP port |
+| `reflector.module` | required | A letter from A to Z |
+| `reflector.name` | none | A callsign such as `"M17-ABC A"`, sent along with its traffic on the air |
+| `reflector.suffix` | `"H"` | One letter or digit in the ninth place of your callsign on the link, or `""` |
+| `reflector.listen_only` | `false` | Relay nothing from the radio. Needs a callsign of 3 to 9 letters and digits |
+| `reflector.relay_from` | your callsign | Callsigns to relay and to echo, with any suffix or country prefix |
+| `reflector.buffer_ms` | `200` | Delay that evens out the network, 0 to 2000 |
+| `web` | no section | Without it there is no status page |
+| `web.listen` | `"127.0.0.1:8017"` | IP address and port, not a name |
+| `web.password` | empty | 12 characters or more, required unless `listen` is a loopback address. The user name is `m17` |
+| `web.hosts` | empty | Other names the page may be opened under |
+
+Transmit channels, in MHz: 440.925, 440.950, 440.975, 441.025, 441.050, 441.075,
+441.100, 441.125, 441.150, 441.175.
+
+## Command line
+
+```text
+hotspot CONFIG [--check] [--iq FILE cs16|cf32 RATE OFFSET_HZ] [--transmit [--tx-iq FILE]]
+```
+
+| Argument | Meaning |
+|---|---|
+| `CONFIG` | The configuration file, always first |
+| `--check` | Check the configuration, say what it means, and stop. No radio is used |
+| `--iq FILE cs16\|cf32 RATE OFFSET_HZ` | Play an IQ recording in place of the radio: its format, sample rate and the signal's offset in Hz. Stops after it |
+| `--transmit` | Switch the transmitter on when there is something to send; `transmit.enabled` must be set too |
+| `--tx-iq FILE` | With `--transmit`: write to a file (cs16, 384,000 samples per second), not to the radio |
+| `-h`, `--help` | List the options |
+| `--version` | Show the version |
+
+If a `[reflector]` section is present, the hotspot links to the reflector also
+when you play a recording.

@@ -1,0 +1,182 @@
+# Troubleshooting
+
+Start with `target/release/hotspot hotspot.toml --check`. It uses no radio and
+says what your configuration means.
+
+On a PC the log is what the program prints. On a Pluto, run
+`grep hotspot: /var/log/messages` there.
+
+`...` below stands for text that varies.
+
+## The radio
+
+### `radio: connecting to ip:192.168.2.1: ...; trying again`
+
+The Pluto does not answer. The hotspot keeps trying, and prints this advice once:
+
+```text
+radio: try `iio_info -u ip:192.168.2.1`, and check the cable and the Pluto's USB driver on the computer; only one program can use the radio at a time; see docs/troubleshooting.md
+```
+
+- Check the cable, and that the Pluto has started.
+- Run `iio_info -u ip:192.168.2.1`.
+- Use the IP address, not `pluto.local`. Name lookup of `.local` often fails in
+  WSL.
+- Both ADALM-Pluto and PlutoSky R1 use 192.168.2.1 over USB by default, so two at
+  once clash.
+
+On Windows with WSL2:
+
+1. Install Analog Devices' PlutoSDR USB driver in Windows. Windows then sees a
+   network adapter, and WSL normally reaches the Pluto through it.
+2. In Windows, check `ping 192.168.2.1`. If that fails, the problem is the cable
+   or the driver.
+3. If Windows can reach it but WSL cannot, try mirrored networking: put
+   `networkingMode=mirrored` under `[wsl2]` in `.wslconfig` in your Windows user
+   folder, then run `wsl --shutdown`.
+4. Another way, not tested by this project, is to attach the USB device to WSL
+   with `usbipd-win` and set `uri = "usb:"`.
+
+### `... Device or resource busy ...`
+
+Only one program can use the Pluto at a time. Stop SDRangel, a second hotspot or
+whatever else has it. On a Pluto with the hotspot installed, stop that one with
+`sh /mnt/jffs2/hotspot.sh stop`.
+
+### The radio is ready, but nothing is heard
+
+- Is the handheld in M17 mode, on the frequency in the `radio: ready` line?
+- The Pluto may be [a little off frequency](#the-frequency-is-a-little-off).
+- Try a fixed `gain_db`, for example `gain_db = 40`, especially if the handheld
+  is very close.
+- Real handhelds have not been tested with this receiver yet. A recording of the
+  problem is welcome in an issue.
+
+### The frequency is a little off
+
+The [status page](../README.md#status-page) shows the carrier offset of what is
+heard. With a transmitter that you know to be accurate, divide the offset in Hz by
+the frequency in MHz and add the result to `ppm`. For example, +882 Hz on
+441.150 MHz means `ppm = 2.0` if it was 0 before, and -882 Hz means `ppm = -2.0`.
+
+The offset is the difference between the two stations. If your only reference is a
+handheld, its own error is part of it, often as much as 2 ppm. `ppm` moves your
+own transmissions by the same amount.
+
+### `recording: finished, no M17 heard; ...`
+
+The file was read, but nothing in it could be decoded. Check that the format, the
+sample rate and the signal's offset after `--iq` are those of the recording.
+
+### `radio: overrun, samples were lost`
+
+The computer did not keep up. Close other programs. WSL adds delays and jitter,
+so occasional overruns there say little about other machines.
+
+## The reflector
+
+### `reflector: no answer from ..., still trying; ...`
+
+- Check the host, port and module.
+- Check that UDP gets out of your network.
+- Check your callsign. Reflectors ignore callsigns they dislike.
+- On a Pluto, check that `m17-tunnel` runs on the computer.
+
+If the line ends with `it cannot be looked up or reached: check the host name and
+your network`, the host name is wrong or there is no network.
+
+### `reflector: ... refused the link, giving up`
+
+The reflector said no. Check the module letter and whether your callsign is
+allowed there.
+
+### `..., not relayed: callsign is not in relay_from`
+
+Only your own callsign is relayed unless `relay_from` lists others.
+
+### `..., not relayed: encrypted` or `not a voice stream`
+
+The hotspot relays unencrypted voice only.
+
+### `..., not relayed: listen-only link`
+
+`listen_only = true` is set.
+
+### Nothing arrives from a reflector that runs on another computer
+
+WSL in its default network mode passes replies, but not packets nobody asked for.
+This matters if something on another machine sends to the hotspot first. Use
+mirrored networking and allow the port in the Windows firewall.
+
+## Transmitting and ECHO
+
+### ECHO sends nothing back
+
+- The log says `no echo: transmitting is off`: see [Transmitting](../README.md#transmitting).
+- The log says `no echo: only for your own callsign`: your radio's callsign is not
+  the one in `hotspot.toml`. To echo others, list them in `relay_from`, which
+  needs a `[reflector]` section.
+
+### `error: transmitting is off: transmit.enabled is not set`
+
+You gave `--transmit`. Also set `enabled = true` under `[transmit]`.
+
+### `... MHz is not a hotspot channel, so transmitting is not allowed`
+
+Use one of the [ten channels](configuration.md), or leave transmitting off.
+`--check` reports this too. On a Pluto the hotspot then does not start at all,
+also not to receive: the log says `not started: ...` with the reason.
+
+### `error: TX: the transmit watchdog is not running on the board, see device/README.md...`
+
+Install the [watchdog](../device/README.md#transmit-watchdog), and check the
+Pluto's log with `grep tx-watchdog /var/log/messages`.
+
+### `TX: end, ..., nothing arrives any more`
+
+The reflector stopped sending in the middle of a transmission, or its packets get
+lost on the way. The hotspot does not stay on the air for nothing.
+
+### `TX: end, ..., cut off at 180 s`
+
+The time limit. The transmitter then rests for 10 s.
+
+### `TX: stopped: the radio took too long to start`
+
+The Pluto took longer than 0.9 s to start transmitting. That transmission is lost,
+the next one is tried again.
+
+### `TX: samples came too late, leaving gaps...`
+
+The computer or the USB link did not keep up with the transmission.
+
+## The status page
+
+### No page
+
+- The start-up summary says `web page: off`: add a `[web]` section.
+- `web: ...; trying again`: the port is in use, or the computer does not have
+  that address.
+- `421 Misdirected Request` in the browser: you used a name the page does not
+  know. Add it to `hosts`.
+
+### `The hotspot wants the password: reload this page.`
+
+The user name is `m17`. After five wrong passwords, a computer gets only one try
+a second, and the page says `Too many wrong passwords were tried. Waiting.`
+
+### `No contact with the hotspot.`
+
+The hotspot has stopped, or the network or ssh connection to it is gone.
+
+## Configuration errors
+
+The message names the line or the setting, for example:
+
+```text
+error: hotspot.toml: callsign: "" is not a callsign
+error: hotspot.toml: line 3: radio.frequency_mhz must be a number, without quotes
+```
+
+`install-hotspot.sh` stops with `... needs uri = "local:" to run on a Pluto` if
+the `uri` line does not start with exactly `uri = "local:"`.

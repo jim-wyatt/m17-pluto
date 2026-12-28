@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runs on the PC: puts the hotspot on a Pluto, so that it starts at power-up.
-# Run it again to update. Build for the board first, see README.md.
+# Run it again to update. Build for the board first, see README.md. An unpacked
+# release has the programs already.
 #
 # usage: install-hotspot.sh CONFIG [USER@HOST]     SSH stands in for ssh
 set -eu
@@ -9,6 +10,7 @@ config=${1:?usage: install-hotspot.sh CONFIG [USER@HOST]}
 host=${2:-root@192.168.2.1}
 cd_to=$(dirname "$0")
 built=$cd_to/../target/armv7-unknown-linux-gnueabihf/release
+[ ! -f "$cd_to/../hotspot" ] || built=$cd_to/..
 pack=$(mktemp -d)
 trap 'rm -rf "$pack"' EXIT
 
