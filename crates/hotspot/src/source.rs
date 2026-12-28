@@ -10,7 +10,8 @@ use m17_phy::{
 };
 use m17_radio::{
     file::{self, Format},
-    pluto::{Pluto, SAMPLE_RATE, Settings},
+    hardware::Hardware,
+    pluto::{Pluto, SAMPLE_RATE, Settings, tuning},
 };
 use std::{
     fs::File,
@@ -24,8 +25,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Tune this far below the signal, to keep it away from the DC spike.
-const LO_OFFSET_HZ: f64 = 100_000.0;
 /// Wait before trying a lost device again.
 const RECONNECT: Duration = Duration::from_secs(5);
 /// Many seconds' worth.
@@ -83,7 +82,8 @@ impl Source {
     pub fn pluto(radio: Radio) -> Self {
         Self::spawn(move |send, switches| {
             while !switches.stop.load(Relaxed) {
-                let error = match listen(&radio, send, switches) {
+                let pluto = Pluto::connect(&radio.uri);
+                let error = match pluto.and_then(|p| listen(&p, &radio, send, switches)) {
                     Ok(()) => return,
                     Err(e) => e.to_string(),
                 };
@@ -144,18 +144,19 @@ impl Drop for Source {
     }
 }
 
-fn listen(radio: &Radio, send: &SyncSender<Heard>, switches: &Switches) -> Result<(), iio::Error> {
-    let pluto = Pluto::connect(&radio.uri)?;
-    let signal_hz = radio.frequency_mhz * 1e6;
-    let lo_hz = (signal_hz - LO_OFFSET_HZ).round() as u64;
-    // If the device tunes low, signals appear high by the same amount.
-    let shift_hz = signal_hz * (1.0 + radio.ppm * 1e-6) - lo_hz as f64;
+fn listen<H: Hardware>(
+    pluto: &Pluto<H>,
+    radio: &Radio,
+    send: &SyncSender<Heard>,
+    switches: &Switches,
+) -> Result<(), iio::Error> {
+    let tuning = tuning(radio.frequency_mhz * 1e6, radio.ppm);
     let mut input = pluto.receive(&Settings {
-        lo_hz,
+        lo_hz: tuning.rx_lo_hz,
         gain: radio.gain(),
     })?;
     deliver(send, Heard::Connected(pluto.describe()));
-    let mut mixer = Mixer::new(shift_hz, SAMPLE_RATE.into());
+    let mut mixer = Mixer::new(tuning.rx_shift_hz, SAMPLE_RATE.into());
     let mut listener = Listener::new(send, &switches.deaf);
     let mut iq = Vec::new();
     for block in 1u64.. {
@@ -232,14 +233,63 @@ fn deliver(send: &SyncSender<Heard>, heard: Heard) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake::Fake;
     use crate::{
         config::Config,
         relay::Totals,
         run::{LogOutput, run},
         status::{RadioState, Report, Reporter},
     };
-    use m17_phy::rx::Signal;
+    use m17_phy::{rx::Signal, tx::Modulator};
     use m17_sys::{Lsf, StreamFrame, TYPE_VOICE_STREAM};
+
+    /// A device that tunes low by `ppm` hears a signal on the channel where the
+    /// channel is.
+    #[test]
+    fn corrects_the_frequency_of_the_radio() {
+        let lsf = Lsf::new("N0CALL", "@ALL", TYPE_VOICE_STREAM).unwrap();
+        let mut modulator = Modulator::default();
+        // The first block goes into starting the stream.
+        let mut signal = vec![Complex32::default(); SAMPLE_RATE as usize / 25];
+        modulator.modulate(&m17_sys::preamble(), &mut signal);
+        modulator.modulate(&m17_sys::lsf_frame(&lsf), &mut signal);
+        for n in 0..5 {
+            let frame = m17_sys::stream_frame(&[0; 16], &lsf, n, n.into()).unwrap();
+            modulator.modulate(&frame, &mut signal);
+        }
+        signal.resize(
+            signal.len() + SAMPLE_RATE as usize / 25,
+            Complex32::default(),
+        );
+        for ppm in [-20.0, 0.0, 20.0] {
+            let radio = Radio {
+                ppm,
+                ..Radio::default()
+            };
+            let channel_hz = radio.frequency_mhz * 1e6;
+            let set_hz = tuning(channel_hz, ppm).rx_lo_hz as f64;
+            let mut iq = signal.clone();
+            let real_hz = set_hz * (1.0 - ppm * 1e-6);
+            Mixer::new(real_hz - channel_hz, SAMPLE_RATE.into()).process(&mut iq);
+            let fake = Fake::new(1);
+            fake.board().input = iq.iter().map(|z| (z.re, z.im)).collect();
+
+            let (send, heard) = sync_channel(QUEUE);
+            let pluto = Pluto::new(fake.clone()).unwrap();
+            // Until there are no more samples.
+            assert!(listen(&pluto, &radio, &send, &Switches::default()).is_err());
+            let got_hz = fake.board().number("phy out altvoltage0 frequency");
+            assert!((got_hz - set_hz).abs() < 10.0);
+            let mut frames = 0;
+            for event in heard.try_iter() {
+                if let Heard::Radio(Event::Frame { signal, .. }) = event {
+                    assert!(signal.offset_hz.abs() < 100.0, "{ppm} ppm: {signal:?}");
+                    frames += 1;
+                }
+            }
+            assert_eq!(frames, 5, "{ppm} ppm");
+        }
+    }
 
     /// What a Pluto that comes and goes causes, all at once, in the log and in
     /// the reports.

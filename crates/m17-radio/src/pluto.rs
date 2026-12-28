@@ -7,7 +7,8 @@
 //! A program that is killed cannot switch it off again, nor can one whose cable
 //! is pulled. That is up to `device/tx-watchdog.sh`, which runs on the board.
 
-use iio::{Context, Direction, InputStream, OutputStream, REMOTE_BLOCKS, Result};
+use crate::hardware::{Channel, Device, Hardware, Input, Output};
+use iio::{Context, Direction, REMOTE_BLOCKS, Result};
 use num_complex::Complex32;
 use std::{
     thread::sleep,
@@ -26,6 +27,9 @@ const TX_OFF_GAIN_DB: f64 = -89.75;
 /// transmitter to the receiver is then harmless, which it is not at full power:
 /// that is about 9 dBm, and the receiver takes 2.5 dBm.
 pub const TX_MAX_GAIN_DB: f64 = -20.0;
+
+/// Receive this far below the signal, to keep it away from the DC spike.
+const LO_OFFSET_HZ: f64 = 100_000.0;
 
 /// 40 ms, one M17 frame.
 const BLOCK: usize = SAMPLE_RATE as usize / 25;
@@ -66,6 +70,27 @@ const DAC_UNDERFLOW: u32 = 1 << 0;
 const ADC_STATUS: u32 = 0x8000_0088;
 const ADC_OVERFLOW: u32 = 1 << 2;
 
+/// How to receive and transmit on one channel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tuning {
+    pub rx_lo_hz: u64,
+    /// Where the channel then is in the received samples.
+    pub rx_shift_hz: f64,
+    pub tx_lo_hz: u64,
+}
+
+/// For a device that tunes low by `ppm` parts per million.
+pub fn tuning(channel_hz: f64, ppm: f64) -> Tuning {
+    // What such a device takes for the channel. Signals appear high by as much.
+    let corrected = channel_hz * (1.0 + ppm * 1e-6);
+    let rx_lo_hz = (channel_hz - LO_OFFSET_HZ).round() as u64;
+    Tuning {
+        rx_lo_hz,
+        rx_shift_hz: corrected - rx_lo_hz as f64,
+        tx_lo_hz: corrected.round() as u64,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Gain {
     /// The chip's slow-attack AGC.
@@ -105,20 +130,29 @@ impl TxSettings {
         if !(TX_OFF_GAIN_DB..=TX_MAX_GAIN_DB).contains(&self.gain_db) {
             return refuse(format!("a transmit gain of {} dB", self.gain_db));
         }
-        Ok((f64::from(self.channel_hz) * (1.0 + self.ppm * 1e-6)).round() as u64)
+        Ok(tuning(self.channel_hz.into(), self.ppm).tx_lo_hz)
     }
 }
 
 /// A connected device with its transmitter off.
-pub struct Pluto {
-    context: Context,
+pub struct Pluto<H: Hardware = Context> {
+    context: H,
 }
+
+type ChannelOf<'a, H> = <<H as Hardware>::Device<'a> as Device>::Channel;
+type InputOf<'a, H> = <<H as Hardware>::Device<'a> as Device>::Input;
+type OutputOf<'a, H> = <<H as Hardware>::Device<'a> as Device>::Output;
 
 impl Pluto {
     pub fn connect(uri: &str) -> Result<Self> {
-        let pluto = Pluto {
-            context: Context::open(uri, Duration::from_secs(3))?,
-        };
+        Self::new(Context::open(uri, Duration::from_secs(3))?)
+    }
+}
+
+impl<H: Hardware> Pluto<H> {
+    /// Takes a fresh connection.
+    pub fn new(context: H) -> Result<Self> {
+        let pluto = Pluto { context };
         pluto.silence_transmitter()?;
         Ok(pluto)
     }
@@ -175,7 +209,7 @@ impl Pluto {
         }
         // Writing these can start a calibration that disturbs the receiver, and
         // the receiver shares the first one.
-        let set = |channel: &iio::Channel, attr, value: u32, tolerance| {
+        let set = |channel: &ChannelOf<H>, attr, value: u32, tolerance| {
             let right = |got: f64| (got - f64::from(value)).abs() <= tolerance;
             if !right(channel.read_number(attr)?) {
                 channel.write(attr, value)?;
@@ -192,14 +226,14 @@ impl Pluto {
     }
 
     /// Switch the transmitter on. It is off again when the result is dropped.
-    pub fn transmit(&self, settings: &TxSettings) -> Result<Transmission<'_>> {
+    pub fn transmit(&self, settings: &TxSettings) -> Result<Transmission<'_, H>> {
         self.prepare(settings.lo_hz()?)?;
         let phy = self.context.device("ad9361-phy")?;
         let tx = phy.channel("voltage0", Direction::Output)?;
         let dac = self.context.device("cf-ad9361-dds-core-lpc")?;
         let i = dac.channel("voltage0", Direction::Output)?;
         let q = dac.channel("voltage1", Direction::Output)?;
-        let mut transmission = Transmission {
+        let mut transmission: Transmission<H> = Transmission {
             stream: dac.output_iq(i, q, TX_BLOCK, TX_BUFFERS)?,
             lo: phy.channel("altvoltage1", Direction::Output)?,
             pluto: self,
@@ -249,7 +283,7 @@ impl Pluto {
         result.and(silenced)
     }
 
-    pub fn receive(&self, settings: &Settings) -> Result<Receiver<'_>> {
+    pub fn receive(&self, settings: &Settings) -> Result<Receiver<'_, H>> {
         let phy = self.context.device("ad9361-phy")?;
         let rx = phy.channel("voltage0", Direction::Input)?;
         let lo = phy.channel("altvoltage0", Direction::Output)?;
@@ -281,7 +315,7 @@ impl Pluto {
                 expect("RX gain", rx.read_number("hardwaregain")?, db, 1.0)?;
             }
         }
-        let mut receiver = Receiver {
+        let mut receiver: Receiver<H> = Receiver {
             stream: adc.stream_iq(i, q, BLOCK, BUFFERS)?,
             rx,
         };
@@ -292,7 +326,7 @@ impl Pluto {
     }
 }
 
-impl Drop for Pluto {
+impl<H: Hardware> Drop for Pluto<H> {
     fn drop(&mut self) {
         // The last of several chances, and there is nobody left to report a
         // failure to.
@@ -301,12 +335,12 @@ impl Drop for Pluto {
 }
 
 /// A running receive stream at `SAMPLE_RATE`.
-pub struct Receiver<'a> {
-    stream: InputStream<'a>,
-    rx: iio::Channel<'a>,
+pub struct Receiver<'a, H: Hardware + 'a = Context> {
+    stream: InputOf<'a, H>,
+    rx: ChannelOf<'a, H>,
 }
 
-impl Receiver<'_> {
+impl<H: Hardware> Receiver<'_, H> {
     /// Wait for the next 40 ms block and append it. Full scale is 1.0.
     pub fn read(&mut self, out: &mut Vec<Complex32>) -> Result<()> {
         out.reserve(BLOCK);
@@ -330,15 +364,15 @@ impl Receiver<'_> {
 }
 
 /// The transmitter, on, at `SAMPLE_RATE`.
-pub struct Transmission<'a> {
-    stream: OutputStream<'a>,
-    lo: iio::Channel<'a>,
-    pluto: &'a Pluto,
+pub struct Transmission<'a, H: Hardware = Context> {
+    stream: OutputOf<'a, H>,
+    lo: ChannelOf<'a, H>,
+    pluto: &'a Pluto<H>,
     block: Vec<Complex32>,
     silent: bool,
 }
 
-impl Transmission<'_> {
+impl<H: Hardware> Transmission<'_, H> {
     /// Send samples of amplitude 1 at most. Waits while the device has plenty.
     pub fn write(&mut self, iq: &[Complex32]) -> Result<()> {
         for &z in iq {
@@ -397,7 +431,7 @@ impl Transmission<'_> {
     }
 }
 
-impl Drop for Transmission<'_> {
+impl<H: Hardware> Drop for Transmission<'_, H> {
     fn drop(&mut self) {
         // Before the stream goes, so that its end is not heard.
         let _ = self.pluto.silence_transmitter();
@@ -418,6 +452,349 @@ fn expect(what: &str, got: f64, want: f64, tolerance: f64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake::{Board, Fake, Fault};
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    const SETTINGS: TxSettings = TxSettings {
+        channel_hz: 441_150_000,
+        ppm: 10.0,
+        gain_db: -40.0,
+        silent: false,
+    };
+
+    /// Two and a half blocks at full amplitude, no two samples alike.
+    fn signal() -> Vec<Complex32> {
+        let phase = |n| 1e-3 * n as f32;
+        (0..TX_BLOCK * 5 / 2)
+            .map(|n| Complex32::from_polar(1.0, phase(n)))
+            .collect()
+    }
+
+    /// What can be asked for once everybody has gone. After an answer that lies
+    /// about the very last write, only that nothing goes out.
+    fn off(board: &Board, fault: Fault) -> bool {
+        match fault {
+            Fault::Gone => true,
+            Fault::Altered => !board.radiates(),
+            _ => board.is_off(),
+        }
+    }
+
+    fn send(fake: &Fake) -> Result<bool> {
+        let pluto = Pluto::new(fake.clone())?;
+        let mut transmission = pluto.transmit(&SETTINGS)?;
+        transmission.write(&signal())?;
+        transmission.finish()
+    }
+
+    /// Whether the whole signal went out, with room for the overshoot of the
+    /// FPGA's filter, and nothing else but silence.
+    fn complete(fake: &Fake) -> bool {
+        let aired = fake.board().aired.clone();
+        aired
+            .into_iter()
+            .filter(|&z| z != (0.0, 0.0))
+            .eq(signal().iter().map(|z| (z.re * 0.7, z.im * 0.7)))
+    }
+
+    /// The whole of a transmission. A change here is a change of what the radio
+    /// is told, so it has to be tried on one.
+    #[test]
+    fn one_step_after_the_other() {
+        const SILENCE: &str = "write phy out voltage0 hardwaregain -89.75
+            write phy out altvoltage1 powerdown 1
+            read phy out altvoltage1 powerdown
+            read phy out voltage0 hardwaregain";
+        let tones = (0..4).map(|n| {
+            format!("write dac out altvoltage{n} scale 0\nread dac out altvoltage{n} scale\n")
+        });
+        let tones: String = tones.collect();
+        let queue = |n| "queue a block for the dac\n".repeat(n);
+        let wait = |n| "wait for the dac\n".repeat(n);
+        let expected = format!(
+            "{SILENCE}
+            {SILENCE}
+            {tones}
+            read phy sampling_frequency
+            write phy sampling_frequency 3072000
+            read phy sampling_frequency
+            read phy out voltage0 rf_bandwidth
+            write phy out voltage0 rf_bandwidth 200000
+            read phy out voltage0 rf_bandwidth
+            read phy sampling_frequency
+            write phy sampling_frequency 384000
+            read phy sampling_frequency
+            write phy out altvoltage1 frequency 441154412
+            read phy out altvoltage1 frequency
+            read phy out altvoltage1 powerdown
+            open dac out voltage0, dac out voltage1, 7680 x 16
+            write phy out altvoltage1 powerdown 0
+            read phy out altvoltage1 powerdown
+            {}{}
+            read dac register 0x80000088
+            write dac register 0x80000088 1
+            write phy out voltage0 hardwaregain -40
+            read phy out voltage0 hardwaregain
+            {}{}
+            read dac register 0x80000088
+            read phy out altvoltage1 powerdown
+            {SILENCE}
+            {SILENCE}
+            close the dac
+            {SILENCE}",
+            queue(TX_LEAD),
+            wait(1),
+            queue(3 + REMOTE_BLOCKS + 2),
+            wait(TX_LEAD - 1 + 3 + REMOTE_BLOCKS + 2 - 1),
+        );
+        let fake = Fake::new(1);
+        assert!(!send(&fake).unwrap());
+        let expected = expected.lines().map(str::trim).filter(|l| !l.is_empty());
+        assert_eq!(fake.board().log, expected.collect::<Vec<_>>());
+        assert!(complete(&fake));
+    }
+
+    /// Each fault at each step, on a board that was just powered up and on one
+    /// that was used before, with one and with two transmitters.
+    #[test]
+    fn whatever_goes_wrong_it_ends_switched_off() {
+        for (transmitters, used) in [(1, false), (1, true), (2, false)] {
+            for fault in [
+                Fault::Refused,
+                Fault::Late,
+                Fault::Ignored,
+                Fault::Altered,
+                Fault::Cut,
+                Fault::Starved,
+                Fault::Gone,
+            ] {
+                let (mut step, mut steps) = (0, 1);
+                while step < steps {
+                    let fake = Fake::new(transmitters);
+                    if used {
+                        assert!(!send(&fake).unwrap());
+                        fake.board().aired.clear();
+                    }
+                    let start = fake.board().log.len();
+                    fake.board().fault = Some((start + step, fault));
+                    let sent = send(&fake);
+                    let whole = complete(&fake);
+                    let board = fake.board();
+                    let what = format!("{fault:?} at {:?}: {sent:?}", board.log[start + step]);
+                    assert!(matches!(sent, Ok(true) | Err(_)) || whole, "{what}");
+                    assert!(off(&board, fault), "{what}");
+                    let mistakes = &board.mistakes;
+                    // The gain of a second transmitter is written, but not read
+                    // back, so a write that lies about it is not noticed.
+                    let excused = fault == Fault::Gone
+                        || matches!(fault, Fault::Ignored | Fault::Altered)
+                            && board.log[start + step].contains("out voltage1 hardwaregain");
+                    assert!(mistakes.is_empty() || excused, "{what}: {mistakes:?}");
+                    for (hz, gain) in &board.on_air {
+                        assert!((hz - 441_154_412.0).abs() < 10.0, "{what}: {hz}");
+                        assert!(*gain < TX_MAX_GAIN_DB, "{what}: {gain}");
+                    }
+                    (step, steps) = (step + 1, board.log.len() - start);
+                }
+                assert!(step > 60);
+            }
+        }
+    }
+
+    /// The step before which each fault comes, in a transmission without one.
+    fn find(entry: &str, nth: usize) -> usize {
+        let fake = Fake::new(1);
+        send(&fake).unwrap();
+        let board = fake.board();
+        let mut found = board.log.iter().enumerate().filter(|(_, e)| *e == entry);
+        found.nth(nth).unwrap().0
+    }
+
+    #[test]
+    fn a_transmission_that_was_cut_is_an_error() {
+        let on = find("write phy out altvoltage1 powerdown 0", 0);
+        let last = find("read dac register 0x80000088", 1);
+        for step in on + 1..=last {
+            let fake = Fake::new(1);
+            fake.board().fault = Some((step, Fault::Cut));
+            assert!(send(&fake).is_err(), "{}", fake.board().log[step]);
+        }
+    }
+
+    #[test]
+    fn gaps_are_reported_but_not_the_one_at_the_start() {
+        let start = find("read dac register 0x80000088", 0);
+        let end = find("read dac register 0x80000088", 1);
+        for step in [start, end] {
+            let fake = Fake::new(1);
+            fake.board().fault = Some((step, Fault::Starved));
+            assert_eq!(send(&fake).unwrap(), step == end);
+        }
+    }
+
+    #[test]
+    fn a_converter_that_takes_nothing_never_gets_to_send() {
+        let fake = Fake::new(1);
+        fake.board().stalled = true;
+        assert!(send(&fake).is_err());
+        let board = fake.board();
+        assert!(board.is_off() && board.on_air.is_empty());
+    }
+
+    #[test]
+    fn an_oscillator_that_wakes_up_early_is_an_error() {
+        let fake = Fake::new(1);
+        fake.board().tuning_wakes = true;
+        assert!(send(&fake).is_err());
+        assert!(fake.board().is_off());
+        assert!(!fake.board().log.iter().any(|e| e.starts_with("open")));
+    }
+
+    #[test]
+    fn half_a_switch_off_is_better_than_none() {
+        for (broken, other) in [
+            (
+                "phy out voltage0 hardwaregain",
+                "write phy out altvoltage1 powerdown 1",
+            ),
+            (
+                "phy out altvoltage1 powerdown",
+                "write phy out voltage0 hardwaregain -89.75",
+            ),
+        ] {
+            let fake = Fake::new(1);
+            fake.board().broken = Some(broken);
+            assert!(Pluto::new(fake.clone()).is_err());
+            assert!(fake.board().log.iter().any(|e| e == other), "{broken}");
+        }
+    }
+
+    #[test]
+    fn a_program_that_ends_early_switches_off_before_the_stream_ends() {
+        for panics in [false, true] {
+            let fake = Fake::new(1);
+            let pluto = Pluto::new(fake.clone()).unwrap();
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                let mut transmission = pluto.transmit(&SETTINGS).unwrap();
+                transmission.write(&signal()).unwrap();
+                assert!(!fake.board().on_air.is_empty());
+                assert!(!panics, "on purpose");
+            }));
+            // `pluto` is still there and has done nothing.
+            assert!(fake.board().is_off());
+            assert_eq!(fake.board().mistakes, [""; 0]);
+            // Another program does this.
+            fake.board().switch_on();
+            drop(pluto);
+            assert!(fake.board().is_off());
+        }
+    }
+
+    #[test]
+    fn a_silent_transmission_stays_silent() {
+        let fake = Fake::new(1);
+        let pluto = Pluto::new(fake.clone()).unwrap();
+        let settings = TxSettings {
+            silent: true,
+            ..SETTINGS
+        };
+        let mut transmission = pluto.transmit(&settings).unwrap();
+        transmission.write(&signal()).unwrap();
+        assert!(!transmission.finish().unwrap());
+        let on = |e: &String| e.ends_with("powerdown 0") || e.ends_with("hardwaregain -40");
+        assert!(!fake.board().log.iter().any(on));
+    }
+
+    #[test]
+    fn a_refused_setting_does_not_reach_the_board() {
+        let fake = Fake::new(1);
+        let pluto = Pluto::new(fake.clone()).unwrap();
+        let before = fake.board().log.len();
+        for settings in [
+            TxSettings {
+                channel_hz: 441_000_000,
+                ..SETTINGS
+            },
+            TxSettings {
+                ppm: 201.0,
+                ..SETTINGS
+            },
+            TxSettings {
+                gain_db: -19.75,
+                ..SETTINGS
+            },
+        ] {
+            assert!(pluto.transmit(&settings).is_err());
+            assert!(pluto.check_watchdog(&settings).is_err());
+        }
+        assert_eq!(fake.board().log.len(), before);
+    }
+
+    fn check(fake: &Fake) -> Result<()> {
+        Pluto::new(fake.clone())?.check_watchdog(&SETTINGS)
+    }
+
+    #[test]
+    fn the_check_needs_a_watchdog() {
+        let fake = Fake::new(1);
+        // Half a second.
+        fake.board().watchdog = Some(10);
+        check(&fake).unwrap();
+        fake.board().watchdog = None;
+        let error = check(&fake).unwrap_err().to_string();
+        assert!(error.contains("not running"), "{error}");
+        assert!(fake.board().is_off());
+    }
+
+    /// The oscillator comes on in the check, but never with any power.
+    #[test]
+    fn whatever_goes_wrong_in_the_check_nothing_goes_out() {
+        const ON: &str = "write phy out altvoltage1 powerdown 0";
+        for fault in [
+            Fault::Refused,
+            Fault::Late,
+            Fault::Ignored,
+            Fault::Altered,
+            Fault::Cut,
+            Fault::Gone,
+        ] {
+            let (mut step, mut steps) = (0, 1);
+            while step < steps {
+                let fake = Fake::new(1);
+                fake.board().fault = Some((step, fault));
+                fake.board().watchdog = Some(0);
+                // The one that a boot had left on.
+                fake.board().switch_off();
+                let result = check(&fake);
+                let board = fake.board();
+                let what = format!("{fault:?} at {:?}: {result:?}", board.log[step]);
+                // An oscillator that never came on looks like a watchdog that
+                // was quick. `transmit` finds that out.
+                let never_on =
+                    board.log[step] == ON && matches!(fault, Fault::Ignored | Fault::Altered);
+                assert!(result.is_err() || board.bites > 0 || never_on, "{what}");
+                assert!(off(&board, fault), "{what}");
+                assert!(board.on_air.is_empty(), "{what}");
+                (step, steps) = (step + 1, board.log.len());
+            }
+        }
+    }
+
+    /// Both directions of a device that tunes low by `ppm` meet on the channel.
+    #[test]
+    fn receives_and_transmits_on_the_same_frequency() {
+        for ppm in [-20.0, 0.0, 20.0] {
+            let real = |hz: f64| hz * (1.0 - ppm * 1e-6);
+            for channel in CHANNELS_HZ.map(f64::from) {
+                let tuning = tuning(channel, ppm);
+                let sent = real(tuning.tx_lo_hz as f64);
+                assert!((sent - channel).abs() < 1.0, "{ppm} ppm: {sent}");
+                let heard = channel - real(tuning.rx_lo_hz as f64) - tuning.rx_shift_hz;
+                assert!(heard.abs() < 3.0, "{ppm} ppm: {heard}");
+                assert!((tuning.rx_shift_hz - 100e3).abs() < 9e3);
+            }
+        }
+    }
 
     #[test]
     fn tunes_only_to_hotspot_channels() {

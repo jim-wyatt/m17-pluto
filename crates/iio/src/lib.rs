@@ -78,6 +78,15 @@ fn check(ret: i64, what: impl FnOnce() -> String) -> Result<usize> {
     })
 }
 
+/// The number in the text of an attribute, ignoring a unit such as the `dB` in
+/// `-10.000000 dB`.
+pub fn number(text: &str, name: impl FnOnce() -> String) -> Result<f64> {
+    text.split_whitespace()
+        .next()
+        .and_then(|t| t.parse().ok())
+        .ok_or_else(|| Error::invalid(format!("{} is {text:?}", name())))
+}
+
 fn c_string(s: &str) -> Result<CString> {
     CString::new(s).map_err(|e| error(format!("{s:?}"), e.into()))
 }
@@ -234,18 +243,8 @@ impl Channel<'_> {
         Ok(String::from_utf8_lossy(&text[..end]).trim().into())
     }
 
-    /// Read a number, ignoring a unit such as the `dB` in `-10.000000 dB`.
     pub fn read_number(&self, attr: &str) -> Result<f64> {
-        let text = self.read(attr)?;
-        text.split_whitespace()
-            .next()
-            .and_then(|t| t.parse().ok())
-            .ok_or_else(|| {
-                error(
-                    format!("{}/{attr} is {text:?}", self.name),
-                    io::ErrorKind::InvalidData.into(),
-                )
-            })
+        number(&self.read(attr)?, || format!("{}/{attr}", self.name))
     }
 
     pub fn write(&self, attr: &str, value: impl fmt::Display) -> Result<()> {

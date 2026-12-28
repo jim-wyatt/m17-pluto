@@ -54,6 +54,21 @@ use your callsign:
 cargo run -p m17-net --example link -- 127.0.0.1 A CALLSIGN --send PARROT 50
 ```
 
+### The pretended radio
+
+The tests of the transmitter use a Pluto that exists only in memory,
+`crates/m17-radio/src/fake.rs`. It rounds and refuses as the real driver does, and
+can fail, lie or be switched off by the watchdog at any step. Only tests contain it.
+`Pluto` reaches either one through the traits in `hardware.rs`.
+
+The test `one_step_after_the_other` in `pluto.rs` lists everything the radio is told
+in a transmission. If you have to change that list, try the change on a real Pluto:
+[device/bench](device/bench/README.md) checks that the transmitter still stops. It
+transmits, so read [Transmitting](#transmitting) first. The spectrum, the real power
+and the timing of the USB link can only be seen on a real one too.
+
+### Hostile input
+
 [fuzz](fuzz/README.md) feeds hostile input to everything that reads from the
 network or the air. Run `fuzz/run.sh` after changing any of that.
 

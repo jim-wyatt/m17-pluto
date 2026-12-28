@@ -5,29 +5,43 @@ use crate::{
     transmitter::{Permit, Sink},
 };
 use m17_phy::Complex32;
-use m17_radio::pluto::{Pluto, TxSettings};
+use m17_radio::{
+    hardware::Hardware,
+    pluto::{Pluto, TxSettings},
+};
 use std::{
     io,
-    sync::mpsc::{Receiver, SyncSender, sync_channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, SyncSender, sync_channel},
+    },
     thread::{self, JoinHandle},
 };
 
 /// Connects anew for each transmission, so that it does not matter if the device
 /// was away in between. The connection cannot move between threads, so it lives
 /// in one of its own.
-pub struct PlutoSink {
-    uri: String,
+pub struct PlutoSink<H: Hardware = iio::Context> {
+    connect: Connect<H>,
     settings: TxSettings,
     running: Option<Running>,
 }
 
+type Connect<H> = Arc<dyn Fn() -> Result<Pluto<H>, iio::Error> + Send + Sync>;
 type Running = (SyncSender<Vec<Complex32>>, JoinHandle<io::Result<()>>);
 
 impl PlutoSink {
     /// Refuses a board that would go on transmitting without us.
     pub fn new(permit: &Permit, config: &Config) -> Result<Self, String> {
+        let uri = config.radio.uri.clone();
+        Self::with(permit, config, Arc::new(move || Pluto::connect(&uri)))
+    }
+}
+
+impl<H: Hardware + 'static> PlutoSink<H> {
+    fn with(permit: &Permit, config: &Config, connect: Connect<H>) -> Result<Self, String> {
         let sink = PlutoSink {
-            uri: config.radio.uri.clone(),
+            connect,
             settings: TxSettings {
                 channel_hz: permit.frequency_hz(),
                 ppm: config.radio.ppm,
@@ -36,7 +50,7 @@ impl PlutoSink {
             },
             running: None,
         };
-        Pluto::connect(&sink.uri)
+        (sink.connect)()
             .map_err(|e| format!("{e}; {}", config.radio.advice()))?
             .check_watchdog(&sink.settings)
             .map_err(|e| e.to_string())?;
@@ -44,14 +58,14 @@ impl PlutoSink {
     }
 }
 
-impl Sink for PlutoSink {
+impl<H: Hardware + 'static> Sink for PlutoSink<H> {
     fn start(&mut self) -> io::Result<()> {
         // One block waits here, and the rest in the device.
         let (send, blocks) = sync_channel(1);
         let (ready, started) = sync_channel(1);
-        let (uri, settings) = (self.uri.clone(), self.settings);
+        let (connect, settings) = (self.connect.clone(), self.settings);
         let thread = thread::spawn(move || {
-            let result = transmit(&uri, &settings, &ready, &blocks);
+            let result = transmit(&connect, &settings, &ready, &blocks);
             // Before `ready`, so that after a failed `start` no block is taken.
             drop(blocks);
             drop(ready);
@@ -83,13 +97,13 @@ fn failed() -> io::Error {
     io::Error::other("the radio failed")
 }
 
-fn transmit(
-    uri: &str,
+fn transmit<H: Hardware>(
+    connect: &Connect<H>,
     settings: &TxSettings,
     ready: &SyncSender<()>,
     blocks: &Receiver<Vec<Complex32>>,
 ) -> Result<(), iio::Error> {
-    let pluto = Pluto::connect(uri)?;
+    let pluto = connect()?;
     let mut transmission = pluto.transmit(settings)?;
     let _ = ready.send(());
     for iq in blocks {
@@ -104,6 +118,45 @@ fn transmit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake::Fake;
+
+    fn sink(fake: &Fake) -> Result<PlutoSink<Fake>, String> {
+        let text = "callsign = \"W1AW\"\n[transmit]\nenabled = true\ngain_db = -40.0";
+        let config = Config::parse(text).unwrap();
+        let permit = Permit::new(&config, true).unwrap();
+        let fake = fake.clone();
+        PlutoSink::with(&permit, &config, Arc::new(move || Pluto::new(fake.clone())))
+    }
+
+    #[test]
+    fn a_board_without_a_watchdog_is_refused() {
+        let fake = Fake::new(1);
+        fake.board().watchdog = None;
+        let error = sink(&fake).err().unwrap();
+        assert!(error.contains("watchdog is not running"), "{error}");
+        assert!(fake.board().is_off());
+    }
+
+    #[test]
+    fn transmits_on_the_board_and_switches_it_off() {
+        let fake = Fake::new(1);
+        let mut sink = sink(&fake).unwrap();
+        assert!(fake.board().is_off() && fake.board().on_air.is_empty());
+        let iq = vec![Complex32::new(0.0, 1.0); 5000];
+        for cut in [false, true] {
+            fake.board().aired.clear();
+            sink.start().unwrap();
+            sink.write(&iq).unwrap();
+            if cut {
+                fake.board().switch_off();
+            }
+            assert_eq!(sink.stop().is_err(), cut);
+            let board = fake.board();
+            let sent = board.aired.iter().filter(|&&z| z == (0.0, 0.7)).count();
+            assert_eq!(sent, if cut { 0 } else { iq.len() });
+            assert!(board.is_off() && board.mistakes.is_empty());
+        }
+    }
 
     #[test]
     fn a_start_without_the_device_says_what_to_try() {
@@ -118,7 +171,7 @@ mod tests {
     #[test]
     fn a_missing_device_is_an_error_with_a_reason() {
         let mut sink = PlutoSink {
-            uri: "nonsense:".into(),
+            connect: Arc::new(|| Pluto::connect("nonsense:")),
             settings: TxSettings {
                 channel_hz: 441_150_000,
                 ppm: 0.0,

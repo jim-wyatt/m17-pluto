@@ -368,6 +368,24 @@ mod tests {
         }
     }
 
+    /// Takes samples at half the speed it should.
+    struct Late(Memory);
+
+    impl Sink for Late {
+        fn start(&mut self) -> io::Result<()> {
+            self.0.start()
+        }
+        fn write(&mut self, iq: &[Complex32]) -> io::Result<()> {
+            thread::sleep(Duration::from_secs_f64(
+                2.0 * iq.len() as f64 / f64::from(IQ_RATE),
+            ));
+            self.0.write(iq)
+        }
+        fn stop(&mut self) -> io::Result<()> {
+            self.0.stop()
+        }
+    }
+
     fn wait(t: &Transmitter) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while t.on_air() {
@@ -423,6 +441,22 @@ mod tests {
         drop(t);
         let (_, starts, stops) = *memory.0.lock().unwrap();
         assert_eq!((starts, stops), (3, 3));
+    }
+
+    #[test]
+    fn the_limit_is_in_seconds_and_not_only_in_samples() {
+        let limit = Duration::from_millis(400);
+        let memory = Memory::default();
+        let t = Transmitter::with_limit(Box::new(Late(memory.clone())), limit);
+        t.send(Order::Key);
+        for _ in 0..20 {
+            t.send(Order::Symbols(m17_sys::preamble()));
+        }
+        wait(&t);
+        assert!(t.note().unwrap().contains("limit"));
+        let (iq, _, stops) = memory.0.lock().unwrap().clone();
+        assert!((iq.len() as f64) < limit.as_secs_f64() * f64::from(IQ_RATE));
+        assert_eq!(stops, 1);
     }
 
     #[test]

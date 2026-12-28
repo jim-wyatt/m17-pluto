@@ -9,6 +9,9 @@
 
 pub mod air;
 pub mod config;
+#[cfg(test)]
+#[path = "../../m17-radio/src/fake.rs"]
+mod fake;
 pub mod json;
 pub mod playout;
 pub mod pluto_sink;
