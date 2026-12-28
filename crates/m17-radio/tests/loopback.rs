@@ -60,6 +60,22 @@ fn clean_channel_is_exact() {
     expect_exact(&receive(&transmission(&data), 4096), &data);
 }
 
+/// The symbols need not fall on samples: at 48 kS/s there are only ten each.
+#[test]
+fn timing_between_samples_costs_nothing() {
+    let data = payloads(50, 3);
+    let iq = transmission(&data);
+    for late in 0..8 {
+        let events = receive(&iq[late..], 4096);
+        expect_exact(&events, &data);
+        for event in events {
+            if let Event::Frame { frame, .. } = event {
+                assert!(frame.metric < 2 * 0xFFFF, "{late}: {}", frame.metric);
+            }
+        }
+    }
+}
+
 /// Every corner of the tolerances in M17_spec 2.2.0, with moderate noise.
 /// 250 frames are 10 s, over which 100 ppm drifts by almost five symbols.
 #[test]

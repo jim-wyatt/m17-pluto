@@ -17,8 +17,9 @@ use std::f32::consts::PI;
 const FRAME: usize = FRAME_SYMBOLS * SPS;
 /// Distance from the first to the last symbol of a sync word.
 const SYNC_SPAN: usize = (SYNC_SYMBOLS - 1) * SPS;
-/// Samples needed from the start of a frame to decode it.
-const FRAME_SPAN: usize = (FRAME_SYMBOLS - 1) * SPS + 1;
+/// Samples needed from the start of a frame to decode it. The last one is only
+/// there to interpolate with.
+const FRAME_SPAN: usize = (FRAME_SYMBOLS - 1) * SPS + 2;
 
 /// Correlation needed to consider a sync word found while searching.
 const SEARCH_THRESHOLD: f32 = 0.85;
@@ -403,10 +404,12 @@ impl Receiver {
     /// Payload symbols of the frame at `at`, normalised to -3, -1, +1, +3.
     ///
     /// Eight sync symbols give a noisy first estimate of deviation and carrier
-    /// error, so it is refined against the nearest ideal symbols.
+    /// error, and the time to the nearest sample. All three are refined against
+    /// the nearest ideal symbols.
     fn symbols(&self, at: usize, fit: Fit) -> ([f32; PAYLOAD_SYMBOLS], Signal) {
-        let raw: [f32; PAYLOAD_SYMBOLS] =
-            std::array::from_fn(|i| self.baseband[at + (SYNC_SYMBOLS + i) * SPS]);
+        // In samples after `at`.
+        let mut late = 0.0;
+        let (mut raw, mut slope) = self.sample(at, late);
         let mut gain = fit.gain.clamp(0.7, 1.4);
         let mut offset = fit.offset;
         for _ in 0..3 {
@@ -419,12 +422,35 @@ impl Receiver {
                 break;
             }
             (gain, offset) = (refined.gain, refined.offset);
+            // Where the signal rises and is too high, it was sampled too late.
+            let (mut above, mut power) = (0.0, f32::EPSILON);
+            for ((x, ideal), slope) in raw.iter().zip(ideal).zip(slope) {
+                above += (x - (gain * ideal + offset)) * slope;
+                power += slope * slope;
+            }
+            late = (late - above / power).clamp(-1.0, 1.0);
+            (raw, slope) = self.sample(at, late);
         }
         let signal = Signal {
             offset_hz: offset * HZ_PER_UNIT,
             deviation_hz: 3.0 * gain * HZ_PER_UNIT,
         };
         (raw.map(|x| (x - offset) / gain), signal)
+    }
+
+    /// Payload symbols of the frame at `at`, sampled `late` by up to one sample,
+    /// and the slope of the signal there. Interpolates with a parabola, which is
+    /// plenty at ten samples per symbol.
+    fn sample(&self, at: usize, late: f32) -> ([f32; PAYLOAD_SYMBOLS], [f32; PAYLOAD_SYMBOLS]) {
+        let (mut value, mut slope) = ([0.0; PAYLOAD_SYMBOLS], [0.0; PAYLOAD_SYMBOLS]);
+        for i in 0..PAYLOAD_SYMBOLS {
+            let middle = at + (SYNC_SYMBOLS + i) * SPS;
+            let [a, b, c] = [-1, 0, 1].map(|n| self.baseband[middle.wrapping_add_signed(n)]);
+            let (rise, bend) = ((c - a) / 2.0, a - 2.0 * b + c);
+            value[i] = b + late * (rise + late * bend / 2.0);
+            slope[i] = rise + late * bend;
+        }
+        (value, slope)
     }
 
     fn fit(&self, at: usize, sync: Sync) -> Fit {
