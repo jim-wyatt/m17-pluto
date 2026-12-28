@@ -6,6 +6,7 @@ use arbitrary::Arbitrary;
 use hotspot::{
     air::{Air, Order},
     relay::{Action, MAX_FRAMES, Recorder, Relay},
+    status::Packet,
 };
 use libfuzzer_sys::fuzz_target;
 use m17_net::packet::{PacketDatagram, StreamPacket};
@@ -96,6 +97,10 @@ fuzz_target!(|input: (u16, Vec<Op>)| {
             let mut actions = Vec::new();
             relay.process(&event, &mut actions);
             for action in actions {
+                if let Action::Packet(packet, _) = &action {
+                    let text = Packet::new(packet).text.unwrap_or_default();
+                    assert!(text.len() <= 1645 && !text.contains(char::is_control));
+                }
                 if let Action::Packet(_, Ok(d)) = &action {
                     // From somebody who may, in the open, and nothing else.
                     assert_eq!((&*d.lsf().src(), d.lsf().type_field() & 0x19), ("W1AW", 0));

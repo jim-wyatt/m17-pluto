@@ -131,6 +131,16 @@ fn relays_only_listed_callsigns_with_plain_packets() {
     assert_eq!(relay(std::slice::from_ref(&packet)), []);
     let stream = Event::Lsf(lsf("W1AW", TYPE_VOICE_STREAM));
     assert_eq!(relay(&[stream, packet]).len(), 1);
+    // Its end says when there was no whole one, unless it is none of our business.
+    let end = Event::End { timed_out: false };
+    let damaged = |kind, packet: Option<&[u8]>| {
+        let mut events = vec![Event::Lsf(lsf("N0CALL", kind))];
+        events.extend(packet.map(|p| Event::Packet(p.to_vec())));
+        events.push(end.clone());
+        relay(&events).contains(&Action::Damaged)
+    };
+    assert!(damaged(0, None) && !damaged(0, Some(text)));
+    assert!(!damaged(1 << 3, None) && !damaged(TYPE_VOICE_STREAM, None));
     // Nor do voice frames after the link setup of a packet.
     let out = relay(&[Event::Lsf(lsf("W1AW", 0)), heard(0, true), heard(1, false)]);
     assert_eq!(out.len(), 1);

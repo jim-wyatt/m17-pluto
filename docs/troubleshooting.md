@@ -113,6 +113,13 @@ The hotspot relays unencrypted voice only.
 
 `listen_only = true` is set.
 
+### `RF: packet damaged, nothing of it is used`
+
+A packet has a checksum, and one wrong bit is enough to lose all of it: unlike voice,
+it cannot have gaps. Send it again. If it happens often, the status page shows how
+many frames are lost, and whether the
+[frequency is a little off](#the-frequency-is-a-little-off).
+
 ### `RF: packet, ..., not relayed: no valid type or nothing in it`
 
 The packet arrived undamaged, but does not say what it is as the M17 specification

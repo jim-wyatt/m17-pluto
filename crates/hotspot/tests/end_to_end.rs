@@ -6,7 +6,7 @@ use hotspot::{
     playout::Step,
     run::{Output, run},
     source::Source,
-    status::{LinkState, Report, Reporter},
+    status::{LinkState, Packet, Report, Reporter},
     transmitter::{Permit, Sink, Transmitter},
 };
 use m17_net::{
@@ -341,7 +341,7 @@ fn packets_go_to_the_reflector_and_not_yet_back() {
     for _ in 0..30 {
         other.send_packet(&reply).unwrap();
     }
-    let (output, log, _) = program.join().unwrap();
+    let (output, log, reports) = program.join().unwrap();
     let position = |line: &str| {
         let found = log.iter().position(|l| l == line);
         found.unwrap_or_else(|| panic!("no {line:?} in {log:#?}"))
@@ -355,8 +355,44 @@ fn packets_go_to_the_reflector_and_not_yet_back() {
     let lines = log.iter().filter(|l| l.starts_with(line)).count();
     assert_eq!(lines, 20, "{log:#?}");
     position(&format!("{line}; no more of these for a minute"));
+    // The page shows the text, and no more of the others than the log.
+    let shown = Report::RfPacket {
+        packet: Some(Packet::new(heard.packet())),
+        fate: "sent to the reflector",
+    };
+    assert!(reports.contains(&shown), "{reports:?}");
+    let replies = |r: &&Report| matches!(r, Report::NetPacket { packet, .. } if packet.text.as_deref() == Some("Hi"));
+    assert_eq!(reports.iter().filter(replies).count(), 20);
     // Nothing goes on the air yet.
     assert!(output.0.is_empty() && antenna.0.lock().unwrap().is_empty());
+}
+
+fn packet_from_w1aw(to: &str, packet: &[u8]) -> Vec<Complex32> {
+    let lsf = Lsf::new("W1AW", to, 0).unwrap();
+    let mut iq = vec![Complex32::default(); 40_000];
+    let mut modulator = tx::Modulator::default();
+    modulator.modulate(&tx::packet_symbols(&lsf, packet).unwrap(), &mut iq);
+    modulator.flush(&mut iq);
+    iq.extend([Complex32::default(); 4_000]);
+    iq
+}
+
+#[test]
+fn nothing_comes_of_a_packet_that_is_cut_short() {
+    let server = Server::start();
+    let mut other = other_client(server.port);
+    let mut iq = packet_from_w1aw("@ALL", &[5; 200]);
+    let half = iq.len() * 2 / 3;
+    iq[half..].fill(Complex32::default());
+    iq.extend([Complex32::default(); 200_000]);
+    let source = recording(&iq, "cut-packet");
+    let antenna = Antenna::default();
+    let (_, log, reports) = hotspot_hears(source, server.port, "\"W1AW\"", &antenna);
+    let line = "RF: packet damaged, nothing of it is used";
+    assert!(log.iter().any(|l| l == line), "{log:#?}");
+    let (packet, fate) = (None, "damaged");
+    assert!(reports.contains(&Report::RfPacket { packet, fate }));
+    assert_eq!(other.next(Duration::from_millis(100)), None);
 }
 
 /// Neither the reflector nor the radio gets a packet that somebody wants back.
@@ -364,12 +400,7 @@ fn packets_go_to_the_reflector_and_not_yet_back() {
 fn a_packet_to_echo_goes_nowhere() {
     let server = Server::start();
     let mut other = other_client(server.port);
-    let lsf = Lsf::new("W1AW", "ECHO", 0).unwrap();
-    let mut iq = vec![Complex32::default(); 40_000];
-    let mut modulator = tx::Modulator::default();
-    modulator.modulate(&tx::packet_symbols(&lsf, b"\x05Hi\0").unwrap(), &mut iq);
-    modulator.flush(&mut iq);
-    iq.extend([Complex32::default(); 4_000]);
+    let iq = packet_from_w1aw("ECHO", b"\x05Hi\0");
     let antenna = Antenna::default();
     let source = recording(&iq, "packet-to-echo");
     let (_, log, _) = hotspot_hears(source, server.port, "\"W1AW\"", &antenna);

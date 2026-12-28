@@ -30,6 +30,8 @@ pub enum Action {
     Send(StreamPacket),
     /// A packet: its type and contents. `Err` says why it stays off the reflector.
     Packet(Vec<u8>, Result<PacketDatagram, Refusal>),
+    /// The end of a packet that could not be put together. Nobody got anything.
+    Damaged,
     /// Relaying stopped in the middle of a transmission.
     Cut(Refusal),
     End(Totals),
@@ -55,6 +57,8 @@ pub struct Relay {
     /// Number of the next frame, once one has been received.
     number: Option<u16>,
     totals: Totals,
+    /// A whole packet came since the link setup.
+    packet: bool,
 }
 
 impl Relay {
@@ -68,6 +72,7 @@ impl Relay {
             open: false,
             number: None,
             totals: Totals::default(),
+            packet: false,
         }
     }
 
@@ -127,10 +132,16 @@ impl Relay {
                         PacketDatagram::new(lsf, packet.clone()).ok_or(Refusal::NoType)
                     });
                     out.push(Action::Packet(packet.clone(), datagram));
+                    self.packet = true;
                 }
             }
             Event::End { timed_out } => {
                 self.close(out);
+                let plain = |l: &Lsf| is_packet(l) && l.type_field() & TYPE_ENCRYPTION == 0;
+                if self.lsf.as_ref().is_some_and(plain) && !self.packet {
+                    out.push(Action::Damaged);
+                }
+                self.packet = false;
                 if self.totals.frames > 0 || self.lsf.is_some() {
                     out.push(Action::End(Totals {
                         timed_out: *timed_out,
