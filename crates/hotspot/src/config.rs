@@ -5,8 +5,12 @@ use m17_net::{
     link::DEFAULT_PORT,
 };
 use m17_radio::pluto::{Gain, TX_MAX_GAIN_DB};
-use serde::Deserialize;
-use std::time::Duration;
+use serde::{Deserialize, Deserializer, de};
+use std::{
+    fmt,
+    net::{Ipv6Addr, SocketAddr},
+    time::Duration,
+};
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -19,6 +23,8 @@ pub struct Config {
     pub transmit: Transmit,
     /// Leave it out to only listen to the radio.
     pub reflector: Option<Reflector>,
+    /// Leave it out for no web page.
+    pub web: Option<Web>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -36,7 +42,7 @@ impl Default for Radio {
     fn default() -> Self {
         Radio {
             uri: "ip:192.168.2.1".into(),
-            // See "Frequency" in CLAUDE.md.
+            // One of the transmit channels: see docs/configuration.md.
             frequency_mhz: 441.150,
             gain_db: None,
             ppm: 0.0,
@@ -47,6 +53,25 @@ impl Default for Radio {
 impl Radio {
     pub fn gain(&self) -> Gain {
         self.gain_db.map_or(Gain::Auto, Gain::ManualDb)
+    }
+
+    /// What to try when the radio cannot be reached.
+    pub fn advice(&self) -> String {
+        let uri = &self.uri;
+        let check = if uri.starts_with("local") {
+            format!(
+                "try `iio_info -u {uri}` on the Pluto; a hotspot on a computer needs \
+                 uri = \"ip:192.168.2.1\" instead"
+            )
+        } else {
+            format!(
+                "try `iio_info -u {uri}`, and check the cable and the Pluto's USB driver on \
+                 the computer"
+            )
+        };
+        format!(
+            "{check}; only one program can use the radio at a time; see docs/troubleshooting.md"
+        )
     }
 }
 
@@ -101,6 +126,53 @@ impl Reflector {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Web {
+    pub listen: SocketAddr,
+    /// Needed unless `listen` is a loopback address.
+    pub password: Secret,
+    /// Other names the page may be opened under.
+    pub hosts: Vec<String>,
+}
+
+impl Default for Web {
+    fn default() -> Self {
+        Web {
+            listen: SocketAddr::from(([127, 0, 0, 1], 8017)),
+            password: Secret::default(),
+            hosts: Vec::new(),
+        }
+    }
+}
+
+/// A password, kept out of logs.
+#[derive(Clone, Default, PartialEq)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("***")
+    }
+}
+
+impl<'de> Deserialize<'de> for Secret {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        // The usual error would quote the value.
+        String::deserialize(d)
+            .map(Secret)
+            .map_err(|_| de::Error::custom("the password must be a string"))
+    }
+}
+
+const MIN_PASSWORD: usize = 12;
+
 fn default_port() -> u16 {
     DEFAULT_PORT
 }
@@ -113,9 +185,73 @@ fn default_buffer() -> u64 {
     200
 }
 
+fn missing(message: &str) -> Option<&str> {
+    message.strip_prefix("missing field `")?.strip_suffix('`')
+}
+
+/// The common mistakes in words for people who do not write Rust.
+fn explain(mut error: toml::de::Error) -> String {
+    let message = error.message().to_owned();
+    // Without the text it names the setting instead of quoting the line.
+    error.set_input(None);
+    let shown = error.to_string();
+    let setting = shown
+        .lines()
+        .last()
+        .and_then(|l| l.strip_prefix("in `")?.strip_suffix('`'));
+    let Some(setting) = setting else {
+        return message;
+    };
+    let wrong_type = message.starts_with("invalid type: ");
+    let want = match message.rsplit("expected ").next() {
+        _ if setting == "web.listen" => "an IP address and port, such as 127.0.0.1:8017",
+        Some("f64") => "a number, without quotes",
+        Some("u8" | "u16" | "u64") if wrong_type => "a whole number, without quotes",
+        Some("a boolean") => "true or false, without quotes",
+        Some("a string") => "text in quotes",
+        Some("a character") => "one letter in quotes",
+        Some("a sequence") if setting == "web.hosts" => "a list, such as [\"pluto.example\"]",
+        Some("a sequence") => "a list, such as [\"W1AW\"]",
+        _ => {
+            return match missing(&message) {
+                Some(field) => format!("{setting}.{field} is missing"),
+                None => format!("{setting}: {message}"),
+            };
+        }
+    };
+    format!("{setting} must be {want}")
+}
+
+/// M17 can encode more than a station may use, such as "ECHO". A letter may
+/// follow after spaces.
+fn is_station(callsign: &str) -> bool {
+    let (base, rest) = callsign.split_once(' ').unwrap_or((callsign, ""));
+    base.len() >= 3
+        && base.bytes().any(|b| b.is_ascii_digit())
+        && base.bytes().any(|b| b.is_ascii_uppercase())
+        && rest.trim_start().len() <= 1
+}
+
 impl Config {
     pub fn parse(text: &str) -> Result<Self, String> {
-        let config: Config = toml::from_str(text).map_err(|e| e.to_string())?;
+        // Not the usual message, which quotes the line: it may hold a password.
+        let mut config: Config = toml::from_str(text).map_err(|e| {
+            if e.message() == "missing field `callsign`" {
+                // There is no line to name.
+                return "callsign is missing".into();
+            }
+            let start = e.span().map_or(0, |span| span.start);
+            let line = text.bytes().take(start).filter(|&b| b == b'\n').count() + 1;
+            format!("line {line}: {}", explain(e))
+        })?;
+        // M17 has no small letters, so this is what others see.
+        config.callsign.make_ascii_uppercase();
+        if let Some(r) = &mut config.reflector {
+            r.module.make_ascii_uppercase();
+            r.suffix.make_ascii_uppercase();
+            let callsigns = r.relay_from.iter_mut().flatten().chain(&mut r.name);
+            callsigns.for_each(|c| c.make_ascii_uppercase());
+        }
         config.check()?;
         Ok(config)
     }
@@ -147,14 +283,27 @@ impl Config {
             Err(_) => Err(format!("{what}: {c:?} is not a callsign")),
         };
         callsign("callsign", &self.callsign)?;
+        if !is_station(&self.callsign) {
+            return Err(format!(
+                "callsign: {:?} is not the callsign of a station, such as W1AW",
+                self.callsign
+            ));
+        }
+        let uri = &self.radio.uri;
+        if !["ip:", "usb:", "local:"].iter().any(|s| uri.starts_with(s)) {
+            return Err(format!(
+                "radio.uri: {uri:?} must start with ip:, usb: or local:, as in ip:192.168.2.1"
+            ));
+        }
         if !(70.0..=6000.0).contains(&self.radio.frequency_mhz) {
-            return Err("radio.frequency_mhz must be 70 to 6000".into());
+            return Err("radio.frequency_mhz must be 70 to 6000, in MHz".into());
         }
         if !(-200.0..=200.0).contains(&self.radio.ppm) {
             return Err("radio.ppm must be -200 to 200".into());
         }
-        if self.radio.gain_db.is_some_and(|g| !g.is_finite()) {
-            return Err("radio.gain_db must be a number".into());
+        // What the radio chip allows depends on the frequency, within this.
+        if (self.radio.gain_db).is_some_and(|g| !(-10.0..=73.0).contains(&g)) {
+            return Err("radio.gain_db must be -10 to 73".into());
         }
         if self.transmit.can > 15 {
             return Err("transmit.can must be 0 to 15".into());
@@ -162,6 +311,15 @@ impl Config {
         if !(-89.75..=TX_MAX_GAIN_DB).contains(&self.transmit.gain_db) {
             return Err(format!(
                 "transmit.gain_db must be -89.75 to {TX_MAX_GAIN_DB}"
+            ));
+        }
+        if let Some(web) = &self.web
+            && !web.listen.ip().is_loopback()
+            && web.password.expose().chars().count() < MIN_PASSWORD
+        {
+            return Err(format!(
+                "web.password needs {MIN_PASSWORD} characters or more unless web.listen \
+                 is 127.0.0.1 or ::1"
             ));
         }
         if let Some(reflector) = &self.reflector {
@@ -181,6 +339,16 @@ impl Config {
             }
             if reflector.host.is_empty() {
                 return Err("reflector.host is empty".into());
+            }
+            if reflector.host.contains(':') && reflector.host.parse::<Ipv6Addr>().is_err() {
+                return Err(format!(
+                    "reflector.host: {:?} must be a name or an address only; the port goes \
+                     into reflector.port",
+                    reflector.host
+                ));
+            }
+            if reflector.port == 0 {
+                return Err("reflector.port must be 1 to 65535".into());
             }
             if reflector.buffer_ms > 2000 {
                 return Err("reflector.buffer_ms must be 0 to 2000".into());

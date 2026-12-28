@@ -260,7 +260,7 @@ fn streams_queue_up_without_mixing() {
     assert_eq!(
         play(100, &arrivals, None),
         [
-            "100 S", "100 0", "140 1", "140 E", "140 S", "140 9", "180 10", "180 E"
+            "100 S", "100 0", "140 1", "140 E", "141 S", "141 9", "180 10", "180 E"
         ]
     );
 }
@@ -327,6 +327,7 @@ fn configuration_is_checked() {
     // The commented settings have to be right too.
     let all = filled
         .replace("# [reflector]", "[reflector]")
+        .replace("# [web]", "[web]")
         .replace("# gain_db", "gain_db");
     let all: String = all
         .lines()
@@ -336,15 +337,16 @@ fn configuration_is_checked() {
         })
         .collect();
     let config = Config::parse(&all).unwrap();
-    assert_eq!(config.relay_from(), ["CALL1", "CALL2"]);
+    assert_eq!(config.relay_from(), ["W1AW", "N0CALL"]);
     assert_eq!(config.radio.gain_db, Some(40.0));
+    assert!(config.web.is_some());
 
     let reflector = "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"A\"\n";
     assert_eq!(Config::parse(reflector).unwrap().relay_from(), ["W1AW"]);
     for (callsign, extra, link) in [
         ("W1AW", "", "W1AW    H"),
-        ("KI4DZW-1", "", "KI4DZW-1H"),
-        ("KI4DZW-12", "", "KI4DZW-12"),
+        ("N0CALL-1", "", "N0CALL-1H"),
+        ("N0CALL-12", "", "N0CALL-12"),
         ("W1AW", "suffix = \"R\"", "W1AW    R"),
         ("W1AW", "suffix = \"\"", "W1AW"),
         ("W1AW", "listen_only = true", "W1AW"),
@@ -354,19 +356,152 @@ fn configuration_is_checked() {
         assert_eq!(config.link_callsign(), link);
         assert_eq!(config.callsign, callsign);
     }
+    // M17 has no small letters, and an IPv6 address is full of colons.
+    let small = "callsign = \"w1aw l\"\n[reflector]\nhost = \"::1\"\nmodule = \"a\"\n\
+        name = \"m17-abc a\"\nsuffix = \"h\"\nrelay_from = [\"n0call\"]";
+    let config = Config::parse(small).unwrap();
+    assert_eq!(config.callsign, "W1AW L");
+    assert_eq!(config.relay_from(), ["N0CALL"]);
+    let r = config.reflector.unwrap();
+    assert_eq!((r.module, r.suffix.as_str()), ('A', "H"));
+    assert_eq!(r.name.as_deref(), Some("M17-ABC A"));
     for bad in [
         "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"A\"\nsuffix = \" H\"",
         "callsign = \"W1AW\"\nspelling = 1",
         "callsign = \"@ALL\"",
         "callsign = \"W1AW\"\n[radio]\nfrequency_mhz = 44.1",
         "callsign = \"W1AW\"\n[radio]\nppm = nan",
-        "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"a\"",
+        "callsign = \"ECHO\"",
+        "callsign = \"W1 AW\"",
+        "callsign = \"W1\"",
+        "callsign = \"W1AW\"\n[radio]\nuri = \"192.168.2.1\"",
+        "callsign = \"W1AW\"\n[radio]\ngain_db = 100",
+        "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"1\"",
+        "callsign = \"W1AW\"\n[reflector]\nhost = \"h:17000\"\nmodule = \"A\"",
+        "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nport = 0\nmodule = \"A\"",
         "callsign = \"W1AW L\"\n[reflector]\nhost = \"h\"\nmodule = \"A\"\nlisten_only = true",
         "callsign = \"W1AW\"\n[reflector]\nhost = \"\"\nmodule = \"A\"",
         "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"A\"\nbuffer_ms = 5000",
         "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"A\"\nrelay_from = [\"?\"]",
     ] {
         assert!(Config::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn mistakes_are_explained_in_plain_words() {
+    let reflector = "[reflector]\nhost = \"h\"\nmodule =";
+    for (text, want) in [
+        (
+            "[radio]\nfrequency_mhz = \"441.15\"",
+            "line 3: radio.frequency_mhz must be a number, without quotes",
+        ),
+        (
+            "[web]\nlisten = \"localhost:8017\"",
+            "line 3: web.listen must be an IP address and port, such as 127.0.0.1:8017",
+        ),
+        (
+            "[web]\nlisten = 8017",
+            "line 3: web.listen must be an IP address and port, such as 127.0.0.1:8017",
+        ),
+        (
+            "[transmit]\nenabled = \"true\"",
+            "line 3: transmit.enabled must be true or false, without quotes",
+        ),
+        (
+            "[transmit]\ncan = \"0\"",
+            "line 3: transmit.can must be a whole number, without quotes",
+        ),
+        (
+            "[transmit]\ncan = -1",
+            "line 3: transmit.can: invalid value: integer `-1`, expected u8",
+        ),
+        (
+            &format!("{reflector} \"AB\""),
+            "line 4: reflector.module must be one letter in quotes",
+        ),
+        (
+            &format!("{reflector} \"A\"\nrelay_from = \"W1AW\""),
+            "line 5: reflector.relay_from must be a list, such as [\"W1AW\"]",
+        ),
+        (
+            "[web]\nhosts = \"pluto\"",
+            "line 3: web.hosts must be a list, such as [\"pluto.example\"]",
+        ),
+        (
+            "[reflector]\nmodule = \"A\"",
+            "line 2: reflector.host is missing",
+        ),
+        (
+            "[radio]\nuri = 5",
+            "line 3: radio.uri must be text in quotes",
+        ),
+    ] {
+        let error = Config::parse(&format!("callsign = \"W1AW\"\n{text}")).unwrap_err();
+        assert_eq!(error, want);
+    }
+    let error = Config::parse("[radio]\nppm = 1.0").unwrap_err();
+    assert_eq!(error, "callsign is missing");
+}
+
+#[test]
+fn a_callsign_in_small_letters_is_the_same_callsign() {
+    let config = Config::parse("callsign = \"w1aw\"").unwrap();
+    assert_eq!(config.callsign, "W1AW");
+    assert_eq!(config.relay_from(), ["W1AW"]);
+}
+
+#[test]
+fn advice_fits_where_the_hotspot_runs() {
+    let advice = |uri: &str| {
+        let text = format!("callsign = \"W1AW\"\n[radio]\nuri = \"{uri}\"");
+        Config::parse(&text).unwrap().radio.advice()
+    };
+    let usb = advice("ip:192.168.3.1");
+    assert!(usb.contains("iio_info -u ip:192.168.3.1") && usb.contains("driver"));
+    let board = advice("local:");
+    assert!(board.contains("iio_info -u local:") && !board.contains("driver"));
+    for text in [usb, board] {
+        assert!(text.contains("only one program"), "{text}");
+        assert!(text.contains("docs/troubleshooting.md"), "{text}");
+    }
+}
+
+#[test]
+fn web_settings() {
+    let parse = |web: &str| Config::parse(&format!("callsign = \"W1AW\"\n{web}"));
+    assert_eq!(parse("").unwrap().web, None);
+    let web = parse("[web]\n").unwrap().web.unwrap();
+    assert_eq!(web.listen.to_string(), "127.0.0.1:8017");
+    parse("[web]\nlisten = \"[::1]:80\"\n").unwrap();
+    for listen in ["192.168.2.1:8017", "0.0.0.0:80", "[::]:80"] {
+        let web = |password: &str| {
+            parse(&format!(
+                "[web]\nlisten = \"{listen}\"\npassword = \"{password}\"\n"
+            ))
+        };
+        assert!(web("").is_err(), "{listen}");
+        let short = web("elevenchars").unwrap_err();
+        assert!(!short.contains("elevenchars"), "{short}");
+        let config = web("twelve-chars").unwrap();
+        assert!(!format!("{config:?}").contains("twelve-chars"));
+        assert_eq!(config.web.unwrap().password.expose(), "twelve-chars");
+    }
+    assert!(parse("[web]\nlisten = \"pluto.local:80\"\n").is_err());
+    // Mistakes on the password's line must not quote it.
+    for line in [
+        "password = 123456789012",
+        "password = \"hunter2hunter2",
+        "password = hunter2hunter2",
+        "pasword = \"hunter2hunter2\"",
+        "password = \"hunter2hunter2\" x",
+    ] {
+        let error = parse(&format!("[web]\n{line}\n")).unwrap_err();
+        assert!(error.starts_with("line 3: "), "{error}");
+        assert!(
+            !error.contains("hunter2") && !error.contains("123456789012"),
+            "{error}"
+        );
     }
 }
 
@@ -443,6 +578,15 @@ fn a_signature_is_relayed_as_it_came() {
     events.extend(numbers.map(|n| heard(n, true)));
     events.push(Event::End { timed_out: false });
     assert_eq!(sent(&relay(&events)), numbers);
+}
+
+/// A damaged or careless transmission flags an early frame as its last one.
+#[test]
+fn nothing_follows_a_last_frame() {
+    let mut events = vec![Event::Lsf(lsf("W1AW", TYPE_VOICE_STREAM))];
+    events.extend([0, 1, 2 | LAST_FRAME, 3, 4].map(|n| heard(n, true)));
+    events.push(Event::End { timed_out: false });
+    assert_eq!(sent(&relay(&events)), [0, 1, 2 | LAST_FRAME]);
 }
 
 #[test]

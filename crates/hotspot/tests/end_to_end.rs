@@ -6,6 +6,7 @@ use hotspot::{
     playout::Step,
     run::{Output, run},
     source::Source,
+    status::{LinkState, Report, Reporter},
     transmitter::{Permit, Sink, Transmitter},
 };
 use m17_net::{
@@ -125,7 +126,7 @@ fn payloads(events: &[rx::Event]) -> Vec<[u8; 16]> {
         .collect()
 }
 
-fn hotspot(port: u16, relay_from: &str, antenna: &Antenna) -> (Steps, Vec<String>) {
+fn hotspot(port: u16, relay_from: &str, antenna: &Antenna) -> (Steps, Vec<String>, Vec<Report>) {
     let config = Config::parse(&format!(
         "callsign = \"W1AW\"\n[reflector]\nhost = \"127.0.0.1\"\nport = {port}\n\
          module = \"A\"\nrelay_from = [{relay_from}]\n[transmit]\nenabled = true\n"
@@ -135,6 +136,7 @@ fn hotspot(port: u16, relay_from: &str, antenna: &Antenna) -> (Steps, Vec<String
     let transmitter = Transmitter::new(&permit, Box::new(antenna.clone()));
     let source = Source::recording(RECORDING, Format::Cs16, 125_000, 0.0).unwrap();
     let (mut output, mut log) = (Steps::default(), Vec::new());
+    let (reporter, reports) = Reporter::channel();
     let stop = AtomicBool::new(false);
     run(
         &config,
@@ -142,10 +144,22 @@ fn hotspot(port: u16, relay_from: &str, antenna: &Antenna) -> (Steps, Vec<String
         Some(transmitter),
         &mut output,
         &mut |t| log.push(t),
+        &reporter,
         &stop,
     )
     .unwrap();
-    (output, log)
+    assert_eq!(reporter.dropped(), 0);
+    (output, log, reports.try_iter().collect())
+}
+
+fn on_air(reports: &[Report]) -> Vec<(bool, &str)> {
+    reports
+        .iter()
+        .filter_map(|r| match r {
+            Report::Tx { on, who } => Some((*on, who.as_str())),
+            _ => None,
+        })
+        .collect()
 }
 
 fn other_client(port: u16) -> Link {
@@ -200,7 +214,7 @@ fn radio_to_reflector_and_back() {
             .unwrap();
         thread::sleep(Duration::from_millis(40));
     }
-    let (output, log) = program.join().unwrap();
+    let (output, log, reports) = program.join().unwrap();
     assert_eq!(output.0.len(), 12, "{log:?}");
     assert!(matches!(output.0[0], Step::Start(l) if l.src() == "N0CALL"));
     for n in 0..10 {
@@ -223,6 +237,59 @@ fn radio_to_reflector_and_back() {
         log.iter().any(|l| l.contains("0 of 20 frames lost")),
         "{log:?}"
     );
+
+    // What the radio and the reflector do overlaps, so look at each by itself.
+    let only = |wanted: fn(&Report) -> bool| -> Vec<&Report> {
+        reports.iter().filter(|r| wanted(r)).collect()
+    };
+    let link = only(|r| matches!(r, Report::Link(_)));
+    assert_eq!(
+        link,
+        [
+            &Report::Link(LinkState::Linking),
+            &Report::Link(LinkState::Linked)
+        ]
+    );
+    let rf = only(|r| {
+        matches!(
+            r,
+            Report::RfStart { .. } | Report::RfFrame { .. } | Report::RfEnd { .. }
+        )
+    });
+    assert_eq!(rf.len(), 22, "{rf:?}");
+    assert!(
+        matches!(rf[0], Report::RfStart { src, fate: "relaying", .. } if src == "N0CALL"),
+        "{rf:?}"
+    );
+    for report in &rf[1..21] {
+        let Report::RfFrame { synced, signal } = report else {
+            panic!("{rf:?}");
+        };
+        assert!(synced);
+        assert!((2000.0..2800.0).contains(&signal.deviation_hz), "{rf:?}");
+    }
+    assert!(
+        matches!(rf[21], Report::RfEnd { totals, unsent: 0 }
+            if totals.frames == 20 && totals.lost == 0 && !totals.timed_out),
+        "{rf:?}"
+    );
+    let net = only(|r| {
+        matches!(
+            r,
+            Report::NetStart { .. } | Report::NetFrame { .. } | Report::NetEnd
+        )
+    });
+    assert_eq!(net.len(), 12, "{net:?}");
+    assert!(matches!(net[0], Report::NetStart { src, .. } if src == "N0CALL"));
+    assert!(
+        net[1..11]
+            .iter()
+            .all(|r| **r == Report::NetFrame { missing: false })
+    );
+    assert_eq!(net[11], &Report::NetEnd);
+    assert_eq!(on_air(&reports), [(true, "N0CALL"), (false, "")]);
+    // The caller copies the log, so that no line comes twice.
+    assert!(only(|r| matches!(r, Report::Log(_))).is_empty());
 }
 
 #[test]
@@ -230,41 +297,121 @@ fn a_callsign_that_is_not_listed_stays_local() {
     let server = Server::start();
     let mut other = other_client(server.port);
     let antenna = Antenna::default();
-    let (output, log) = hotspot(server.port, "\"K1ABC\"", &antenna);
+    let (output, log, reports) = hotspot(server.port, "\"AB1CD\"", &antenna);
     assert!(antenna.0.lock().unwrap().is_empty());
     assert_eq!(output.0, []);
     assert!(log.iter().any(|l| l.contains("not relayed")), "{log:?}");
     assert_eq!(other.next(Duration::from_millis(100)), None);
+    let why = "not relayed: callsign is not in relay_from";
+    assert!(
+        reports
+            .iter()
+            .any(|r| matches!(r, Report::RfStart { fate, .. } if *fate == why)),
+        "{reports:?}"
+    );
+    assert_eq!(on_air(&reports), []);
+}
+
+fn recording(iq: &[Complex32], name: &str) -> Source {
+    let mut file = Vec::new();
+    write_cs16(&mut file, iq).unwrap();
+    let path = std::env::temp_dir().join(format!("m17-{name}-{}.cs16", std::process::id()));
+    std::fs::write(&path, file).unwrap();
+    let source = Source::recording(path.to_str().unwrap(), Format::Cs16, IQ_RATE as u32, 0.0);
+    std::fs::remove_file(&path).unwrap();
+    source.unwrap()
+}
+
+/// 15 frames addressed to ECHO, and what is in them.
+fn echo_request(src: &str) -> (Vec<Complex32>, Vec<[u8; 16]>) {
+    let lsf = Lsf::new(src, "ECHO", TYPE_VOICE_STREAM).unwrap();
+    let over: Vec<[u8; 16]> = (0..15).map(|n| [n; 16]).collect();
+    let mut iq = vec![Complex32::default(); 40_000];
+    let mut modulator = tx::Modulator::default();
+    modulator.modulate(&tx::voice_symbols(&lsf, &over).unwrap(), &mut iq);
+    modulator.flush(&mut iq);
+    iq.extend([Complex32::default(); 4_000]);
+    (iq, over)
+}
+
+/// The receiver may deliver our own signal late. It carries the callsign that is
+/// relayed, but it is not the user's.
+#[test]
+fn our_own_signal_is_not_relayed() {
+    let config = Config::parse("callsign = \"W1AW\"\n[transmit]\nenabled = true\n").unwrap();
+    let permit = Permit::new(&config, true).unwrap();
+    let hear = |iq: &[Complex32], name| {
+        let (antenna, mut log) = (Antenna::default(), Vec::new());
+        run(
+            &config,
+            recording(iq, name),
+            Some(Transmitter::new(&permit, Box::new(antenna.clone()))),
+            &mut Steps::default(),
+            &mut |t| log.push(t),
+            &Reporter::none(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        let sent = antenna.0.lock().unwrap().concat();
+        let starts = log.iter().filter(|l| l.starts_with("RF: W1AW ->")).count();
+        (sent, starts, log)
+    };
+    let (mut iq, _) = echo_request("W1AW");
+    let (sent, starts, _) = hear(&iq, "own-1");
+    assert_eq!(starts, 1);
+    // Once more, and the answer comes back long after it was sent.
+    iq.extend(vec![Complex32::default(); IQ_RATE as usize * 5 / 2]);
+    iq.extend(&sent);
+    iq.extend([Complex32::default(); 4_000]);
+    let (again, starts, log) = hear(&iq, "own-2");
+    assert_eq!((again.len(), starts), (sent.len(), 1), "{log:?}");
+    // It was heard.
+    let ends = log.iter().filter(|l| l.starts_with("RF: end")).count();
+    assert_eq!(ends, 2, "{log:?}");
+}
+
+/// Without a reflector there is no relay_from, and the log says why nothing
+/// comes back.
+#[test]
+fn no_echo_for_others() {
+    let config = Config::parse("callsign = \"W1AW\"\n[transmit]\nenabled = true\n").unwrap();
+    let antenna = Antenna::default();
+    let permit = Permit::new(&config, true).unwrap();
+    let mut log = Vec::new();
+    run(
+        &config,
+        recording(&echo_request("N0CALL").0, "others"),
+        Some(Transmitter::new(&permit, Box::new(antenna.clone()))),
+        &mut Steps::default(),
+        &mut |t| log.push(t),
+        &Reporter::none(),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert!(antenna.0.lock().unwrap().is_empty());
+    let want = "RF: N0CALL -> ECHO, no echo: only for your own callsign";
+    assert!(log.iter().any(|l| l == want), "{log:?}");
 }
 
 /// No reflector: record an over addressed to ECHO and send it back.
 #[test]
 fn echo() {
-    let lsf = Lsf::new("W1AW", "ECHO", TYPE_VOICE_STREAM).unwrap();
-    let over: Vec<[u8; 16]> = (0..15).map(|n| [n; 16]).collect();
-    let (mut iq, mut file) = (vec![Complex32::default(); 40_000], Vec::new());
-    let mut modulator = tx::Modulator::default();
-    modulator.modulate(&tx::voice_symbols(&lsf, &over).unwrap(), &mut iq);
-    modulator.flush(&mut iq);
-    iq.extend([Complex32::default(); 4_000]);
-    write_cs16(&mut file, &iq).unwrap();
-    let path = std::env::temp_dir().join(format!("m17-echo-{}.cs16", std::process::id()));
-    std::fs::write(&path, file).unwrap();
-
+    let (iq, over) = echo_request("W1AW");
+    let source = recording(&iq, "echo");
     let config = Config::parse("callsign = \"W1AW\"\n[transmit]\nenabled = true\n").unwrap();
     let antenna = Antenna::default();
     let permit = Permit::new(&config, true).unwrap();
     let transmitter = Transmitter::new(&permit, Box::new(antenna.clone()));
-    let source = Source::recording(path.to_str().unwrap(), Format::Cs16, IQ_RATE as u32, 0.0);
-    std::fs::remove_file(&path).unwrap();
     let (mut output, mut log) = (Steps::default(), Vec::new());
+    let (reporter, reports) = Reporter::channel();
     let stop = AtomicBool::new(false);
     run(
         &config,
-        source.unwrap(),
+        source,
         Some(transmitter),
         &mut output,
         &mut |t| log.push(t),
+        &reporter,
         &stop,
     )
     .unwrap();
@@ -273,6 +420,14 @@ fn echo() {
     let events = decode(&sent[0]);
     assert_eq!(payloads(&events), over, "{log:?}");
     assert_eq!(events.last(), Some(&rx::Event::End { timed_out: false }));
+    let reports: Vec<_> = reports.try_iter().collect();
+    assert_eq!(on_air(&reports), [(true, "W1AW"), (false, "")]);
+    assert!(
+        reports
+            .iter()
+            .any(|r| matches!(r, Report::RfStart { fate: "echo", .. })),
+        "{reports:?}"
+    );
 }
 
 /// Like a real one, which needs a moment to stop.
@@ -330,6 +485,7 @@ fn from_reflector(lengths: &[u16], stall_at: u32) -> Vec<Vec<u8>> {
                 Some(transmitter),
                 &mut output,
                 &mut |_| {},
+                &Reporter::none(),
                 &stop,
             )
             .unwrap();

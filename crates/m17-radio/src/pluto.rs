@@ -32,8 +32,8 @@ const BLOCK: usize = SAMPLE_RATE as usize / 25;
 /// About 0.6 s of slack in the device for scheduling and USB hiccups.
 const BUFFERS: usize = 16;
 
-/// The hotspot channels of the SERA band plan, in Hz. See "Frequency" in
-/// CLAUDE.md. Nothing transmits anywhere else.
+/// The hotspot channels of the SERA 420-450 MHz band plan, in Hz. See
+/// docs/configuration.md. Nothing transmits anywhere else.
 pub const CHANNELS_HZ: [u32; 10] = [
     440_925_000,
     440_950_000,

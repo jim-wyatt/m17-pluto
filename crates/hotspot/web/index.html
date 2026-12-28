@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>M17 hotspot</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+<header>
+  <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+    <path d="M4 26 12 6 20 20 28 12"/>
+    <circle cx="4" cy="26" r="3"/><circle cx="12" cy="6" r="3"/>
+    <circle cx="20" cy="20" r="3"/><circle cx="28" cy="12" r="3"/>
+  </svg>
+  <div>
+    <h1><small>M17 hotspot</small> <span id="call"></span></h1>
+    <p id="about"></p>
+  </div>
+  <p id="freq"></p>
+</header>
+<noscript><p class="alert">This page needs JavaScript.</p></noscript>
+<p id="alert" class="alert">Connecting…</p>
+<p id="say" class="hidden" role="status"></p>
+<main id="main" hidden>
+  <section class="now">
+    <h2 class="hidden">Talking now</h2>
+    <p id="air" hidden></p>
+    <div id="talk"></div>
+  </section>
+  <div class="row">
+    <section><h2>Reflector</h2><div id="link"></div></section>
+    <section><h2>Radio</h2><div id="radio"></div></section>
+    <section><h2>Transmitter</h2><div id="tx"></div></section>
+  </div>
+  <section class="heard"><h2>Last heard</h2><div id="heard"></div></section>
+  <details>
+    <summary><h2>Log</h2> <span id="lines"></span></summary>
+    <ol id="log" tabindex="0" aria-label="Log, newest first"></ol>
+  </details>
+  <p id="load"></p>
+</main>

@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-/// The hotspot's channel: see "Frequency" in CLAUDE.md.
+/// The hotspot's default channel: see docs/configuration.md.
 const DEFAULT_MHZ: f64 = 441.150;
 /// Tune this far below the signal, to keep it away from the DC spike.
 const LO_OFFSET_HZ: f64 = 100_000.0;

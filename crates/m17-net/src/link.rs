@@ -248,6 +248,7 @@ mod tests {
     /// Answers one CONN.
     fn reflector() -> (UdpSocket, u16) {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        socket.set_read_timeout(Some(10_000 * MS)).unwrap();
         let port = socket.local_addr().unwrap().port();
         (socket, port)
     }
@@ -294,9 +295,13 @@ mod tests {
     fn network_trouble_does_not_end_a_link() {
         let (socket, port) = reflector();
         let mut link = link(port, open);
-        assert_eq!(link.next(MS), None);
-        accept(&socket);
-        assert_eq!(link.next(2000 * MS), Some(Event::Linked));
+        // The lookup may take its time, and the answer needs somebody waiting.
+        let accepted = thread::spawn(move || {
+            accept(&socket);
+            socket
+        });
+        assert_eq!(link.next(4000 * MS), Some(Event::Linked));
+        let socket = accepted.join().unwrap();
         let address = link.socket.as_ref().unwrap().local_addr().unwrap();
 
         // Nobody listens any more, and the system says so for the next frame.

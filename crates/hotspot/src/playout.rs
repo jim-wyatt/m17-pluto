@@ -17,11 +17,14 @@ const MAX_STREAMS: usize = 4;
 const MAX_EARLY: Duration = Duration::from_secs(5);
 /// Frames in a row that come too late before the rest is played later.
 const MAX_LATE: u32 = 5;
-/// How long a stream may wait for the channel. Then it plays unheard, and the
-/// rest goes out when the channel is clear.
+/// How far a stream may fall behind because the channel is busy, now or during the
+/// streams before it. Then it plays unheard, and the rest goes out when the channel
+/// is clear.
 const MAX_HOLD: Duration = Duration::from_secs(2);
 /// Look again after this long.
 const HOLD_STEP: Duration = Duration::from_millis(5);
+/// A stream without a frame for this long is over, in case nobody says so.
+const SILENT: Duration = Duration::from_secs(3);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -45,7 +48,10 @@ struct Stream {
     last: Option<i32>,
     /// Frames in a row that came too late.
     late: u32,
+    /// How far it is behind for want of a clear channel.
     held: Duration,
+    /// When the latest frame arrived.
+    fed: Instant,
     /// Nothing more will come.
     closed: bool,
 }
@@ -106,11 +112,13 @@ impl Playout {
                     last: None,
                     late: 0,
                     held: Duration::ZERO,
+                    fed: now,
                     closed: false,
                 });
                 self.streams.back_mut().unwrap()
             }
         };
+        stream.fed = now;
         // Numbers are 15 bits and wrap. The client only lets through what is
         // near the newest one, so follow that rather than frame 0.
         let near = stream
@@ -180,8 +188,36 @@ impl Playout {
         }
     }
 
-    /// Everything due by `now`.
+    /// The next stream arrived while the one before it was playing. It must not
+    /// play in a hurry now, so it plays later. What would then be more than
+    /// `MAX_HOLD` behind is lost.
+    fn shift_next(&mut self, now: Instant) {
+        while let Some(stream) = self.streams.front_mut()
+            && let Some((&first, _)) = stream.frames.first_key_value()
+        {
+            let late = now.saturating_duration_since(stream.due(first));
+            let shift = late.min(MAX_HOLD.saturating_sub(stream.held));
+            stream.zero += shift;
+            stream.held += shift;
+            while let Some((&first, _)) = stream.frames.first_key_value()
+                && stream.due(first) < now
+            {
+                stream.frames.pop_first();
+            }
+            if !stream.frames.is_empty() {
+                break;
+            }
+            // If there is more to come, it is a new stream.
+            self.streams.pop_front();
+        }
+    }
+
+    /// What is due by `now`, up to the end of a stream. The next one waits for
+    /// another call, as `hold` has to come first.
     pub fn poll(&mut self, now: Instant, out: &mut Vec<Step>) {
+        for stream in &mut self.streams {
+            stream.closed |= now >= stream.fed + SILENT;
+        }
         while let Some(due) = self.next_due()
             && due <= now
         {
@@ -204,13 +240,8 @@ impl Playout {
                     out.push(Step::End);
                 }
                 self.streams.pop_front();
-                // One that arrived meanwhile must not play in a hurry.
-                if let Some(next) = self.streams.front_mut()
-                    && let Some((&first, _)) = next.frames.first_key_value()
-                {
-                    let late = now.saturating_duration_since(next.due(first));
-                    next.zero += late;
-                }
+                self.shift_next(now);
+                break;
             }
         }
     }

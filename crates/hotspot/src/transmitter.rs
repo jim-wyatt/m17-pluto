@@ -19,6 +19,9 @@ use std::{
 const LIMIT: Duration = Duration::from_secs(180);
 /// It also stops when the next frame does not come in time.
 const STARVED: Duration = Duration::from_millis(200);
+/// A sink that takes longer to start has made us lose frames, the end perhaps.
+/// What still waits, a second at most, is old.
+const SLOW_START: Duration = Duration::from_millis(900);
 /// Rise and fall of the signal. Hard edges would splatter over the band.
 const RAMP: usize = (IQ_RATE * 0.002) as usize;
 
@@ -265,6 +268,9 @@ fn transmission(
     let (mut modulator, mut samples) = (Modulator::default(), 0);
     let mut iq = Vec::new();
     sink.start()?;
+    if started.elapsed() > SLOW_START {
+        return Err(io::Error::other("the radio took too long to start"));
+    }
     loop {
         iq.clear();
         let last = match orders.recv_timeout(STARVED) {
@@ -346,6 +352,22 @@ mod tests {
         }
     }
 
+    /// Takes its time to start.
+    struct Slow(Memory);
+
+    impl Sink for Slow {
+        fn start(&mut self) -> io::Result<()> {
+            thread::sleep(SLOW_START + Duration::from_millis(50));
+            self.0.start()
+        }
+        fn write(&mut self, iq: &[Complex32]) -> io::Result<()> {
+            self.0.write(iq)
+        }
+        fn stop(&mut self) -> io::Result<()> {
+            self.0.stop()
+        }
+    }
+
     fn wait(t: &Transmitter) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while t.on_air() {
@@ -416,6 +438,21 @@ mod tests {
             t.send(Order::Key);
             wait(&t);
         }
+    }
+
+    #[test]
+    fn a_slow_start_sends_nothing_old() {
+        let memory = Memory::default();
+        let t = Transmitter::with_limit(Box::new(Slow(memory.clone())), LIMIT);
+        t.send(Order::Key);
+        for _ in 0..30 {
+            t.send(Order::Symbols(m17_sys::preamble()));
+        }
+        t.send(Order::Unkey);
+        wait(&t);
+        assert!(t.note().unwrap().contains("too long to start"));
+        let (iq, starts, stops) = memory.0.lock().unwrap().clone();
+        assert_eq!((iq.len(), starts, stops), (0, 1, 1));
     }
 
     #[test]

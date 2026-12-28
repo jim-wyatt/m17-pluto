@@ -1,0 +1,424 @@
+//! The reports and what is made of them.
+
+use hotspot::{
+    json,
+    relay::Totals,
+    status::{Fixed, LinkState, Load, RadioState, Report, Reporter, Status, TxMode},
+};
+use m17_net::client::Dropped;
+use m17_phy::rx::Signal;
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const GOLDEN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/status.json");
+
+/// An independent reader: runs Python on `input`, and returns what it prints.
+fn python(args: &[&str], input: &str) -> String {
+    let mut child = Command::new("python3")
+        .arg("-I")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(input.as_bytes()).unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{input}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// The value at `path`, a Python expression on `d`.
+fn get(json: &str, path: &str) -> String {
+    let script = format!("import json,sys; d=json.load(sys.stdin); print(({path}))");
+    python(&["-c", &script], json).trim_end().to_string()
+}
+
+struct Page {
+    status: Status,
+    start: Instant,
+}
+
+impl Page {
+    fn new() -> Self {
+        Self::with(Some(("host:17000".into(), 'A', false)))
+    }
+
+    fn with(reflector: Option<(String, char, bool)>) -> Self {
+        let start = Instant::now();
+        let fixed = Fixed {
+            version: "0.1.0",
+            callsign: "W1AW".into(),
+            frequency_hz: 441_150_000,
+            reflector,
+            tx: TxMode::Off,
+        };
+        Page {
+            status: Status::new(fixed, start),
+            start,
+        }
+    }
+
+    fn at(&mut self, ms: u64, report: Report) {
+        let now = self.start + Duration::from_millis(ms);
+        self.status.apply(now, report);
+    }
+
+    fn json(&self, ms: u64, since: u64, load: &Load) -> String {
+        let mut out = String::new();
+        let now = self.start + Duration::from_millis(ms);
+        self.status.write_json(now, since, load, 0, &mut out);
+        out
+    }
+
+    /// Of `heard`: origin, source, fate, duration, frames, lost.
+    fn heard(&self) -> String {
+        let keys = "('origin','src','fate','duration_ms','frames','lost')";
+        get(
+            &self.json(0, 0, &Load::default()),
+            &format!("[tuple(h[k] for k in {keys}) for h in d['heard']]"),
+        )
+    }
+}
+
+fn rf_start(src: &str) -> Report {
+    Report::RfStart {
+        src: src.into(),
+        dst: "ALL".into(),
+        fate: "relaying",
+    }
+}
+
+fn net_start(src: &str) -> Report {
+    Report::NetStart {
+        src: src.into(),
+        dst: "ALL".into(),
+    }
+}
+
+fn frame(synced: bool, offset_hz: f32, deviation_hz: f32) -> Report {
+    Report::RfFrame {
+        synced,
+        signal: Signal {
+            offset_hz,
+            deviation_hz,
+        },
+    }
+}
+
+fn rf_end(frames: u32, lost: u32) -> Report {
+    Report::RfEnd {
+        totals: Totals {
+            frames,
+            lost,
+            timed_out: false,
+        },
+        unsent: 0,
+    }
+}
+
+#[test]
+fn a_script_gives_the_golden_example() {
+    let mut p = Page::new();
+    p.at(
+        1000,
+        Report::Radio(RadioState::Up("PlutoSDR, firmware v0.40".into())),
+    );
+    p.at(1000, Report::Link(LinkState::Linking));
+    p.at(4000, Report::Link(LinkState::Linked));
+    p.at(5000, Report::Link(LinkState::Linked));
+    p.at(5000, Report::Dropped(Dropped::default()));
+    for n in 0..56 {
+        p.at(5000, Report::Log(format!("line {n}")));
+    }
+    p.at(60_000, net_start("N0CALL"));
+    for n in 0..50 {
+        p.at(60_000 + 40 * n, Report::NetFrame { missing: n < 2 });
+    }
+    p.at(62_000, Report::NetEnd);
+    // The mean, and not of what was not received.
+    p.at(90_000, rf_start("N0CALL"));
+    for n in 0..80u8 {
+        let (offset, deviation) = if n % 2 == 0 {
+            (10.0, 2400.0)
+        } else {
+            (14.0, 2420.0)
+        };
+        p.at(90_000 + 40 * u64::from(n), frame(true, offset, deviation));
+    }
+    p.at(93_200, rf_end(80, 0));
+    p.at(120_000, rf_start("W1AW"));
+    p.at(
+        120_000,
+        Report::Log("RF: W1AW -> ALL, relaying".to_string()),
+    );
+    p.at(120_000, frame(false, 9999.0, f32::NAN));
+    for _ in 0..79 {
+        p.at(121_000, frame(true, -35.0, 2390.0));
+    }
+    let load = Load {
+        cpu_percent: Some(41.0),
+        system_percent: Some(55.0),
+        load1: Some(0.9),
+        mem_free_kb: Some(400_000),
+    };
+    // Keys in the same order, and equal values. Python prints 1 and 1.0
+    // differently.
+    let json = p.json(123_456, 56, &load);
+    let golden = std::fs::read_to_string(GOLDEN).unwrap();
+    assert_eq!(get(&json, "d"), get(&golden, "d"));
+}
+
+#[test]
+fn strings_are_escaped() {
+    let hostile = "\"\\/\n\r\t\0\u{1b}\u{7f}\u{85}\u{fffd}\u{2028}é😀</script>";
+    let mut out = String::from("[");
+    json::string(&mut out, hostile);
+    out.push(',');
+    // Bytes that are not text cannot get further than this.
+    json::string(&mut out, &String::from_utf8_lossy(b"\xff\"\xc3"));
+    out.push(']');
+    assert!(!out.chars().any(char::is_control), "{out}");
+    python(&["-m", "json.tool"], &out);
+    let codes = |s: &str| format!("{:?}", s.chars().map(u32::from).collect::<Vec<_>>());
+    assert_eq!(get(&out, "[ord(c) for c in d[0]]"), codes(hostile));
+    assert_eq!(
+        get(&out, "[ord(c) for c in d[1]]"),
+        codes("\u{fffd}\"\u{fffd}")
+    );
+
+    // The same everywhere a string can get in.
+    let mut p = Page::with(Some((hostile.into(), '"', true)));
+    p.at(0, Report::Radio(RadioState::Down(hostile.into())));
+    p.at(0, rf_start(hostile));
+    p.at(0, net_start(hostile));
+    p.at(0, Report::NetEnd);
+    p.at(0, net_start(hostile));
+    p.at(
+        0,
+        Report::Tx {
+            on: true,
+            who: hostile.into(),
+        },
+    );
+    p.at(0, Report::Log(hostile.into()));
+    let json = p.json(0, 0, &Load::default());
+    python(&["-m", "json.tool"], &json);
+    assert_eq!(
+        get(&json, "[ord(c) for c in d['log']['lines'][0]['text']]"),
+        codes(hostile)
+    );
+}
+
+#[test]
+fn unknown_numbers_are_null() {
+    let mut p = Page::with(None);
+    p.at(0, rf_start("W1AW"));
+    p.at(0, frame(true, f32::NAN, f32::INFINITY));
+    let load = Load {
+        cpu_percent: Some(f32::NAN),
+        system_percent: Some(f32::INFINITY),
+        load1: Some(f32::NEG_INFINITY),
+        mem_free_kb: None,
+    };
+    let json = p.json(0, 0, &load);
+    python(&["-m", "json.tool"], &json);
+    assert_eq!(get(&json, "d['link'], d['net']"), "(None, None)");
+    assert_eq!(get(&json, "set(d['load'].values())"), "{None}");
+    assert_eq!(
+        get(&json, "d['rf']['offset_hz'], d['rf']['deviation_hz']"),
+        "(None, None)"
+    );
+    // As large as they get, they are still numbers.
+    p.at(0, frame(true, f32::MAX, f32::MIN));
+    p.at(0, frame(true, f32::MAX, f32::MIN));
+    let json = p.json(0, 0, &Load::default());
+    assert_eq!(get(&json, "d['rf']['offset_hz'] > 1e38"), "True");
+}
+
+#[test]
+fn the_transmitter_says_who() {
+    let mut p = Page::new();
+    let tx = |on, who: &str| Report::Tx {
+        on,
+        who: who.into(),
+    };
+    p.at(700, tx(true, "N0CALL"));
+    let get_tx = |p: &Page| get(&p.json(900, 0, &Load::default()), "d['tx']");
+    assert_eq!(
+        get_tx(&p),
+        "{'mode': 'off', 'on_air': True, 'who': 'N0CALL', 'since_ms': 700}"
+    );
+    p.at(800, tx(false, ""));
+    assert_eq!(
+        get_tx(&p),
+        "{'mode': 'off', 'on_air': False, 'who': None, 'since_ms': None}"
+    );
+}
+
+#[test]
+fn every_transmission_that_starts_is_heard() {
+    let mut p = Page::new();
+    // Joined in the middle: the first frame came before it was known whose.
+    p.at(1000, frame(true, 0.0, 2400.0));
+    p.at(1200, rf_start("A1A"));
+    p.at(1200, frame(false, 0.0, 2400.0));
+    // Somebody else, without an end. The totals count both.
+    p.at(2000, rf_start("B1B"));
+    p.at(2000, frame(true, 0.0, 2400.0));
+    p.at(3000, rf_end(4, 2));
+    // The radio is lost, with and without an end.
+    p.at(4000, rf_start("C1C"));
+    p.at(4000, frame(true, 0.0, 2400.0));
+    p.at(4100, Report::Radio(RadioState::Down("gone".into())));
+    p.at(4100, Report::Radio(RadioState::Down("gone".into())));
+    // An end without a start is nobody's.
+    p.at(4200, rf_end(1, 0));
+    // The reflector starts another without an end, and the link goes.
+    p.at(5000, net_start("D1D"));
+    p.at(5000, Report::NetFrame { missing: false });
+    p.at(6000, net_start("E1E"));
+    p.at(6000, Report::Link(LinkState::Lost));
+    p.at(6000, Report::NetFrame { missing: true });
+    p.at(6100, Report::NetEnd);
+    p.at(6100, Report::NetEnd);
+    // Nothing got out.
+    p.at(7000, rf_start("F1F"));
+    p.at(
+        7000,
+        Report::RfEnd {
+            totals: Totals {
+                frames: 1,
+                lost: 0,
+                timed_out: true,
+            },
+            unsent: 1,
+        },
+    );
+    assert_eq!(
+        p.heard(),
+        "[('rf', 'F1F', 'not all relayed: no link', 40, 1, 0), \
+         ('net', 'E1E', None, 40, 1, 1), \
+         ('net', 'D1D', None, 40, 1, 0), \
+         ('rf', 'C1C', 'relaying', 40, 1, 0), \
+         ('rf', 'B1B', 'relaying', 80, 2, 1), \
+         ('rf', 'A1A', 'relaying', 80, 2, 1)]"
+    );
+    let json = p.json(8000, 0, &Load::default());
+    assert_eq!(
+        get(&json, "d['rf'], d['net'], d['heard'][-1]['start_ms']"),
+        "(None, None, 1000)"
+    );
+}
+
+#[test]
+fn log_lines_come_once() {
+    let mut p = Page::new();
+    let numbers = |p: &Page, since| {
+        get(
+            &p.json(0, since, &Load::default()),
+            "d['log']['next'], [l['n'] for l in d['log']['lines']]",
+        )
+    };
+    assert_eq!(numbers(&p, 0), "(0, [])");
+    for _ in 0..3 {
+        p.at(0, Report::Log("x".into()));
+    }
+    assert_eq!(numbers(&p, 0), "(3, [0, 1, 2])");
+    assert_eq!(numbers(&p, 2), "(3, [2])");
+    assert_eq!(numbers(&p, 3), "(3, [])");
+    // The page has been open since before a restart.
+    assert_eq!(numbers(&p, 4), "(3, [0, 1, 2])");
+    assert_eq!(numbers(&p, u64::MAX), "(3, [0, 1, 2])");
+}
+
+#[test]
+fn a_million_reports_take_no_more_room() {
+    let mut p = Page::with(Some(("h".repeat(100_000), 'A', false)));
+    let long = "😀\"\u{1}".repeat(300);
+    for n in 0..200_000 {
+        p.at(n, Report::Log(long.clone()));
+        p.at(n, rf_start(&long));
+        p.at(n, frame(true, 0.0, 2400.0));
+        p.at(n, net_start(&long));
+        p.at(n, Report::Radio(RadioState::Up(long.clone())));
+    }
+    let json = p.json(0, 0, &Load::default());
+    assert_eq!(
+        get(&json, "len(d['heard']), len(d['log']['lines'])"),
+        "(20, 100)"
+    );
+    assert_eq!(
+        get(
+            &json,
+            "max(len(l['text']) for l in d['log']['lines']) <= 200, \
+             d['log']['lines'][0]['text'][-1] == '…', \
+             max(len(h['src']) for h in d['heard']) <= 16, len(d['radio']['detail']) <= 200"
+        ),
+        "(True, True, True, True)"
+    );
+    // Escapes make this larger than what is stored.
+    assert!(json.len() < 128 * 1024, "{}", json.len());
+
+    // What fits is not touched.
+    let line = "x".repeat(200);
+    p.at(0, Report::Log(line.clone()));
+    assert!(p.json(0, 0, &Load::default()).contains(&line));
+}
+
+/// Nobody reads, and the sender must not notice.
+#[test]
+fn a_full_queue_does_not_hold_up_the_sender() {
+    let mut times = Vec::new();
+    // Other programs can only make it slower, so the best of a few counts.
+    for _ in 0..20 {
+        let (reporter, reports) = Reporter::channel();
+        let start = Instant::now();
+        for _ in 0..100_000 {
+            reporter.report(frame(true, 0.0, 2400.0));
+        }
+        times.push(start.elapsed());
+        let received = reports.try_iter().count() as u64;
+        assert_eq!(reporter.dropped(), 100_000 - received);
+        assert_eq!(received, 1024);
+    }
+    let best = times.iter().min().unwrap();
+    assert!(*best < Duration::from_millis(50), "{times:?}");
+}
+
+/// The page may miss who is on the air, but not that somebody is.
+#[test]
+fn a_lost_report_does_not_hide_the_transmitter() {
+    let (reporter, reports) = Reporter::channel();
+    let mut page = Page::new();
+    let tx = |on| Report::Tx {
+        on,
+        who: "W1AW".into(),
+    };
+    let mut shown = |ms: u64| {
+        for report in reports.try_iter() {
+            page.at(ms, report);
+        }
+        let now = page.start + Duration::from_millis(ms);
+        page.status.set_on_air(now, reporter.on_air());
+        page.json(ms, 0, &Load::default())
+    };
+    for _ in 0..2000 {
+        reporter.report(Report::Overrun);
+    }
+    reporter.report(tx(true));
+    assert!(shown(1000).contains(r#""on_air":true,"who":"","since_ms":1000"#));
+    reporter.report(tx(false));
+    assert!(shown(2000).contains(r#""on_air":false,"who":null,"since_ms":null"#));
+    reporter.report(tx(true));
+    assert!(shown(3000).contains(r#""on_air":true,"who":"W1AW","since_ms":3000"#));
+    for _ in 0..2000 {
+        reporter.report(Report::Overrun);
+    }
+    reporter.report(tx(false));
+    assert!(shown(4000).contains(r#""on_air":false"#));
+}

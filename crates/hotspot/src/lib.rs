@@ -4,13 +4,18 @@
 //!                                                              \-> `air` -> `transmitter` -> `pluto_sink`
 //!
 //! `relay`, `playout` and `air` have no I/O and take the time as an argument.
-//! `run` connects them.
+//! `run` connects them, and tells `status` what happens, for the page `web`
+//! serves.
 
 pub mod air;
 pub mod config;
+pub mod json;
 pub mod playout;
 pub mod pluto_sink;
 pub mod relay;
 pub mod run;
 pub mod source;
+pub mod status;
+pub mod summary;
 pub mod transmitter;
+pub mod web;

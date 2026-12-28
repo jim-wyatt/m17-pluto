@@ -5,7 +5,7 @@
 use arbitrary::Arbitrary;
 use hotspot::{
     air::{Air, MAX_FRAMES, Order},
-    playout::Playout,
+    playout::{Playout, Step},
 };
 use libfuzzer_sys::fuzz_target;
 use m17_net::{
@@ -15,6 +15,12 @@ use m17_net::{
 use m17_phy::rx;
 use m17_sys::Lsf;
 use std::time::{Duration, Instant};
+
+/// The transmitter stops by itself after this long without a frame.
+const STARVED: Duration = Duration::from_millis(200);
+/// How long it needs to stop, and how often the main loop looks at the clock.
+const TAIL: Duration = Duration::from_millis(400);
+const TICK: Duration = Duration::from_millis(20);
 
 #[derive(Arbitrary, Debug)]
 enum Op {
@@ -47,6 +53,9 @@ struct World {
     keyed: bool,
     unkeyed: bool,
     symbols: u32,
+    last_order: Instant,
+    /// Missing frames in a row.
+    silence: u32,
 }
 
 impl World {
@@ -77,10 +86,17 @@ impl World {
         }
         self.playout.poll(self.now, &mut steps);
         for step in &steps {
+            match step {
+                Step::Frame(None) => self.silence += 1,
+                _ => self.silence = 0,
+            }
             self.air.step(self.now, step, &mut orders);
         }
         self.air.poll(self.now, &mut orders);
         for order in orders {
+            if !matches!(order, Order::Note(_)) {
+                self.last_order = self.now;
+            }
             match order {
                 Order::Key => {
                     assert!(!self.keyed);
@@ -101,9 +117,25 @@ impl World {
         }
     }
 
+    /// The transmitter as it is, in small steps.
     fn wait(&mut self, time: Duration) {
-        self.now += time;
-        self.settle();
+        let until = self.now + time;
+        while self.now < until {
+            self.now = until.min(self.now + TICK);
+            self.settle();
+            if !self.keyed {
+                continue;
+            }
+            if self.unkeyed {
+                if self.now >= self.last_order + TAIL {
+                    self.keyed = false;
+                    self.air.finished(self.now);
+                }
+            } else {
+                assert!(self.now < self.last_order + STARVED, "left the transmitter waiting");
+                assert!(self.silence <= 25, "on the air for nothing but silence");
+            }
+        }
     }
 }
 
@@ -122,6 +154,8 @@ fuzz_target!(|ops: Vec<Op>| {
         keyed: false,
         unkeyed: false,
         symbols: 0,
+        last_order: now,
+        silence: 0,
     };
     world.settle();
     // Little happens without a link, so start with one. `Control` can end it.
@@ -197,4 +231,5 @@ fuzz_target!(|ops: Vec<Op>| {
         world.wait(Duration::from_millis(50));
     }
     assert_eq!(world.playout.next_due(), None, "still playing after 30 s");
+    assert!(!world.keyed && world.air.idle(), "still on the air after 30 s");
 });

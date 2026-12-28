@@ -1,0 +1,134 @@
+:root {
+  color-scheme: light dark;
+  --bg: #f3f1ea; --panel: #fffdf8; --ink: #1d1c1a; --dim: #5c5a55; --line: #d3cfc3;
+  --ok: #0a6650; --warn: #8f4a00; --air: #b7261b; --rf: #0a6650; --net: #2c4fa3;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121417; --panel: #1b1e23; --ink: #ebe8e1; --dim: #a9adb5; --line: #3a4049;
+    --ok: #63d2b0; --warn: #f0b354; --air: #c4302a; --rf: #63d2b0; --net: #9bb8ff;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  max-width: 68rem; margin: 0 auto; padding: 1rem;
+  background: var(--bg); color: var(--ink);
+  font: 1rem/1.45 system-ui, sans-serif; overflow-wrap: anywhere;
+}
+p, h1, h2, ol { margin: 0; padding: 0; }
+h2, th, .tag, .meter .k, h1 small {
+  font-size: .75rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--dim);
+}
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* Callsign and frequency, like the front of a rig. */
+header {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem;
+  padding-bottom: .75rem; border-bottom: 2px solid var(--ink);
+}
+header div { flex: 1 1 12rem; }
+.mark { width: 2.5rem; height: 2.5rem; fill: var(--ink); }
+.mark path { fill: none; stroke: var(--dim); stroke-width: 1.5; }
+h1 small { display: block; }
+#call, #freq, .cs, .st, #log { font-family: var(--mono); }
+h1, #freq { font-size: 1.6rem; line-height: 1.2; font-weight: 700; }
+#freq { font-variant-numeric: tabular-nums; }
+#about, #load, .to, .ends, .sub, td small, #lines { font-size: .85rem; color: var(--dim); }
+
+.alert {
+  margin-top: 1rem; padding: .6rem .9rem; font-weight: 700;
+  background: var(--panel); border: 2px solid var(--warn); border-left-width: .6rem; border-radius: .4rem;
+}
+.alert::before { content: "▲ "; color: var(--warn); }
+.alert:empty { display: none; }
+
+section, details {
+  margin-top: 1rem; min-width: 0;
+  background: var(--panel); border: 1px solid var(--line); border-radius: .4rem;
+}
+.stale section, .stale details { border-style: dashed; border-color: var(--dim); }
+
+/* Who is talking. */
+#air {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1rem;
+  padding: .6rem 1.25rem; border-radius: .3rem .3rem 0 0;
+  background: var(--air); color: #fff; font-size: 1.05rem;
+}
+#air[hidden] { display: none; }
+#air b { font-size: 1.4rem; letter-spacing: .1em; white-space: nowrap; }
+#air b::before {
+  content: ""; display: inline-block; width: .7em; height: .7em; margin-right: .5em;
+  border-radius: 50%; background: currentColor;
+}
+.stale #air { background: none; color: var(--ink); border-bottom: 2px dashed var(--air); }
+.stale #air b::before { background: none; border: 2px solid; }
+.talk {
+  display: grid; gap: 1rem 2.5rem; align-items: center; padding: 1.1rem 1.25rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  border-left: .5rem solid var(--line); border-radius: .3rem;
+}
+.talk + .talk { border-top: 1px solid var(--line); }
+.rf { border-left-color: var(--rf); }
+.net { border-left-color: var(--net); }
+.rf .tag { color: var(--rf); }
+.net .tag { color: var(--net); }
+.cs { font-size: clamp(2.4rem, 11vw, 4.2rem); font-weight: 700; line-height: 1.1; }
+.cs span { font-size: .4em; font-weight: 400; color: var(--dim); white-space: nowrap; }
+.idle .cs { font: 600 1.6rem/1.3 system-ui, sans-serif; color: var(--dim); }
+
+.meters { display: grid; gap: .9rem; }
+.meter { display: grid; grid-template-columns: 1fr auto; gap: 0 1rem; align-items: baseline; }
+.meter .v { font-weight: 700; font-variant-numeric: tabular-nums; }
+.meter svg, .ends { grid-column: 1 / -1; }
+.meter svg { width: 100%; height: .8rem; margin: .15rem 0; }
+.track { fill: var(--line); }
+.nom { fill: var(--dim); }
+.at { fill: var(--ink); }
+.ends { display: flex; justify-content: space-between; }
+
+/* Link, radio and transmitter. */
+.row { display: grid; gap: 0 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
+.row section, .heard { padding: .7rem .9rem; }
+.big { font-size: 1.15rem; font-weight: 700; }
+.big::before { content: "● "; color: var(--ok); }
+.off::before { content: "○ "; color: var(--dim); }
+.warn::before { content: "▲ "; color: var(--warn); }
+.on::before { color: var(--air); }
+section:has(.warn) { border-color: var(--warn); border-left-width: .4rem; }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: .4rem .75rem .4rem 0; text-align: left; vertical-align: baseline; }
+td { border-top: 1px solid var(--line); }
+.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.st { font-weight: 700; }
+.via span { padding: 0 .4rem; border: 1px solid var(--rf); border-radius: 1rem; font-size: .85rem; white-space: nowrap; }
+.via .net { border: 1px dashed var(--net); }
+
+/* On a phone every transmission is a card. */
+@media (max-width: 46rem) {
+  thead { position: absolute; clip-path: inset(50%); }
+  table, tbody { display: block; }
+  tr { display: grid; grid-template-columns: repeat(3, 1fr); padding: .5rem 0; border-top: 1px solid var(--line); }
+  td, .n { padding: .1rem .5rem .1rem 0; border: 0; text-align: left; white-space: normal; }
+  td:empty, .na { display: none; }
+  .st { grid-column: 1 / 3; grid-row: 1; font-size: 1.15rem; }
+  .tm { grid-column: 3; grid-row: 1; text-align: right; }
+  .via { grid-row: 2; }
+  .note { grid-column: 1 / -1; }
+  .lab::before { content: attr(data-l); display: block; font-size: .7rem; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); }
+}
+
+details { padding: .5rem .9rem; }
+summary { cursor: pointer; }
+summary h2 { display: inline; }
+ol { list-style: none; }
+#log { max-height: 20rem; margin-top: .5rem; overflow-y: auto; font-size: .8rem; }
+li { padding: .25rem 0; border-top: 1px solid var(--line); }
+#load { margin-top: 1rem; }
+
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.stale) #air b::before { animation: beat 1.6s ease-in-out infinite alternate; }
+  @keyframes beat { to { opacity: .35; } }
+}

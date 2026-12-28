@@ -6,12 +6,15 @@ use crate::{
     playout::{Playout, Step},
     relay::{Action, Recorder, Refusal, Relay},
     source::{Heard, Source},
+    status::{LinkState, RadioState, Report, Reporter},
     transmitter::Transmitter,
 };
 use m17_net::{
     client::{self, Dropped, SendError},
     link::Link,
 };
+use m17_phy::rx::Event;
+use m17_sys::Lsf;
 use std::{
     hash::{BuildHasher, RandomState},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
@@ -37,6 +40,7 @@ pub fn run(
     transmitter: Option<Transmitter>,
     output: &mut dyn Output,
     log: &mut dyn FnMut(String),
+    reports: &Reporter,
     stop: &AtomicBool,
 ) -> Result<(), String> {
     let (mut link, delay, target) = match &config.reflector {
@@ -52,6 +56,7 @@ pub fn run(
                 "reflector: linking to {target} as {}",
                 settings.callsign
             ));
+            reports.report(Report::Link(LinkState::Linking));
             (Some(link), r.buffer(), target)
         }
         None => (None, Duration::ZERO, String::new()),
@@ -72,6 +77,14 @@ pub fn run(
     let (mut actions, mut steps) = (Vec::new(), Vec::new());
     let (mut unsent, mut finished) = (0u32, None);
     let mut keyed = false;
+    // Of the reflector stream that is playing, and of the latest echo.
+    let (mut playing, mut echoed) = (None, None);
+    let mut radio_error = String::new();
+    // Said once, not each time the radio comes or goes.
+    let (mut invited, mut advised) = (false, false);
+    let mut heard_any = false;
+    // Reports from the radio, and how many of `actions` come before each.
+    let mut pending = Vec::new();
 
     while !stop.load(Relaxed) {
         let now = Instant::now();
@@ -87,7 +100,10 @@ pub fn run(
         };
         let now = Instant::now();
         match event {
-            Some(client::Event::Linked) => log(format!("reflector: linked to {target}")),
+            Some(client::Event::Linked) => {
+                log(format!("reflector: linked to {target}"));
+                reports.report(Report::Link(LinkState::Linked));
+            }
             Some(client::Event::Unanswered) => {
                 let why = if link.as_ref().is_some_and(Link::has_address) {
                     "check the host and port, that UDP gets out of your network, that \
@@ -99,12 +115,15 @@ pub fn run(
                 log(format!(
                     "reflector: no answer from {target}, still trying; {why}"
                 ));
+                reports.report(Report::Link(LinkState::Unanswered));
             }
             Some(client::Event::Lost(why)) => {
                 log(format!("reflector: link lost ({why:?}), trying again"));
+                reports.report(Report::Link(LinkState::Lost));
             }
             Some(client::Event::Rejected) => {
                 log(format!("reflector: {target} refused the link, giving up"));
+                reports.report(Report::Link(LinkState::Rejected));
             }
             Some(client::Event::Frame(packet)) => playout.push(now, packet),
             Some(client::Event::End { stream_id, .. }) => playout.close(stream_id),
@@ -113,27 +132,78 @@ pub fn run(
 
         loop {
             match source.events.try_recv() {
+                Ok(Heard::Radio(Event::Lsf(lsf)))
+                    if air.as_ref().is_some_and(|(air, _)| air.is_own(&lsf)) => {}
                 Ok(Heard::Radio(event)) => {
+                    heard_any = true;
                     if let Some((air, _)) = &mut air {
                         air.heard(now, &event);
                     }
+                    if let Event::Frame { synced, signal, .. } = event {
+                        pending.push((actions.len(), Report::RfFrame { synced, signal }));
+                    }
                     relay.process(&event, &mut actions);
+                }
+                Ok(Heard::Connected(radio)) => {
+                    let off = match air {
+                        Some(_) => "",
+                        None => ", transmitter off",
+                    };
+                    log(format!(
+                        "radio: {radio}, listening on {:.4} MHz{off}",
+                        config.radio.frequency_mhz
+                    ));
+                    if !std::mem::replace(&mut invited, true) {
+                        log(format!(
+                            "radio: ready, key your M17 radio on {:.4} MHz to see it here",
+                            config.radio.frequency_mhz
+                        ));
+                    }
+                    pending.push((actions.len(), Report::Radio(RadioState::Up(radio))));
+                }
+                Ok(Heard::Failed(error)) => {
+                    // The same one again is no news for the log.
+                    if error != radio_error {
+                        log(format!("radio: {error}; trying again"));
+                        radio_error.clone_from(&error);
+                        if !std::mem::replace(&mut advised, true) {
+                            log(format!("radio: {}", config.radio.advice()));
+                        }
+                    }
+                    pending.push((actions.len(), Report::Radio(RadioState::Down(error))));
+                }
+                Ok(Heard::Overrun) => {
+                    log("radio: overrun, samples were lost".into());
+                    pending.push((actions.len(), Report::Overrun));
                 }
                 Ok(Heard::Note(text)) => log(text),
                 Ok(Heard::Finished) => {
                     finished = Some(now);
-                    log("recording: finished".into());
+                    log(if heard_any {
+                        "recording: finished".into()
+                    } else {
+                        "recording: finished, no M17 heard; check its format, sample rate and \
+                         offset"
+                            .into()
+                    });
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) if finished.is_some() => break,
                 Err(TryRecvError::Disconnected) => return Err("the radio thread died".into()),
             }
         }
-        for action in actions.drain(..) {
+        let mut waiting = pending.drain(..).peekable();
+        for (i, action) in actions.drain(..).enumerate() {
+            while let Some((_, report)) = waiting.next_if(|(before, _)| *before <= i) {
+                reports.report(report);
+            }
             match action {
                 Action::Start(lsf, verdict) => {
                     let fate = match (verdict, &config.reflector) {
                         (Err(why), Some(_)) => refusal(why),
+                        (Err(Refusal::Callsign), None) if lsf.dst() == ECHO => {
+                            ", no echo: only for your own callsign"
+                        }
                         (Ok(()), _) if lsf.dst() == ECHO && air.is_some() => ", echo",
                         (Ok(()), _) if lsf.dst() == ECHO => ", no echo: transmitting is off",
                         (_, None) => "",
@@ -141,6 +211,14 @@ pub fn run(
                         (Ok(()), _) => ", relaying",
                     };
                     log(format!("RF: {} -> {}{fate}", lsf.src(), lsf.dst()));
+                    reports.report_with(|| Report::RfStart {
+                        src: lsf.src(),
+                        dst: lsf.dst(),
+                        fate: match fate.trim_start_matches(", ") {
+                            "" => "no reflector",
+                            fate => fate,
+                        },
+                    });
                 }
                 Action::Send(p) if p.lsf.dst() == ECHO => echo.push(&p),
                 Action::Send(p) => {
@@ -157,7 +235,9 @@ pub fn run(
                         && let Some((air, _)) = &mut air
                     {
                         air.echo(now, &lsf, payloads);
+                        echoed = Some(lsf);
                     }
+                    reports.report(Report::RfEnd { totals, unsent });
                     let mut text = format!(
                         "RF: {}, {:.1} s, {} of {} frames lost",
                         if totals.timed_out {
@@ -178,14 +258,34 @@ pub fn run(
             }
         }
 
+        waiting.for_each(|(_, report)| reports.report(report));
+
+        // Whose transmission goes on the air now, if it is from the reflector.
+        let mut talker = None;
         if air.as_ref().is_some_and(|(air, _)| air.busy(now)) {
             playout.hold(now);
         }
         playout.poll(now, &mut steps);
         for step in steps.drain(..) {
             output.step(&step);
+            match &step {
+                Step::Start(lsf) => {
+                    playing = Some(*lsf);
+                    reports.report_with(|| Report::NetStart {
+                        src: lsf.src(),
+                        dst: lsf.dst(),
+                    });
+                }
+                Step::Frame(frame) => reports.report(Report::NetFrame {
+                    missing: frame.is_none(),
+                }),
+                Step::End => reports.report(Report::NetEnd),
+            }
             if let Some((air, _)) = &mut air {
                 air.step(now, &step, &mut orders);
+                if talker.is_none() && orders.contains(&Order::Key) {
+                    talker = playing;
+                }
             }
             if step == Step::End
                 && let Some(link) = &link
@@ -194,6 +294,7 @@ pub fn run(
                 if total != dropped {
                     log(format!("reflector: dropped so far {total:?}"));
                     dropped = total;
+                    reports.report(Report::Dropped(total));
                 }
             }
         }
@@ -206,6 +307,10 @@ pub fn run(
                         if order == Order::Key {
                             source.set_deaf(true);
                             keyed = true;
+                            reports.report_with(|| Report::Tx {
+                                on: true,
+                                who: talker.or(echoed).map_or(String::new(), |l: Lsf| l.src()),
+                            });
                         }
                         transmitter.send(order);
                     }
@@ -221,6 +326,10 @@ pub fn run(
                 } else {
                     air.finished(now);
                 }
+                reports.report(Report::Tx {
+                    on: false,
+                    who: String::new(),
+                });
             }
             source.set_deaf(air.deaf(now));
         }
@@ -247,27 +356,43 @@ fn refusal(why: Refusal) -> &'static str {
 /// Logs the start and the end of each stream.
 #[derive(Default)]
 pub struct LogOutput {
+    /// Gets a copy of each line.
+    reports: Reporter,
     frames: u32,
     missing: u32,
+}
+
+impl LogOutput {
+    pub fn new(reports: Reporter) -> Self {
+        LogOutput {
+            reports,
+            ..Self::default()
+        }
+    }
+
+    fn line(&self, text: String) {
+        println!("{text}");
+        self.reports.log(&text);
+    }
 }
 
 impl Output for LogOutput {
     fn step(&mut self, step: &Step) {
         match step {
             Step::Start(lsf) => {
-                *self = Self::default();
-                println!("NET: {} -> {}", lsf.src(), lsf.dst());
+                (self.frames, self.missing) = (0, 0);
+                self.line(format!("NET: {} -> {}", lsf.src(), lsf.dst()));
             }
             Step::Frame(frame) => {
                 self.frames += 1;
                 self.missing += u32::from(frame.is_none());
             }
-            Step::End => println!(
+            Step::End => self.line(format!(
                 "NET: end, {:.1} s, {} of {} frames missing",
                 f64::from(self.frames) * 0.04,
                 self.missing,
                 self.frames
-            ),
+            )),
         }
     }
 }

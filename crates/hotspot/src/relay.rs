@@ -106,8 +106,9 @@ impl Relay {
                     payload: frame.payload,
                 }));
                 self.open = !last;
+                // The reflector has closed this stream ID.
+                self.relaying = !last;
                 if cut {
-                    self.relaying = false;
                     out.push(Action::Cut(Refusal::TooLong));
                 }
             }

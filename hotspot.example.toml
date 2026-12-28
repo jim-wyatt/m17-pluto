@@ -1,26 +1,42 @@
-# Copy to hotspot.toml, which git ignores, and edit.
+# Copy to hotspot.toml, which git ignores, and edit. Then check it, without
+# a radio:
+#
+#   target/release/hotspot hotspot.toml --check
+#
+# Every setting is listed in docs/configuration.md.
 
-# Your callsign. The hotspot does not start without one.
+# Your callsign, for example "W1AW". The hotspot does not start without one.
 callsign = ""
 
 [radio]
-uri = "ip:192.168.2.1"
+uri = "ip:192.168.2.1"   # "local:" when the hotspot runs on the Pluto itself
+# Receiving works wherever your Pluto tunes. Transmitting is allowed only on ten
+# channels of one US region's band plan (SERA): 440.925, 440.950, 440.975,
+# 441.025, 441.050, 441.075, 441.100, 441.125, 441.150 and 441.175.
 frequency_mhz = 441.150
-# gain_db = 40      # automatic if left out
-ppm = 0.0           # how far your Pluto tunes low
+# gain_db = 40           # receive gain, automatic if left out
+ppm = 0.0                # how far your Pluto tunes low
 
 [transmit]
-enabled = false     # also needs --transmit
-gain_db = -30.0     # at most -20, which is about -11 dBm on a Pluto
-can = 0             # channel access number
+enabled = false          # true allows it; --transmit is needed too
+gain_db = -30.0          # at most -20, which is about -11 dBm on a Pluto
+can = 0                  # channel access number
 
-# Without this section the hotspot only listens to the radio.
+# Without this section the hotspot only listens to the radio. Take host and
+# module from a published M17 reflector list, or ask whoever runs the reflector.
 # [reflector]
-# host = "127.0.0.1"
+# host = "reflector.example"         # "127.0.0.1" on a Pluto with m17-tunnel
 # port = 17000
-# name = "M17-ABC A"               # shown on radios that hear its traffic
+# name = "M17-ABC A"                 # shown on radios that hear its traffic
 # module = "A"
-# suffix = "H"        # marks the link as a hotspot, as in "W1AW    H"
-# listen_only = false
-# relay_from = ["CALL1", "CALL2"]   # only your own callsign if left out
-# buffer_ms = 200
+# suffix = "H"                       # marks the link as a hotspot, as in "W1AW    H"
+# listen_only = false                # true: relay nothing from the radio
+# relay_from = ["W1AW", "N0CALL"]    # whose radio traffic goes to the reflector
+#                                    # and is echoed; only you if left out
+# buffer_ms = 200                    # evens out the network
+
+# A read-only status page, not encrypted. Without this section there is none.
+# [web]
+# listen = "127.0.0.1:8017"    # an IP address and port, not a name
+# password = ""                # needed, 12+ characters, unless listen is 127.0.0.1 or ::1
+# hosts = []                   # other names the page may be opened under

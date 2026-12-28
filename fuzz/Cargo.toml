@@ -44,5 +44,12 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "http"
+path = "fuzz_targets/http.rs"
+test = false
+doc = false
+bench = false
+
 # Not part of the main workspace: it needs a nightly compiler.
 [workspace]

@@ -37,7 +37,8 @@ impl PlutoSink {
             running: None,
         };
         Pluto::connect(&sink.uri)
-            .and_then(|pluto| pluto.check_watchdog(&sink.settings))
+            .map_err(|e| format!("{e}; {}", config.radio.advice()))?
+            .check_watchdog(&sink.settings)
             .map_err(|e| e.to_string())?;
         Ok(sink)
     }
@@ -103,6 +104,16 @@ fn transmit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_without_the_device_says_what_to_try() {
+        let text = "callsign = \"W1AW\"\n[transmit]\nenabled = true";
+        let mut config = Config::parse(text).unwrap();
+        config.radio.uri = "nonsense:".into();
+        let permit = Permit::new(&config, true).unwrap();
+        let error = PlutoSink::new(&permit, &config).err().unwrap();
+        assert!(error.contains("iio_info -u nonsense:"), "{error}");
+    }
 
     #[test]
     fn a_missing_device_is_an_error_with_a_reason() {

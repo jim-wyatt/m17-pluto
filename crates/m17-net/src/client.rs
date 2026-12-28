@@ -377,8 +377,8 @@ impl Client {
                     s.seen = s.seen.checked_shl(ahead.into()).unwrap_or(0) | 1;
                     s.newest = number;
                 } else if packet::is_signature(&frame.lsf, frame.frame_number) {
-                    // Not voice, and numbered far ahead of it.
-                    s.last_heard = now;
+                    // Not voice, and numbered far ahead of it. There are only a
+                    // few, so they do not keep the stream open.
                     if frame.is_last() {
                         self.end_stream(now, false);
                     }

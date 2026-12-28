@@ -1,0 +1,327 @@
+'use strict';
+// Read only: asks for the status once a second and shows it.
+const $ = id => document.getElementById(id);
+
+let timer, busy, data;
+let since = 0, lastOk = 0, failed = '', restarted = 0, boot = 0, seen = 0;
+const started = Date.now();
+const shown = {};
+
+// Text only ever goes in as text nodes, never as markup.
+function el(tag, cls, ...kids) {
+  const e = tag === 'svg' || tag === 'rect'
+    ? document.createElementNS('http://www.w3.org/2000/svg', tag)
+    : document.createElement(tag);
+  if (cls) e.setAttribute('class', cls);
+  e.append(...kids.filter(k => k != null && k !== ''));
+  return e;
+}
+
+// Fills an element, if `key` differs from what it was filled for.
+function put(id, key, make) {
+  key = JSON.stringify(key);
+  if (shown[id] === key) return;
+  shown[id] = key;
+  $(id).replaceChildren(...make());
+}
+
+// Shows rows of [text, class] as paragraphs.
+const show = (id, rows) => put(id, rows, () => rows.map(([text, cls]) => el('p', cls || 'sub', text)));
+
+const time = ms => new Date(ms).toLocaleTimeString();
+const at = t => time(boot + t);
+const num = (v, unit, digits = 0) => v == null ? 'unknown' : v.toFixed(digits) + '\u00a0' + unit;
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+const mhz = hz => (hz / 1e6).toFixed(4) + '\u00a0MHz';
+
+function span(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return s + ' s';
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + ' min ' + s % 60 + ' s';
+  return Math.floor(m / 60) + ' h ' + m % 60 + ' min';
+}
+
+const route = x => ' → ' + (x.dst || 'unknown');
+const fate = x => (x.fate || '').replace(/^[,:] */, '');
+const percent = x => (x.frames ? 100 * (x.lost || 0) / x.frames : 0).toFixed(1) + '\u00a0%';
+const lostOf = (x, net) => (x.lost || 0) + ' of ' + plural(x.frames || 0, 'frame') + (net ? ' missing' : ' lost');
+// A frequency in Hz, with its sign if it is an offset.
+function hz(v, signed) {
+  if (v == null) return 'not measured';
+  const n = Math.round(v);
+  return (signed && n ? (n < 0 ? '−' : '+') : '') + Math.abs(n) + '\u00a0Hz';
+}
+
+// A scale from `lo` to `hi` with a mark at the value. `fill` draws a bar from
+// the left instead, and no tick in the middle.
+function meter(name, text, value, lo, hi, ends, fill) {
+  const svg = el('svg');
+  svg.setAttribute('viewBox', '0 0 200 12');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('aria-hidden', 'true');
+  const rect = (cls, x, y, w, h) => {
+    const r = el('rect', cls);
+    for (const [k, v] of [['x', x], ['y', y], ['width', w], ['height', h]]) r.setAttribute(k, v);
+    svg.append(r);
+  };
+  rect('track', 0, 5, 200, 2);
+  if (!fill) rect('nom', 99.5, 0, 1, 12);
+  if (value != null) {
+    const x = 200 * Math.min(1, Math.max(0, (value - lo) / (hi - lo)));
+    if (fill) rect('at', 0, 2, x, 8);
+    else rect('at', Math.min(196, Math.max(0, x - 2)), 0, 4, 12);
+  }
+  return el('div', 'meter', el('p', 'k', name), el('p', 'v', text), svg,
+    el('p', 'ends', ...ends.map(t => el('span', '', t))));
+}
+
+function talkNodes(d) {
+  const out = [];
+  for (const [x, net] of [[d.rf, false], [d.net, true]]) {
+    if (!x) continue;
+    const meters = [meter(lostOf(x, net), percent(x), x.frames ? 100 * (x.lost || 0) / x.frames : 0,
+      0, 10, ['0', '10\u00a0% or more'], true)];
+    if (!net) {
+      meters.push(
+        meter('Carrier offset', hz(x.offset_hz, true), x.offset_hz, -1000, 1000, ['−1 kHz', '0', '+1 kHz']),
+        meter('Deviation', hz(x.deviation_hz), x.deviation_hz, 1800, 3000, ['1800', 'nominal 2400', '3000']));
+    }
+    out.push(el('div', net ? 'talk net' : 'talk rf',
+      el('div', '',
+        el('p', 'tag', net ? 'Talking, from the reflector' : 'Talking, heard on the radio'),
+        el('p', 'cs', x.src || 'unknown', el('span', '', route(x))),
+        el('p', 'to', ['for ' + span(d.uptime_ms - x.start_ms), fate(x)].filter(Boolean).join(' · '))),
+      el('div', 'meters', ...meters)));
+  }
+  if (out.length) return out;
+  const last = d.heard[0];
+  return [el('div', 'talk idle', el('div', '',
+    el('p', 'cs', 'Nobody is talking'),
+    el('p', 'to', (d.radio.state === 'up'
+      ? 'Listening on ' + mhz(d.radio.frequency_hz) + '.'
+      : 'The radio is down, so nothing is heard on ' + mhz(d.radio.frequency_hz) + '.') +
+      (last ? ' Last heard: ' + (last.src || 'unknown') + ' at ' + at(last.start_ms) + '.' : ''))))];
+}
+
+const LINK = {
+  linking: 'Linking…',
+  linked: 'Linked',
+  unanswered: 'No answer from the reflector',
+  lost: 'Link lost',
+  rejected: 'Link refused by the reflector',
+};
+
+function linkRows(l) {
+  if (!l) return [['No reflector', 'big off'], ['None is configured: the hotspot only listens to the radio.']];
+  const rows = [
+    [LINK[l.state] || l.state, l.state === 'linked' ? 'big' : 'big warn'],
+    [l.target + ', module ' + l.module + (l.listen_only ? ', listen only' : '')],
+  ];
+  if (l.since_ms != null) rows.push(['Since ' + at(l.since_ms)]);
+  const d = l.dropped || {};
+  if (d.invalid || d.frames || d.overflow) {
+    rows.push([`Dropped: ${d.invalid} invalid packets, ${d.frames} frames, ${d.overflow} overflowed`]);
+  }
+  return rows;
+}
+
+function radioRows(r) {
+  const up = r.state === 'up';
+  const rows = [[up ? 'Radio up' : r.state === 'down' ? 'Radio DOWN' : 'Radio: ' + (r.state || 'unknown'), up ? 'big' : 'big warn']];
+  if (r.detail) rows.push([r.detail]);
+  rows.push([r.overruns ? plural(r.overruns, 'receive overrun') + ' since start' : 'No receive overruns']);
+  return rows;
+}
+
+const onAir = t => t.on_air && t.mode !== 'file';
+
+function txRows(t) {
+  const who = t.who ? ': ' + t.who : '';
+  const from = t.since_ms != null ? [['Since ' + at(t.since_ms)]] : [];
+  if (t.mode === 'file') {
+    return [['Transmitter off', 'big off'], [t.on_air
+      ? 'Writing a transmission to a file' + who + '. Nothing goes on the air.'
+      : 'Set to write to a file instead of the radio.'], ...from];
+  }
+  if (t.on_air) return [['On the air' + who, 'big on'], ...from];
+  if (t.mode === 'off') return [['Transmitter off', 'big off'], ['The hotspot only receives.']];
+  return [['Not on the air', 'big'], ['Transmitter enabled, waiting.']];
+}
+
+// The band over everything else. Without news it says what was, not what is.
+function air() {
+  const t = data && data.tx;
+  const on = !!t && onAir(t);
+  $('air').hidden = !on;
+  if (!on) return put('air', '', () => []);
+  const rows = [failed ? 'WAS ON THE AIR' : 'ON THE AIR', [
+    t.who && 'sending ' + t.who,
+    t.since_ms != null && 'since ' + at(t.since_ms),
+    failed ? 'when contact was lost' : t.since_ms != null && span(data.uptime_ms - t.since_ms),
+  ].filter(Boolean).join(' · ')];
+  put('air', rows, () => [el('b', '', rows[0]), rows[1]]);
+}
+
+const COLUMNS = ['Time', 'Station', 'Heard', 'Length', 'Lost', 'Offset', 'Deviation', 'Note'];
+
+// A table that stays one for screen readers when the phone layout unstacks it.
+function heardNodes(list) {
+  if (!list.length) return [el('p', 'sub', 'Nobody heard since start')];
+  const as = (role, e) => (e.setAttribute('role', role), e);
+  const cell = (i, cls, ...kids) => {
+    const td = as('cell', el('td', cls, ...kids));
+    td.dataset.l = COLUMNS[i];
+    return td;
+  };
+  const rows = list.map(x => {
+    const net = x.origin === 'net';
+    const none = () => {
+      const s = el('span', '', '—');
+      s.setAttribute('aria-label', 'not measured');
+      return s;
+    };
+    return as('row', el('tr', '',
+      cell(0, 'tm', at(x.start_ms)),
+      cell(1, 'st', (x.src || 'unknown') + route(x)),
+      cell(2, 'via', el('span', net ? 'net' : '', net ? 'Reflector' : 'Radio')),
+      cell(3, 'n lab', span(x.duration_ms)),
+      cell(4, 'n lab', percent(x), el('small', '', ' ' + (x.lost || 0) + ' of ' + (x.frames || 0))),
+      cell(5, net ? 'n na' : 'n lab', net ? none() : hz(x.offset_hz, true)),
+      cell(6, net ? 'n na' : 'n lab', net ? none() : hz(x.deviation_hz)),
+      cell(7, 'note', fate(x))));
+  });
+  const head = as('row', el('tr', '', ...COLUMNS.map((c, i) =>
+    as('columnheader', el('th', i > 2 && i < 7 ? 'n' : '', c)))));
+  return [as('table', el('table', '',
+    as('rowgroup', el('thead', '', head)), as('rowgroup', el('tbody', '', ...rows))))];
+}
+
+function loadText(l) {
+  return 'CPU, all cores: hotspot ' + num(l.cpu_percent, '%') +
+    ', whole system ' + num(l.system_percent, '%') +
+    ' · load average ' + (l.load1 == null ? 'unknown' : l.load1.toFixed(2)) +
+    ' · free memory ' + num(l.mem_free_kb == null ? null : l.mem_free_kb / 1024, 'MB');
+}
+
+function addLog(log) {
+  const list = $('log');
+  if (!since) list.replaceChildren();
+  list.querySelector('.none')?.remove();
+  for (const line of log.lines) {
+    if (line.n < since) continue;
+    list.prepend(el('li', '', at(line.t_ms) + '  ' + line.text));
+  }
+  while (list.children.length > 100) list.lastChild.remove();
+  const n = list.children.length;
+  if (!n) list.append(el('li', 'none', 'Nothing logged yet.'));
+  $('lines').textContent = n ? plural(n, 'line') + ', newest first' : 'empty';
+  since = log.next;
+}
+
+function render(d) {
+  const now = Date.now();
+  // The hotspot has no clock: it counts from its start, we add our own time.
+  const start = now - d.uptime_ms;
+  // A restart: its count went back, or fell far behind ours.
+  const again = data && (d.uptime_ms < data.uptime_ms || d.log.next < since ||
+    d.uptime_ms - data.uptime_ms < performance.now() - seen - 10000);
+  if (again || !boot || Math.abs(start - boot) > 2000) boot = start;
+  seen = performance.now();
+
+  const talk = talkNodes(d), heard = heardNodes(d.heard);
+  const rows = [linkRows(d.link), radioRows(d.radio), txRows(d.tx)];
+  let about = 'Version ' + d.version + ' · running ' + span(d.uptime_ms);
+  if (d.reports_dropped) about += ' · ' + d.reports_dropped + ' reports missed, figures may be off';
+  if (again) restarted = now;
+  if (restarted) about += ' · restarted, noticed at ' + time(restarted);
+  // Nothing above changed the page: an answer that cannot be shown leaves it whole.
+  data = d;
+  $('main').hidden = false;
+  $('call').textContent = d.callsign;
+  $('freq').textContent = mhz(d.radio.frequency_hz);
+  $('about').textContent = about;
+  put('talk', [d.rf, d.net, d.uptime_ms, d.radio.state, d.heard[0], boot], () => talk);
+  show('link', rows[0]);
+  show('radio', rows[1]);
+  show('tx', rows[2]);
+  put('heard', [d.heard, boot], () => heard);
+  $('load').textContent = loadText(d.load);
+  if (again) {
+    // Ask for the new log from its beginning next time.
+    since = 0;
+    $('log').replaceChildren();
+  } else {
+    addLog(d.log);
+  }
+}
+
+// Read out by screen readers, so only changes of state, without any counting.
+function announce() {
+  const d = data;
+  const text = failed || !d ? failed : [
+    'Link: ' + (d.link ? LINK[d.link.state] || d.link.state : 'none'),
+    d.rf ? d.rf.src + ' talking on the radio' : '',
+    d.net ? d.net.src + ' talking from the reflector' : '',
+    'Radio ' + d.radio.state,
+    onAir(d.tx) ? 'Transmitter on the air' : 'Transmitter off the air',
+  ].filter(Boolean).join('. ');
+  if ($('say').textContent !== text) $('say').textContent = text;
+}
+
+function banner() {
+  let text = '';
+  if (failed) {
+    text = failed + ' No news for ' + span(Date.now() - (lastOk || started)) + '.';
+    if (lastOk) text += ' What is shown below is from ' + time(lastOk) + '.';
+  } else if (!data) {
+    text = 'Connecting…';
+  }
+  $('alert').textContent = text;
+  document.body.classList.toggle('stale', !!failed);
+  air();
+  // A hidden page does not ask, so it cannot tell.
+  document.title = (document.hidden ? 'Paused · ' : '') + (data ? (onAir(data.tx) && !failed && !document.hidden ? 'ON AIR · ' : '') + data.callsign + ' · ' : '') + 'M17 hotspot';
+}
+
+async function poll() {
+  clearTimeout(timer);
+  if (busy || document.hidden) return;
+  busy = true;
+  let wait = 1000;
+  try {
+    const r = await fetch('api/status?since=' + since, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (r.status === 401) {
+      // Asking often with a wrong password would lock out a right one.
+      wait = 10000;
+      failed = 'The hotspot wants the password: reload this page.';
+    } else if (r.status === 429) {
+      wait = 10000;
+      failed = 'Too many wrong passwords were tried. Waiting.';
+    } else if (!r.ok) {
+      failed = 'The hotspot answered with error ' + r.status + '.';
+    } else {
+      const d = await r.json();
+      try {
+        if (d.v !== 1) throw 0;
+        render(d);
+      } catch {
+        throw new SyntaxError();
+      }
+      lastOk = Date.now();
+      failed = '';
+    }
+  } catch (e) {
+    failed = e.name === 'TypeError' || e.name === 'TimeoutError'
+      ? 'No contact with the hotspot.'
+      : 'The hotspot sent an answer this page does not understand.';
+  }
+  busy = false;
+  banner();
+  announce();
+  if (!document.hidden) timer = setTimeout(poll, wait);
+}
+
+document.addEventListener('visibilitychange', () => { banner(); poll(); });
+setInterval(() => { if (failed) banner(); }, 1000);
+poll();

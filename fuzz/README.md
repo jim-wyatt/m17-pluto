@@ -9,23 +9,29 @@ neither crashes nor breaks its own rules.
 | `frames` | symbols of single frames from the air | only listed callsigns and plain voice are relayed, for 180 s at most |
 | `receiver` | whole radio signals | transmissions end, and the next good one is received whatever came before |
 | `relay` | received transmissions, after the receiver | one stream at a time goes to the reflector and each one ends, an echo is no longer than what was heard |
+| `http` | requests to the status page | whole and well-formed responses, nothing without the password or under another host name, few wrong passwords a second |
 
-libm17 stops on undefined behaviour in all of them, and on bad memory accesses in all
-but `receiver`.
+libm17 stops on undefined behaviour in all but `http`, which has nothing hostile for
+it, and on bad memory accesses in `reflector`, `frames` and `relay`.
 
-It needs clang and a nightly compiler, which nothing else here does:
+It needs clang and a nightly compiler, which nothing else here does. `run.sh` names
+the nightly and installs it:
 
 ```sh
-rustup toolchain install nightly --profile minimal
 cargo install --locked cargo-fuzz
 fuzz/run.sh 60      # seconds; the first run also has to build
 ```
 
+GitHub does this for a minute when a pull request changes the code, and for 15
+minutes every week. It starts from nothing each time, and keeps the logs and what
+it found with the failed run.
+
 What it learned stays in `corpus`, so each run continues from the last. When it
-finds something, `logs` names a file under `artifacts`. To repeat just that:
+finds something, `logs` names a file under `artifacts`. To repeat just that, with
+the nightly that `run.sh` names:
 
 ```sh
-cargo +nightly fuzz run reflector fuzz/artifacts/reflector/crash-...
+cargo +nightly-DATE fuzz run reflector fuzz/artifacts/reflector/crash-...
 ```
 
 Then add an ordinary test for it, so that `cargo test` covers it from then on.

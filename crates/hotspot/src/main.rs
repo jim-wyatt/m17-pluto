@@ -1,17 +1,14 @@
-//! hotspot CONFIG [--check] [--iq FILE cs16|cf32 RATE OFFSET_HZ]
-//!                [--transmit [--tx-iq FILE]]
-//!
-//! --check only reads the configuration. --iq plays a recording in place of the
-//! radio, and stops after it. --transmit switches the transmitter on when there
-//! is something to send, if the configuration allows it too. With --tx-iq that
-//! goes to a file instead, as cs16 at 384 kS/s.
+//! The program. `HELP` lists its options.
 
 use hotspot::{
     config::Config,
     pluto_sink::PlutoSink,
     run::{LogOutput, run},
     source::Source,
+    status::{Fixed, RadioState, Report, Reporter, TxMode},
+    summary::summary,
     transmitter::{FileSink, Permit, Transmitter},
+    web,
 };
 use m17_radio::file::Format;
 use std::{
@@ -25,6 +22,22 @@ use std::{
 const USAGE: &str = "usage: hotspot CONFIG [--check] \
     [--iq FILE cs16|cf32 RATE OFFSET_HZ] [--transmit [--tx-iq FILE]]";
 
+/// An M17 signal is about 9 kHz wide.
+const MIN_RATE: u32 = 10_000;
+
+const HELP: &str = "\
+An M17 hotspot. CONFIG is a file like hotspot.example.toml.
+
+  --check          check the configuration, say what it means, and stop
+  --iq FILE cs16|cf32 RATE OFFSET_HZ
+                   play a recording in place of the radio, and stop after it
+  --transmit       switch the transmitter on when there is something to send;
+                   the configuration has to allow it too
+  --tx-iq FILE     with --transmit: write to a file, not to the radio
+                   (cs16, 384000 samples per second)
+  -h, --help       show this
+  --version        show the version";
+
 fn main() -> ExitCode {
     match start() {
         Ok(()) => ExitCode::SUCCESS,
@@ -35,12 +48,28 @@ fn main() -> ExitCode {
     }
 }
 
+/// Says which word is wrong.
+fn misused(what: String) -> String {
+    format!("{what}; `hotspot --help` lists the options")
+}
+
 fn start() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if args.iter().any(|a| ["-h", "--help"].contains(a)) {
+        println!("{USAGE}\n\n{HELP}");
+        return Ok(());
+    }
+    if args.contains(&"--version") {
+        println!("hotspot {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let (path, rest) = args.split_first().ok_or(USAGE)?;
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    let config = Config::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    if path.starts_with('-') {
+        return Err(misused(format!(
+            "the configuration file comes first, not {path}"
+        )));
+    }
     let (mut check, mut transmit, mut tx_file, mut recording) = (false, false, None, None);
     let mut rest = rest;
     loop {
@@ -59,40 +88,90 @@ fn start() -> Result<(), String> {
                 rest
             }
             ["--iq", file, format, rate, offset, rest @ ..] => {
-                let format = Format::from_name(format).ok_or(USAGE)?;
-                let rate = rate.parse().map_err(|_| USAGE)?;
-                let offset = offset.parse().map_err(|_| USAGE)?;
+                let wrong = |word: &str, want| misused(format!("--iq: {word} is not {want}"));
+                let format =
+                    Format::from_name(format).ok_or_else(|| wrong(format, "cs16 or cf32"))?;
+                let rate = rate
+                    .parse()
+                    .ok()
+                    .filter(|r| *r >= MIN_RATE)
+                    .ok_or_else(|| wrong(rate, "a sample rate of 10000 or more"))?;
+                let offset = offset
+                    .parse()
+                    .ok()
+                    .filter(|o: &f64| o.is_finite())
+                    .ok_or_else(|| wrong(offset, "an offset in Hz"))?;
                 recording = Some((*file, format, rate, offset));
                 rest
             }
-            _ => return Err(USAGE.into()),
+            ["--tx-iq"] => return Err(misused("--tx-iq needs FILE".into())),
+            ["--iq", ..] => {
+                return Err(misused("--iq needs FILE cs16|cf32 RATE OFFSET_HZ".into()));
+            }
+            [word, ..] => return Err(misused(format!("unknown option {word}"))),
         }
     }
+    if tx_file.is_some() && !transmit {
+        return Err(misused("--tx-iq needs --transmit too".into()));
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let config = Config::parse(&text).map_err(|e| format!("{path}: {e}"))?;
+    let tx = match (transmit, tx_file) {
+        (false, None) => TxMode::Off,
+        (true, None) => TxMode::Radio,
+        (_, Some(_)) => TxMode::File,
+    };
     if check {
-        println!("{path} is fine");
+        // The flag counts as given.
+        if config.transmit.enabled || transmit {
+            Permit::new(&config, true).map_err(|e| format!("{path}: {e}"))?;
+        }
+        println!("{path} is fine\n{}", summary(&config, tx));
         return Ok(());
     }
+    println!("{}", summary(&config, tx));
+    let (reporter, reports) = match &config.web {
+        Some(_) => {
+            let (reporter, reports) = Reporter::channel();
+            (reporter, Some(reports))
+        }
+        None => (Reporter::none(), None),
+    };
+    let mut log = {
+        let reporter = reporter.clone();
+        move |text: String| {
+            println!("{text}");
+            reporter.log(&text);
+        }
+    };
     let transmitter = match (transmit, tx_file) {
         (false, None) => None,
         (true, None) => {
             let permit = Permit::new(&config, true)?;
             let sink = PlutoSink::new(&permit, &config).map_err(|e| format!("TX: {e}"))?;
-            println!(
+            log(format!(
                 "TX: the radio transmits on {:.4} MHz, gain {} dB",
                 config.radio.frequency_mhz, config.transmit.gain_db
-            );
+            ));
             Some(Transmitter::new(&permit, Box::new(sink)))
         }
         (flag, Some(file)) => {
             let permit = Permit::new(&config, flag)?;
             let sink = FileSink::create(file).map_err(|e| format!("{file}: {e}"))?;
-            println!("TX: writing to {file}, not to a radio");
+            log(format!("TX: writing to {file}, not to a radio"));
             Some(Transmitter::new(&permit, Box::new(sink)))
         }
     };
     let source = match recording {
         Some((file, format, rate, offset)) => {
-            Source::recording(file, format, rate, offset).map_err(|e| format!("{file}: {e}"))?
+            let source = Source::recording(file, format, rate, offset)
+                .map_err(|e| format!("{file}: {e}"))?;
+            log(format!(
+                "recording: playing {file}, not listening to a radio"
+            ));
+            let state = RadioState::Up("playing a recording".into());
+            reporter.report(Report::Radio(state));
+            source
         }
         None => Source::pluto(config.radio.clone()),
     };
@@ -102,13 +181,27 @@ fn start() -> Result<(), String> {
         move || stop.store(true, Relaxed)
     })
     .map_err(|e| e.to_string())?;
-    let mut log = |text: String| println!("{text}");
+    // Held until `run` returns: dropping it stops the page.
+    let _web = config.web.as_ref().zip(reports).map(|(settings, reports)| {
+        let fixed = Fixed {
+            version: env!("CARGO_PKG_VERSION"),
+            callsign: config.callsign.clone(),
+            frequency_hz: (config.radio.frequency_mhz * 1e6).round() as u64,
+            reflector: config
+                .reflector
+                .as_ref()
+                .map(|r| (format!("{}:{}", r.host, r.port), r.module, r.listen_only)),
+            tx,
+        };
+        web::spawn(settings, fixed, reports, reporter.clone())
+    });
     run(
         &config,
         source,
         transmitter,
-        &mut LogOutput::default(),
+        &mut LogOutput::new(reporter.clone()),
         &mut log,
+        &reporter,
         &stop,
     )
 }

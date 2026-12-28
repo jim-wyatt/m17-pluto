@@ -29,6 +29,12 @@ const STALE: Duration = Duration::from_secs(1);
 /// more is too slow, and would send little but starts and ends.
 const MAX_INTERRUPTIONS: u32 = 3;
 
+/// Missing frames in a row before the transmission ends. A stream that hardly
+/// arrives would keep the transmitter on for nothing but silence.
+const MAX_SILENCE: u32 = 25;
+/// Pause after a transmission that was cut off at the time limit.
+const REST: Duration = Duration::from_secs(10);
+
 /// META holds extended callsign data.
 const META_CALLSIGNS: u16 = 0b10 << 5;
 
@@ -57,6 +63,8 @@ struct Sending {
     number: u16,
     lich: u8,
     substituted: u32,
+    /// Missing frames in a row.
+    silence: u32,
 }
 
 /// The reflector stream that is playing.
@@ -85,6 +93,10 @@ pub struct Air {
     deaf_until: Option<Instant>,
     /// From `Key` until `finished`.
     on_air: bool,
+    /// The transmission was cut off at the time limit.
+    cut: bool,
+    /// What was sent last, to know it when we hear it.
+    sent: Option<Lsf>,
     sending: Option<Sending>,
     net: Option<Net>,
     echo: Option<Echo>,
@@ -101,6 +113,8 @@ impl Air {
             clear_at: None,
             deaf_until: None,
             on_air: false,
+            cut: false,
+            sent: None,
             sending: None,
             net: None,
             echo: None,
@@ -122,13 +136,20 @@ impl Air {
         self.echo.is_some() || !self.clear(now)
     }
 
+    /// Whether this is our own last transmission. The receiver may deliver the
+    /// end of it late, and it must not go to the reflector as the user's.
+    pub fn is_own(&self, lsf: &Lsf) -> bool {
+        self.sent.as_ref() == Some(lsf)
+    }
+
     /// Something from the radio.
     pub fn heard(&mut self, now: Instant, event: &Event) {
         match event {
             Event::Lsf(_) | Event::Frame { .. } => self.heard = Some(now),
             Event::End { .. } => {
                 self.heard = None;
-                self.clear_at = Some(now + TURNAROUND);
+                // Not sooner than after our own transmission.
+                self.clear_at = self.clear_at.max(Some(now + TURNAROUND));
             }
         }
     }
@@ -136,7 +157,12 @@ impl Air {
     /// The transmitter has stopped, as ordered or because it failed.
     pub fn finished(&mut self, now: Instant) {
         self.on_air = false;
-        self.clear_at = Some(now + TURNAROUND);
+        let pause = if std::mem::take(&mut self.cut) {
+            REST
+        } else {
+            TURNAROUND
+        };
+        self.clear_at = Some(now + pause);
         self.deaf_until = Some(now + DEAF_AFTER);
         if let Some(sending) = self.sending.take() {
             self.give_up(sending.origin);
@@ -146,16 +172,21 @@ impl Air {
     /// The transmitter has stopped because we did not keep up. Unlike after a
     /// fault, the rest of a reflector stream may still go out.
     pub fn interrupted(&mut self, now: Instant) {
-        if let Some(sending) = self.sending.take_if(|s| s.origin == Origin::Net)
-            && let Some(net) = &mut self.net
-        {
-            net.frames = sending.frames;
+        if let Some(sending) = self.sending.take_if(|s| s.origin == Origin::Net) {
+            self.pause(sending.frames);
+        }
+        self.finished(now);
+    }
+
+    /// The reflector stream may go on later, in another transmission.
+    fn pause(&mut self, frames: u32) {
+        if let Some(net) = &mut self.net {
+            net.frames = frames;
             net.interruptions += 1;
             if net.interruptions > MAX_INTERRUPTIONS {
                 net.lsf = None;
             }
         }
-        self.finished(now);
     }
 
     /// Reflector traffic, at the time it is to play.
@@ -273,6 +304,7 @@ impl Air {
 
     fn begin(&mut self, origin: Origin, lsf: Lsf, number: u16, before: u32, out: &mut Vec<Order>) {
         self.on_air = true;
+        self.sent = Some(lsf);
         self.sending = Some(Sending {
             origin,
             lsf,
@@ -280,6 +312,7 @@ impl Air {
             number: number & !LAST_FRAME,
             lich: 0,
             substituted: 0,
+            silence: 0,
         });
         let original = m17_sys::callsign(lsf.0[14..20].try_into().unwrap());
         let what = match origin {
@@ -299,8 +332,11 @@ impl Air {
         };
         // This frame and the end marker have to fit.
         let cut = !last && s.frames + 2 >= MAX_FRAMES;
-        let flag = if last || cut { LAST_FRAME } else { 0 };
         s.substituted += u32::from(payload.is_none());
+        s.silence = payload.map_or(s.silence + 1, |_| 0);
+        // An echo has short gaps only, and ends by itself.
+        let quiet = !last && !cut && s.origin == Origin::Net && s.silence >= MAX_SILENCE;
+        let flag = if last || cut || quiet { LAST_FRAME } else { 0 };
         let payload = payload.unwrap_or(SILENCE);
         let symbols = m17_sys::stream_frame(&payload, &s.lsf, s.lich, s.number | flag)
             .expect("the LICH counter is below 6");
@@ -317,12 +353,21 @@ impl Air {
             "TX: end, {:.1} s, {} frames replaced by silence{}",
             f64::from(s.frames + 1) * 0.04,
             s.substituted,
-            if cut { ", cut off at 180 s" } else { "" }
+            if cut {
+                ", cut off at 180 s"
+            } else if quiet {
+                ", nothing arrives any more"
+            } else {
+                ""
+            }
         )));
-        let origin = s.origin;
+        let (origin, frames) = (s.origin, s.frames);
         self.sending = None;
         if cut {
+            self.cut = true;
             self.give_up(origin);
+        } else if quiet {
+            self.pause(frames);
         }
     }
 

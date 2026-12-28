@@ -34,6 +34,12 @@ const QUEUE: usize = 1024;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Heard {
     Radio(Event),
+    /// The radio works. Says which one it is.
+    Connected(String),
+    /// The radio does not work, and why. Sent after every attempt.
+    Failed(String),
+    /// Samples were lost.
+    Overrun,
     /// Something for the log.
     Note(String),
     /// The recording is over.
@@ -76,16 +82,12 @@ impl Source {
     /// it connects.
     pub fn pluto(radio: Radio) -> Self {
         Self::spawn(move |send, switches| {
-            let mut last_error = String::new();
             while !switches.stop.load(Relaxed) {
                 let error = match listen(&radio, send, switches) {
                     Ok(()) => return,
                     Err(e) => e.to_string(),
                 };
-                if error != last_error {
-                    note(send, format!("radio: {error}; trying again"));
-                    last_error = error;
-                }
+                deliver(send, Heard::Failed(error));
                 let until = Instant::now() + RECONNECT;
                 while Instant::now() < until && !switches.stop.load(Relaxed) {
                     thread::sleep(Duration::from_millis(50));
@@ -111,7 +113,7 @@ impl Source {
                     Ok(iq) if !iq.is_empty() => iq,
                     Ok(_) => break,
                     Err(e) => {
-                        note(send, format!("recording: {e}"));
+                        deliver(send, Heard::Note(format!("recording: {e}")));
                         break;
                     }
                 };
@@ -152,14 +154,7 @@ fn listen(radio: &Radio, send: &SyncSender<Heard>, switches: &Switches) -> Resul
         lo_hz,
         gain: radio.gain(),
     })?;
-    note(
-        send,
-        format!(
-            "radio: {}, listening on {:.4} MHz, transmitter off",
-            pluto.describe(),
-            radio.frequency_mhz
-        ),
-    );
+    deliver(send, Heard::Connected(pluto.describe()));
     let mut mixer = Mixer::new(shift_hz, SAMPLE_RATE.into());
     let mut listener = Listener::new(send, &switches.deaf);
     let mut iq = Vec::new();
@@ -172,7 +167,7 @@ fn listen(radio: &Radio, send: &SyncSender<Heard>, switches: &Switches) -> Resul
         mixer.process(&mut iq);
         listener.process(&iq);
         if block.is_multiple_of(25) && input.overflowed()? {
-            note(send, "radio: overrun, samples were lost".into());
+            deliver(send, Heard::Overrun);
         }
     }
     Ok(())
@@ -226,14 +221,133 @@ impl Drop for Listener<'_> {
     }
 }
 
-fn note(send: &SyncSender<Heard>, text: String) {
-    deliver(send, Heard::Note(text));
-}
-
 /// Never wait: the radio does not.
 fn deliver(send: &SyncSender<Heard>, heard: Heard) {
     match send.try_send(heard) {
         Ok(()) | Err(TrySendError::Disconnected(_)) => {}
         Err(TrySendError::Full(_)) => eprintln!("radio: the hotspot is too slow, dropped an event"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        config::Config,
+        relay::Totals,
+        run::{LogOutput, run},
+        status::{RadioState, Report, Reporter},
+    };
+    use m17_phy::rx::Signal;
+    use m17_sys::{Lsf, StreamFrame, TYPE_VOICE_STREAM};
+
+    /// What a Pluto that comes and goes causes, all at once, in the log and in
+    /// the reports.
+    #[test]
+    fn a_radio_that_comes_and_goes() {
+        let lsf = Lsf::new("N0CALL", "@ALL", TYPE_VOICE_STREAM).unwrap();
+        let signal = Signal {
+            offset_hz: 10.0,
+            deviation_hz: 2400.0,
+        };
+        let frame = |frame_number| {
+            Heard::Radio(Event::Frame {
+                frame: StreamFrame {
+                    frame_number,
+                    payload: [0; 16],
+                    lich: None,
+                    metric: 0,
+                },
+                synced: true,
+                signal,
+            })
+        };
+        let failed = || Heard::Failed("no device".into());
+        let script = vec![
+            failed(),
+            failed(),
+            Heard::Connected("PlutoSDR, firmware v0.40".into()),
+            frame(0),
+            Heard::Radio(Event::Lsf(lsf)),
+            frame(1),
+            Heard::Overrun,
+            Heard::Radio(Event::End { timed_out: true }),
+            failed(),
+            Heard::Connected("PlutoSDR, firmware v0.40".into()),
+            Heard::Failed("gone".into()),
+            Heard::Finished,
+        ];
+        let source = Source::spawn(move |send, _| {
+            for heard in script {
+                deliver(send, heard);
+            }
+        });
+        let config = Config::parse("callsign = \"W1AW\"").unwrap();
+        let (reporter, reports) = Reporter::channel();
+        let (stop, mut log) = (AtomicBool::new(false), Vec::new());
+        run(
+            &config,
+            source,
+            None,
+            &mut LogOutput::default(),
+            &mut |line| {
+                stop.fetch_or(line == "recording: finished", Relaxed);
+                log.push(line);
+            },
+            &reporter,
+            &stop,
+        )
+        .unwrap();
+        // Lines about the radio may overtake those about who talks.
+        log.sort();
+        assert_eq!(
+            log,
+            [
+                "RF: N0CALL -> @ALL",
+                "RF: signal lost, 0.1 s, 0 of 2 frames lost",
+                "radio: PlutoSDR, firmware v0.40, listening on 441.1500 MHz, transmitter off",
+                "radio: PlutoSDR, firmware v0.40, listening on 441.1500 MHz, transmitter off",
+                "radio: gone; trying again",
+                "radio: no device; trying again",
+                "radio: overrun, samples were lost",
+                "radio: ready, key your M17 radio on 441.1500 MHz to see it here",
+                "radio: try `iio_info -u ip:192.168.2.1`, and check the cable and the Pluto's \
+                 USB driver on the computer; only one program can use the radio at a time; \
+                 see docs/troubleshooting.md",
+                "recording: finished",
+            ]
+        );
+        let down = || Report::Radio(RadioState::Down("no device".into()));
+        let frame = || Report::RfFrame {
+            synced: true,
+            signal,
+        };
+        assert_eq!(
+            reports.try_iter().collect::<Vec<_>>(),
+            [
+                down(),
+                down(),
+                Report::Radio(RadioState::Up("PlutoSDR, firmware v0.40".into())),
+                frame(),
+                Report::RfStart {
+                    src: "N0CALL".into(),
+                    dst: "@ALL".into(),
+                    fate: "no reflector",
+                },
+                frame(),
+                Report::Overrun,
+                Report::RfEnd {
+                    totals: Totals {
+                        frames: 2,
+                        lost: 0,
+                        timed_out: true,
+                    },
+                    unsent: 0,
+                },
+                down(),
+                Report::Radio(RadioState::Up("PlutoSDR, firmware v0.40".into())),
+                Report::Radio(RadioState::Down("gone".into())),
+            ]
+        );
     }
 }
