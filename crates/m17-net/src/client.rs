@@ -3,7 +3,7 @@
 //! Feed it datagrams with `receive` and the time with `poll`, then send what
 //! `transmit` returns and act on what `event` returns.
 
-use crate::packet::{self, FromReflector, LAST_FRAME, StreamPacket};
+use crate::packet::{self, FromReflector, LAST_FRAME, PacketDatagram, StreamPacket};
 use m17_sys::Lsf;
 use std::{
     collections::VecDeque,
@@ -72,7 +72,7 @@ impl std::fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Linked,
     /// Nothing came back for a while. The client keeps trying, and says this
@@ -94,6 +94,8 @@ pub enum Event {
         stream_id: u16,
         timed_out: bool,
     },
+    /// A packet. It has nothing to do with the stream being received, if any.
+    Packet(PacketDatagram),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,7 +106,7 @@ pub enum Lost {
     Dropped,
 }
 
-/// Why a frame was not sent.
+/// Why a frame or a packet was not sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendError {
     /// Or the network would not take it.
@@ -275,6 +277,7 @@ impl Client {
             self.dropped.invalid += 1;
             return;
         };
+        let ping = message == FromReflector::Ping;
         match (message, self.state) {
             // A reflector only sends PINGs to clients it has linked, so one of
             // them stands in for an ACKN that got lost.
@@ -312,6 +315,10 @@ impl Client {
                 self.state = State::Linked { last_heard: now };
                 self.stream(now, frame);
             }
+            (FromReflector::Packet(packet), State::Linked { .. }) => {
+                self.state = State::Linked { last_heard: now };
+                self.push(Event::Packet(packet));
+            }
             (FromReflector::Ackn | FromReflector::Ping, State::Linked { .. }) => {
                 self.state = State::Linked { last_heard: now };
             }
@@ -319,7 +326,7 @@ impl Client {
             (FromReflector::DiscAck | FromReflector::Nack | FromReflector::Disc, _) => {}
             _ => self.dropped.invalid += 1,
         }
-        if message == FromReflector::Ping && self.is_linked() {
+        if ping && self.is_linked() {
             self.send(&packet::pong(&self.address));
         }
     }
@@ -333,12 +340,7 @@ impl Client {
         frame_number: u16,
         payload: &[u8; 16],
     ) -> Result<(), SendError> {
-        if self.listen_only {
-            return Err(SendError::ListenOnly);
-        }
-        if !self.is_linked() {
-            return Err(SendError::NotLinked);
-        }
+        self.may_send()?;
         let packet = StreamPacket {
             stream_id,
             lsf: *lsf,
@@ -347,6 +349,22 @@ impl Client {
         };
         self.send(&packet.to_bytes());
         Ok(())
+    }
+
+    pub fn send_packet(&mut self, packet: &PacketDatagram) -> Result<(), SendError> {
+        self.may_send()?;
+        self.send(&packet.to_bytes());
+        Ok(())
+    }
+
+    fn may_send(&self) -> Result<(), SendError> {
+        if self.listen_only {
+            Err(SendError::ListenOnly)
+        } else if !self.is_linked() {
+            Err(SendError::NotLinked)
+        } else {
+            Ok(())
+        }
     }
 
     /// Unlink. Send what `transmit` returns after this before going away.

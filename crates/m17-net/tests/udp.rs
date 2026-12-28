@@ -3,7 +3,7 @@
 use m17_net::{
     client::{Config, Event},
     link::Link,
-    packet::LAST_FRAME,
+    packet::{LAST_FRAME, PacketDatagram},
     sim::Reflector,
 };
 use m17_sys::{Lsf, TYPE_VOICE_STREAM};
@@ -71,11 +71,13 @@ impl Drop for Server {
     }
 }
 
-/// Link to `port`, get ten frames back from PARROT, and say goodbye.
+/// Link to `port`, get ten frames and the largest packet back from the parrot, and
+/// say goodbye.
 fn parrot_and_goodbye(port: u16, server: &Server) {
     let mut link = Link::new("127.0.0.1", port, &config()).unwrap();
     assert_eq!(link.next(Duration::from_secs(5)), Some(Event::Linked));
-    let lsf = Lsf::new("W1AW", "PARROT", TYPE_VOICE_STREAM).unwrap();
+    let to = |dst, kind| Lsf::new("W1AW", dst, kind).unwrap();
+    let lsf = to("#PARROT", TYPE_VOICE_STREAM);
     for n in 0..10 {
         let last = if n == 9 { LAST_FRAME } else { 0 };
         link.send_frame(5, &lsf, n | last, &[n as u8; 16]).unwrap();
@@ -94,6 +96,12 @@ fn parrot_and_goodbye(port: u16, server: &Server) {
             ..
         })
     ));
+
+    let packet: Vec<u8> = (0..823).map(|i| (i % 100) as u8).collect();
+    let datagram = |dst| PacketDatagram::new(to(dst, 0), packet.clone()).unwrap();
+    link.send_packet(&datagram("#PARROT")).unwrap();
+    let back = link.next(Duration::from_secs(5));
+    assert_eq!(back, Some(Event::Packet(datagram("@ALL"))));
 
     drop(link);
     let deadline = Instant::now() + Duration::from_secs(5);

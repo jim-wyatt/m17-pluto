@@ -1,12 +1,12 @@
 //! A reflector for tests, without I/O. It copies what mrefd 1.1.6 does for
-//! simple clients: linking, keep-alives, one stream per module, and PARROT.
-//! It has no interlinks, packet mode, or black and white lists.
+//! simple clients: linking, keep-alives, one stream per module, packets, and the
+//! parrot. It has no interlinks, or black and white lists.
 
 use crate::{
     client::may_listen,
     packet::{LAST_FRAME, StreamPacket, with_address},
 };
-use m17_sys::callsign;
+use m17_sys::{Lsf, callsign, crc};
 use std::{
     collections::VecDeque,
     net::SocketAddr,
@@ -18,6 +18,9 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 const STREAM_TIMEOUT: Duration = Duration::from_millis(1600);
 const FRAME_PERIOD: Duration = Duration::from_millis(40);
 const MAX_PARROT_FRAMES: usize = 500;
+const PACKET_DELAY: Duration = Duration::from_millis(100);
+/// Of a datagram with a packet. It takes one byte more than there can be.
+const PACKET_BYTES: std::ops::RangeInclusive<usize> = 38..=860;
 
 struct Station {
     from: SocketAddr,
@@ -25,6 +28,8 @@ struct Station {
     listen_only: bool,
     last_heard: Instant,
     parrot: Option<Parrot>,
+    /// A packet for the parrot, and when it goes back.
+    packet: Option<(Instant, Vec<u8>)>,
 }
 
 struct Parrot {
@@ -99,6 +104,7 @@ impl Reflector {
                     listen_only: magic == b"LSTN",
                     last_heard: now,
                     parrot: None,
+                    packet: None,
                 });
                 self.send(from, b"ACKN");
             }
@@ -116,6 +122,12 @@ impl Reflector {
             (Some(b"M17 "), _) => {
                 if let (Some(i), Some(frame)) = (known, StreamPacket::parse(datagram)) {
                     self.stream(now, i, frame);
+                }
+            }
+            (Some(b"M17P"), size) if PACKET_BYTES.contains(&size) => {
+                // A set bit here means a stream.
+                if let Some(i) = known.filter(|_| datagram[17] & 1 == 0) {
+                    self.packet(now, i, datagram.to_vec());
                 }
             }
             _ => {}
@@ -140,6 +152,11 @@ impl Reflector {
         }
         for i in 0..self.stations.len() {
             self.play(now, i);
+            let station = &mut self.stations[i];
+            if let Some((_, packet)) = station.packet.take_if(|(at, _)| now >= *at) {
+                let to = station.from;
+                self.send(to, &packet);
+            }
         }
     }
 
@@ -178,6 +195,35 @@ impl Reflector {
         if frame.is_last() {
             self.streams.retain(|s| s.module != module);
         }
+    }
+
+    /// It goes to the others as it came, damaged, encrypted or not.
+    fn packet(&mut self, now: Instant, i: usize, mut datagram: Vec<u8>) {
+        if self.stations[i].listen_only {
+            return;
+        }
+        self.stations[i].last_heard = now;
+        let destination = callsign(datagram[4..10].try_into().unwrap());
+        let parrot = destination.contains("PARROT");
+        if parrot && (crc(&datagram[4..34]) != 0 || crc(&datagram[34..]) != 0) {
+            // The real one sends a text message about it.
+            return;
+        }
+        if parrot || destination.starts_with("M17-") {
+            datagram[4..10].fill(0xFF);
+            let lsf = Lsf::from_lsd(datagram[4..32].try_into().unwrap());
+            datagram[4..34].copy_from_slice(&lsf.0);
+        }
+        if parrot {
+            // One at a time.
+            let packet = &mut self.stations[i].packet;
+            packet.get_or_insert((now + PACKET_DELAY, datagram));
+            return;
+        }
+        let (from, module) = (self.stations[i].from, self.stations[i].module);
+        let others = self.stations.iter().filter(|s| s.module == module);
+        let others: Vec<_> = others.map(|s| s.from).filter(|to| *to != from).collect();
+        others.into_iter().for_each(|to| self.send(to, &datagram));
     }
 
     fn record(&mut self, now: Instant, i: usize, frame: StreamPacket) {

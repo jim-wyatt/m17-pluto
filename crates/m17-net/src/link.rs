@@ -1,6 +1,9 @@
 //! Runs a `Client` over UDP.
 
-use crate::client::{Client, Config, ConfigError, Event, Lost, SendError};
+use crate::{
+    client::{Client, Config, ConfigError, Event, Lost, SendError},
+    packet::PacketDatagram,
+};
 use m17_sys::Lsf;
 use std::{
     io::{self, ErrorKind},
@@ -95,11 +98,16 @@ impl Link {
     ) -> Result<(), SendError> {
         self.client
             .send_frame(stream_id, lsf, frame_number, payload)?;
-        if self.flush() {
-            Ok(())
-        } else {
-            Err(SendError::NotLinked)
-        }
+        self.sent()
+    }
+
+    pub fn send_packet(&mut self, packet: &PacketDatagram) -> Result<(), SendError> {
+        self.client.send_packet(packet)?;
+        self.sent()
+    }
+
+    fn sent(&mut self) -> Result<(), SendError> {
+        self.flush().then_some(()).ok_or(SendError::NotLinked)
     }
 
     fn wait(&mut self, time: Duration) {

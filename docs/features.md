@@ -77,12 +77,13 @@ with a real radio.
 
 | Feature | Today | Stage |
 |---|---|---|
-| Receiving a packet from the radio | Decoded and checked with its CRC. The log says who sent it, its size and its type. It goes no further. Agrees with [independent vectors](conformance.md) | Relayed: 16 |
-| Packet datagram from the reflector (`M17P`) | Ignored and counted | 16 |
+| Receiving a packet from the radio | Decoded and checked with its CRC. The log says who sent it, its size and its type. Agrees with [independent vectors](conformance.md) | Done. With a radio: 11 |
+| Passing it to the reflector | If its callsign is in `relay_from`, unchanged. `ECHO` does not answer packets | Done. With a radio: 11 |
+| A packet from the reflector | Checked, because reflectors pass on damaged ones, and logged | 16: on the air, and on the status page |
 | Transmitting a packet | None | 16 |
-| Packet types: raw, AX.25, APRS, 6LoWPAN, IPv4, SMS, Winlink, and any other number | None | 16: passed on unchanged whatever the type. Text messages are shown |
-| Metadata in a packet's link setup | None | 16 |
-| Encrypted packets (not allowed by the specification) | Dropped when received | 16: also from the reflector |
+| Packet types: raw, AX.25, APRS, 6LoWPAN, IPv4, SMS, Winlink, and any other number | To the reflector, unchanged whatever the type | 16: decide which go on the air. Text messages are shown |
+| Metadata in a packet's link setup | To the reflector, unchanged | 16 |
+| Encrypted packets (not allowed by the specification) | Dropped, from the radio and from the reflector | Done |
 
 ## BERT mode
 
@@ -99,8 +100,8 @@ with a real radio.
 | Listen-only link (`LSTN`) | `listen_only = true` | Done |
 | Module A to Z, port, IPv4 and IPv6 | Set in the configuration, or given to `m17-tunnel` | Done |
 | Voice datagram (`M17 `) with its CRC | Sent and received. A damaged one is dropped | Done |
-| Packet datagram (`M17P`) | Ignored | 16 |
-| A reflector's parrot | Tested with the simulated reflector only | 11. For packets: 16 |
+| Packet datagram (`M17P`) with both of its CRCs | Sent and received. A damaged one is dropped | Done. Reflectors need mrefd 1.0 or later for packets |
+| A reflector's parrot | Tested with the simulated reflector only, for voice and packets | 11 |
 | Destinations that older reflectors expect | The destination goes to the reflector as the radio sent it | 15: decide whether to rewrite it |
 | Links between reflectors (37-byte `CONN`, the appended byte) | Not applicable to a hotspot | Not planned |
 | Finding reflectors by name (host files, Ham-DHT) | None: host and port are typed in | Undecided |

@@ -8,7 +8,7 @@ use hotspot::{
     relay::{Action, MAX_FRAMES, Recorder, Relay},
 };
 use libfuzzer_sys::fuzz_target;
-use m17_net::packet::StreamPacket;
+use m17_net::packet::{PacketDatagram, StreamPacket};
 use m17_phy::rx::{Event, Signal};
 use m17_sys::{Lsf, StreamFrame};
 use std::time::{Duration, Instant};
@@ -18,6 +18,7 @@ enum Op {
     /// From somebody who may be relayed. Bits of TYPE as they come.
     Allowed {
         echo: bool,
+        packet: bool,
         kind: u16,
     },
     Lsf([u8; 28]),
@@ -51,9 +52,10 @@ fuzz_target!(|input: (u16, Vec<Op>)| {
     };
     for op in ops {
         let events = match op {
-            Op::Allowed { echo, kind } => {
+            Op::Allowed { echo, packet, kind } => {
                 let to = if echo { "ECHO" } else { "@ALL" };
-                vec![Event::Lsf(Lsf::new("W1AW", to, kind | 5).unwrap())]
+                let kind = if packet { kind & !1 } else { kind | 5 };
+                vec![Event::Lsf(Lsf::new("W1AW", to, kind).unwrap())]
             }
             Op::Lsf(lsd) => vec![Event::Lsf(Lsf::from_lsd(&lsd))],
             Op::Frames {
@@ -94,6 +96,12 @@ fuzz_target!(|input: (u16, Vec<Op>)| {
             let mut actions = Vec::new();
             relay.process(&event, &mut actions);
             for action in actions {
+                if let Action::Packet(_, Ok(d)) = &action {
+                    // From somebody who may, in the open, and nothing else.
+                    assert_eq!((&*d.lsf().src(), d.lsf().type_field() & 0x19), ("W1AW", 0));
+                    assert_eq!(PacketDatagram::parse(&d.to_bytes()).as_ref(), Some(d));
+                    assert_eq!(open, None);
+                }
                 let Action::Send(packet) = action else {
                     continue;
                 };

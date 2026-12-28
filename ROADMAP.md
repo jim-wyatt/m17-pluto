@@ -57,7 +57,7 @@ Done when all of these hold:
   exactly, in software, and the conformance vectors for encoding pass. Then a
   real radio shows a text message sent through the hotspot.
 - **Relay.** From the radio, only packets from the callsigns in `relay_from` go
-  to the reflector, unchanged. From the reflector, a packet goes on the air only
+  to the reflector, unchanged (done in software). From the reflector, a packet goes on the air only
   with transmitting switched on, after both of its CRCs are checked, when the
   channel is clear, and never in the middle of a voice transmission. A packet
   marked as encrypted is dropped in both directions.
@@ -70,8 +70,9 @@ Done when all of these hold:
 - **Status page.** It shows who sent a packet, to whom, its type and size, and
   the text of a text message, with everything from the air escaped and cut to
   length.
-- **Reflector.** A packet sent to a reflector's parrot comes back with the same
-  bytes.
+- **Reflector.** A packet sent to a reflector's parrot comes back with the same type
+  and contents. This works with a simulated reflector, which treats packets as a
+  recorded real one did.
 
 ## M17 features
 

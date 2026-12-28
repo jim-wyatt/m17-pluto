@@ -10,10 +10,10 @@ use hotspot::{
 use libfuzzer_sys::fuzz_target;
 use m17_net::{
     client::{Client, Config, Event},
-    packet::StreamPacket,
+    packet::{PacketDatagram, StreamPacket},
 };
 use m17_phy::rx;
-use m17_sys::Lsf;
+use m17_sys::{Lsf, crc};
 use std::time::{Duration, Instant};
 
 /// The transmitter stops by itself after this long without a frame.
@@ -37,6 +37,13 @@ enum Op {
         count: u16,
         gap_ms: u8,
         last: bool,
+    },
+    /// A packet with right CRCs, unless it is damaged after that.
+    Packet {
+        lsd: [u8; 28],
+        plain: bool,
+        packet: Vec<u8>,
+        damage: Option<(u16, u8)>,
     },
     Wait(u16),
     /// Somebody talks on the radio, or stops.
@@ -81,6 +88,13 @@ impl World {
                     self.playout.push(self.now, packet);
                 }
                 Event::End { stream_id, .. } => self.playout.close(stream_id),
+                Event::Packet(packet) => {
+                    // A packet, and not encrypted.
+                    assert_eq!(packet.lsf().type_field() & 0x19, 0);
+                    assert!((2..=823).contains(&packet.packet().len()));
+                    let bytes = packet.to_bytes();
+                    assert_eq!(PacketDatagram::parse(&bytes), Some(packet));
+                }
                 _ => {}
             }
         }
@@ -211,6 +225,23 @@ fuzz_target!(|ops: Vec<Op>| {
                     world.receive(&packet.to_bytes());
                     world.wait(Duration::from_millis(gap_ms.into()));
                 }
+            }
+            Op::Packet {
+                mut lsd,
+                plain,
+                packet,
+                damage,
+            } => {
+                if plain {
+                    lsd[13] &= 0xE6;
+                }
+                let sum = crc(&packet).to_be_bytes();
+                let mut datagram = [b"M17P", &Lsf::from_lsd(&lsd).0[..], &packet, &sum].concat();
+                if let Some((at, bits)) = damage {
+                    let at = usize::from(at) % datagram.len();
+                    datagram[at] ^= bits;
+                }
+                world.receive(&datagram);
             }
             Op::Wait(ms) => world.wait(Duration::from_millis(ms.into())),
             Op::Heard(true) => {
