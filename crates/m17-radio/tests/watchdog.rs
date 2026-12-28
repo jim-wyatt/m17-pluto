@@ -111,6 +111,15 @@ fn stops_a_transmitter_without_samples() {
 }
 
 #[test]
+fn a_transmission_right_after_a_stop_gets_the_full_time_to_start() {
+    let mut fake = Fake::new("again", 18_500);
+    assert!(fake.on_for(false, LONG).is_some());
+    fake.switch_on();
+    let left = fake.on_for(false, LONG).unwrap();
+    assert!(left > Duration::from_millis(400), "{left:?}");
+}
+
+#[test]
 fn stops_a_transmission_that_is_too_long() {
     let mut fake = Fake::new("long", 150);
     let on = fake.on_for(true, LONG).unwrap();

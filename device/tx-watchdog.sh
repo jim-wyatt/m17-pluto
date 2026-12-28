@@ -32,6 +32,7 @@ off() {
         [ -e "$gain" ] && echo -89.75 >"$gain"
     done
     logger -t tx-watchdog "transmitter switched off: $1" 2>/dev/null
+    on= # whatever is on the next time is a new transmission
 }
 
 # The line that counts finished transfers to the converter. Without it nothing
