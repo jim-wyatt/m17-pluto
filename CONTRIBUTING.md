@@ -32,8 +32,8 @@ git config core.hooksPath .githooks
 
 The hook runs `lint`, `test` and, if `cargo-zigbuild` is installed, `cross` of
 [ci/check.sh](ci/check.sh). GitHub runs the same for every pull request, and also
-`deny`, which checks the crates for known holes and licences. The fuzzers run
-every week and for each pull request that changes code.
+`deny`, which checks the crates for known holes and licences, the fuzzers for a
+minute each, and CodeQL, a security scanner.
 
 ## Tools for working on it
 
@@ -61,6 +61,11 @@ network or the air. Run `fuzz/run.sh` after changing any of that.
 2. Make your change, with tests.
 3. Check that the two commands below pass. `lint` needs `shellcheck`.
 4. Open a pull request against `main`, and say how you tested it.
+
+Nobody can push to `main` directly, the maintainer included. A pull request can be
+merged when all checks are green, its branch is up to date with `main`, and every
+review comment is resolved. The checks take about a quarter of an hour. For pull
+requests from other people, the maintainer has to start them first.
 
 ```bash
 ci/check.sh lint
