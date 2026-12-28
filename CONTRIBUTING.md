@@ -64,7 +64,7 @@ network or the air. Run `fuzz/run.sh` after changing any of that.
 
 Nobody can push to `main` directly, the maintainer included. A pull request can be
 merged when all checks are green, its branch is up to date with `main`, and every
-review comment is resolved. The checks take about a quarter of an hour. For pull
+review comment is resolved. The checks take about five minutes. For pull
 requests from other people, the maintainer has to start them first.
 
 ```bash
