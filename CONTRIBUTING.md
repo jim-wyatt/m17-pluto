@@ -126,6 +126,8 @@ ci/check.sh test
 - A loopback test alone proves nothing: an encoder and a decoder can share the
   same mistake. Check against libm17, the M17 specification or a recording made
   by another program.
+- After a change to what is transmitted, let another receiver decode it:
+  `firmware/rt950pro/rx-check/check.py`.
 - Take sync words, filter taps and bit maps from libm17 or the specification.
   Never type them from memory. Where they disagree, the specification wins.
 - Treat everything from the radio and the network as hostile: check bounds, do

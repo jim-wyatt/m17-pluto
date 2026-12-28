@@ -154,5 +154,7 @@ measured. More on the <a href="status.html">status page</a>.</p>
 <p>A program that decodes only its own signal proves little: both ends can share a mistake. So the
 receiver is also tested with
 <a href="{{repo}}/crates/m17-radio/tests/data/README.md">signals that other M17 programs made</a>,
-with noise and with carrier and clock errors added. No real handheld has been received yet, and no
-independent receiver has checked the transmitter.</p>
+with noise and with carrier and clock errors added. The other way round, OpenRTX's receiver has
+<a href="{{repo}}/firmware/rt950pro/README.md#check-the-hotspots-transmitter">decoded what this
+transmitter sends</a>, also in software. No real handheld has been received yet, and no radio has
+decoded the transmitter.</p>

@@ -374,7 +374,9 @@ transmitter cabled to its own receiver at -40 dB:
 - An earlier version on the Pluto reached a public reflector through the PC.
 
 Decoding signals made by other M17 programs (jancona/m17 and OpenRTX) is tested
-in software.
+in software. The other way round, OpenRTX's receiver has
+[decoded this transmitter's signal](firmware/rt950pro/README.md#check-the-hotspots-transmitter)
+in software, but no radio has yet.
 <!-- /site:measured -->
 
 Not done or not measured:
