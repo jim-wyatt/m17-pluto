@@ -33,6 +33,11 @@ impl Lsf {
         (self.type_field() >> 7 & 0xF) as u8
     }
 
+    /// Voice, and nothing with it that would need other rules.
+    pub fn is_plain_voice(&self) -> bool {
+        self.type_field() & (TYPE_VOICE_STREAM | TYPE_DATA) == TYPE_VOICE_STREAM
+    }
+
     /// Whether a station can have the source as its callsign. The broadcast address,
     /// hash addresses and reserved ones are none.
     pub fn source_is_station(&self) -> bool {

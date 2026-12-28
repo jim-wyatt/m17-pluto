@@ -2,10 +2,10 @@
 
 use crate::{
     air::{Air, Order},
-    config::Config,
+    config::{Config, Reflector},
     playout::{Playout, Step},
     print_line,
-    relay::{Action, Recorder, Refusal, Relay, is_packet},
+    relay::{Action, Recorder, Refusal, Relay},
     source::{Heard, Source},
     status::{LinkState, Packet, RadioState, Report, Reporter},
     transmitter::Transmitter,
@@ -39,7 +39,7 @@ const MAX_LINES: u32 = 20;
 
 /// Send here to get it back.
 const ECHO: &str = "ECHO";
-const NO_ECHO: &str = ", no echo: only for voice";
+const NO_ECHO: &str = ", no echo: only for plain voice";
 
 /// Where reflector traffic goes, one step every 40 ms while there is any.
 pub trait Output {
@@ -162,7 +162,10 @@ pub fn run(
     };
     let mut echo = Recorder::default();
     let mut orders = Vec::new();
-    let mut relay = Relay::new(&config.relay_from(), RandomState::new().hash_one(0) as u16);
+    let destination = config.reflector.as_ref().and_then(Reflector::destination);
+    let mut relay = Relay::new(&config.relay_from(), RandomState::new().hash_one(0) as u16)
+        .only_can(config.radio.can)
+        .to(destination);
     let mut playout = Playout::new(delay);
     let mut dropped = Dropped::default();
     let (mut actions, mut steps) = (Vec::new(), Vec::new());
@@ -319,9 +322,12 @@ pub fn run(
                 Action::Start(lsf, verdict) => {
                     let fate = match (verdict, &config.reflector) {
                         (Err(why), Some(_)) => refusal(why),
-                        (Ok(()), _) if lsf.dst() == ECHO && is_packet(&lsf) => NO_ECHO,
+                        (Ok(()), _) if lsf.dst() == ECHO && !lsf.is_plain_voice() => NO_ECHO,
                         (Err(Refusal::Callsign), None) if lsf.dst() == ECHO => {
                             ", no echo: only for your own callsign"
+                        }
+                        (Err(Refusal::Can), None) if lsf.dst() == ECHO => {
+                            ", no echo: another channel access number"
                         }
                         (Ok(()), _) if lsf.dst() == ECHO && refused => {
                             ", no echo: transmitting is refused"
@@ -546,7 +552,8 @@ fn refusal(why: Refusal) -> &'static str {
         Refusal::Callsign => ", not relayed: callsign is not in relay_from",
         Refusal::Encrypted => ", not relayed: encrypted",
         Refusal::Gateway => ", not relayed: sent by another hotspot or a repeater",
-        Refusal::NotVoice => ", not relayed: not a voice stream",
+        Refusal::Can => ", not relayed: another channel access number",
+        Refusal::Unknown => ", not relayed: unknown kind of stream",
         Refusal::NoType => ", not relayed: no valid type or nothing in it",
         Refusal::TooLong => ", not relayed: longer than 180 s",
     }

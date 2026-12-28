@@ -13,6 +13,7 @@ Small letters in callsigns, `module` and `suffix` become capitals.
 | `radio.frequency_mhz` | `441.150` | 70 to 6000. Your Pluto has to tune there. Transmitting allows only the ten channels below |
 | `radio.gain_db` | automatic | Receive gain in dB, -10 to 73. The Pluto does not reach both ends on every frequency |
 | `radio.ppm` | `0.0` | How far the Pluto tunes low, -200 to 200. A wrong value also moves your transmission off the channel. [How to find it](troubleshooting.md#the-frequency-is-a-little-off) |
+| `radio.can` | any | Relay and echo only transmissions with this channel access number, 0 to 15. Others are shown, and still keep the channel busy |
 | `transmit.enabled` | `false` | Allows transmitting; `--transmit` is needed too |
 | `transmit.gain_db` | `-30.0` | -89.75 to -20 |
 | `transmit.can` | `0` | Channel access number of what is transmitted, 0 to 15 |
@@ -24,6 +25,7 @@ Small letters in callsigns, `module` and `suffix` become capitals.
 | `reflector.suffix` | `"H"` | One letter or digit in the ninth place of your callsign on the link, or `""` |
 | `reflector.listen_only` | `false` | Relay nothing from the radio. Needs a callsign of 3 to 9 letters and digits |
 | `reflector.relay_from` | your callsign | Callsigns to relay and to echo, with any suffix or country prefix |
+| `reflector.legacy_destination` | `false` | Address streams to the reflector's module, whatever the radio was set to. For reflectors that run urfd, or mrefd before version 1.0: they pass on nothing else. Needs `reflector.name`. `ECHO` and `PARROT` still work |
 | `reflector.buffer_ms` | `200` | Delay that evens out the network, 0 to 2000 |
 | `web` | no section | Without it there is no status page |
 | `web.listen` | `"127.0.0.1:8017"` | IP address and port, not a name |

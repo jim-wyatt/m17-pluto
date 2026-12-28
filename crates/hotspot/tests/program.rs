@@ -175,14 +175,14 @@ fn the_example_passes_with_only_a_callsign_filled_in() {
 fn check_says_what_the_settings_mean() {
     let path = config(
         "full",
-        "callsign = \"W1AW\"\n[transmit]\nenabled = true\n\
+        "callsign = \"W1AW\"\n[radio]\ncan = 5\n[transmit]\nenabled = true\n\
          [reflector]\nhost = \"127.0.0.1\"\nmodule = \"C\"\nrelay_from = [\"W1AW\", \"N0CALL\"]\n\
          [web]\nlisten = \"0.0.0.0:8017\"\npassword = \"correct horse\"\n",
     );
     let (ok, said, error) = hotspot(&[&path, "--check"]);
     assert!(ok, "{error}");
     for line in [
-        "reflector: 127.0.0.1:17000 module C, relaying W1AW, N0CALL",
+        "reflector: 127.0.0.1:17000 module C, relaying W1AW, N0CALL on CAN 5 only",
         "web page: http://THIS-COMPUTER:8017/, on every address it has",
         "transmitter: off, add --transmit to switch it on",
     ] {

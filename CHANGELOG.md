@@ -51,6 +51,15 @@ not been tried with a real handheld, and has transmitted only through a cable.
   on for ever. The status page says when relaying stops in the middle.
 - A transmission from the reflector whose source is not a callsign does not go on the
   air.
+- Streams that carry only data are passed from the radio to the reflector, unchanged and
+  under the same rules as voice. When the end of a stream with data is not received,
+  its last received frame becomes the last one. It used to be followed by a frame of
+  silence for voice, which is no data that anybody sent.
+- `radio.can` relays and echoes only one channel access number.
+- `reflector.legacy_destination` is for reflectors that run urfd, or mrefd before
+  version 1.0. They pass on only what is addressed to them.
+- The log no longer promises an echo of a transmission with data, which never came.
+- The status page no longer shows less load for the whole system than for the hotspot.
 - When the hotspot starts to hear a transmission in the middle, it knows who is talking
   after six frames (0.24 s). It took up to eleven.
 - When the USB link is lost during a transmission, the Pluto switches its transmitter

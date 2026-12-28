@@ -17,12 +17,12 @@ use m17_net::{
 };
 use m17_phy::{Complex32, IQ_RATE, rx, tx};
 use m17_radio::file::{Format, write_cs16};
-use m17_sys::{Lsf, TYPE_META_CALLSIGNS, TYPE_META_POSITION, TYPE_VOICE_STREAM};
+use m17_sys::{Lsf, TYPE_META_CALLSIGNS, TYPE_META_POSITION, TYPE_VOICE_STREAM as VOICE};
 use std::{
     net::UdpSocket,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -51,6 +51,11 @@ impl Server {
     }
 
     fn with(modules: &'static str) -> Self {
+        let new = move || Reflector::new("M17-TST", modules, Instant::now()).unwrap();
+        Self::run(new)
+    }
+
+    fn run(new: impl FnOnce() -> Reflector + Send + 'static) -> Self {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         let port = socket.local_addr().unwrap().port();
         socket
@@ -60,7 +65,7 @@ impl Server {
         let thread = thread::spawn({
             let stop = stop.clone();
             move || {
-                let mut r = Reflector::new("M17-TST", modules, Instant::now()).unwrap();
+                let mut r = new();
                 let mut buffer = [0; 2048];
                 while !stop.load(Relaxed) {
                     if let Ok((n, from)) = socket.recv_from(&mut buffer) {
@@ -150,9 +155,20 @@ fn hotspot_hears(
     relay_from: &str,
     antenna: &Antenna,
 ) -> (Steps, Vec<String>, Vec<Report>) {
+    hotspot_with("", source, port, relay_from, antenna)
+}
+
+/// With more settings of the reflector.
+fn hotspot_with(
+    settings: &str,
+    source: Source,
+    port: u16,
+    relay_from: &str,
+    antenna: &Antenna,
+) -> (Steps, Vec<String>, Vec<Report>) {
     let config = Config::parse(&format!(
         "callsign = \"W1AW\"\n[reflector]\nhost = \"127.0.0.1\"\nport = {port}\n\
-         module = \"A\"\nrelay_from = [{relay_from}]\n[transmit]\nenabled = true\n"
+         module = \"A\"\nrelay_from = [{relay_from}]\n{settings}\n[transmit]\nenabled = true\n"
     ))
     .unwrap();
     let permit = Permit::new(&config, true).unwrap();
@@ -228,7 +244,7 @@ fn radio_to_reflector_and_back() {
     assert_eq!(got, expected);
     assert_eq!(heard[0].lsf.src(), "N0CALL");
 
-    let lsf = Lsf::new("N0CALL", "@ALL", TYPE_VOICE_STREAM).unwrap();
+    let lsf = Lsf::new("N0CALL", "@ALL", VOICE).unwrap();
     for n in 0..10 {
         let last = if n == 9 { LAST_FRAME } else { 0 };
         other
@@ -405,8 +421,8 @@ fn a_packet_to_echo_goes_nowhere() {
     let source = recording(&iq, "packet-to-echo");
     let (_, log, _) = hotspot_hears(source, server.port, "\"W1AW\"", &antenna);
     for line in [
-        "RF: W1AW -> ECHO, no echo: only for voice",
-        "RF: packet, 4 bytes, a text message, no echo: only for voice",
+        "RF: W1AW -> ECHO, no echo: only for plain voice",
+        "RF: packet, 4 bytes, a text message, no echo: only for plain voice",
     ] {
         assert!(log.iter().any(|l| l == line), "{log:#?}");
     }
@@ -457,18 +473,66 @@ fn a_callsign_that_is_not_listed_stays_local() {
 fn recording(iq: &[Complex32], name: &str) -> Source {
     let mut file = Vec::new();
     write_cs16(&mut file, iq).unwrap();
-    let path = std::env::temp_dir().join(format!("m17-{name}-{}.cs16", std::process::id()));
+    // Tests that run at the same time may use the same name.
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let id = (std::process::id(), COUNT.fetch_add(1, Relaxed));
+    let path = std::env::temp_dir().join(format!("m17-{name}-{}-{}.cs16", id.0, id.1));
     std::fs::write(&path, file).unwrap();
     let source = Source::recording(path.to_str().unwrap(), Format::Cs16, IQ_RATE as u32, 0.0);
     std::fs::remove_file(&path).unwrap();
     source.unwrap()
 }
 
-/// Six frames of voice from W1AW with each of these in META, and the type that says
-/// what it is.
-fn voice_with(to: &str, metas: &[(u16, &[u8])]) -> Vec<Complex32> {
+/// What another client gets, and the log, when the radio hears `kind` for a second.
+fn relayed(server: &Server, settings: &str, kind: u16) -> (Vec<StreamPacket>, Vec<String>) {
+    let mut other = other_client(server.port);
+    let source = recording(&frames_with("@ALL", &[(kind, b""), (kind, b"")]), "kind");
+    let antenna = Antenna::default();
+    let (_, log, _) = hotspot_with(settings, source, server.port, "\"W1AW\"", &antenna);
+    // None of it is sent back.
+    assert!(antenna.0.lock().unwrap().is_empty());
+    let mut heard = Vec::new();
+    while let Some(event) = other.next(Duration::from_millis(100)) {
+        heard.extend(match event {
+            Event::Frame(p) => Some(p),
+            _ => None,
+        });
+    }
+    (heard, log)
+}
+
+#[test]
+fn data_goes_to_the_reflector_unchanged() {
+    // Without the bit for voice.
+    let (heard, log) = relayed(&Server::start(), "", VOICE ^ 0b110);
+    let line = "RF: W1AW -> @ALL, data, relaying";
+    assert!(log.iter().any(|l| l == line), "{log:#?}");
+    let got: Vec<_> = heard.iter().map(|p| (p.frame_number, p.payload)).collect();
+    let last = |n| if n == 11 { LAST_FRAME } else { 0 };
+    let expected: Vec<_> = (0..12).map(|n| (n | last(n), [n as u8; 16])).collect();
+    assert_eq!(got, expected);
+    assert!(heard.iter().all(|p| p.lsf.type_field() == 0b011));
+}
+
+/// One from before mrefd 1.0 passes nothing on that is not addressed to it.
+#[test]
+fn an_older_reflector_wants_its_own_name() {
+    let old = || {
+        let new = Reflector::new("M17-TST", "ABC", Instant::now()).unwrap();
+        new.legacy()
+    };
+    let (heard, _) = relayed(&Server::run(old), "", VOICE);
+    assert_eq!(heard, []);
+    let settings = "name = \"M17-TST\"\nlegacy_destination = true";
+    let (heard, _) = relayed(&Server::run(old), settings, VOICE);
+    assert_eq!(heard.len(), 12);
+    assert!(heard.iter().all(|p| p.lsf.dst() == "N0CALL"));
+}
+
+/// Six frames from W1AW with each of these types and META.
+fn frames_with(to: &str, metas: &[(u16, &[u8])]) -> Vec<Complex32> {
     let with = |(kind, meta): &(u16, &[u8])| {
-        let lsf = Lsf::new("W1AW", to, TYPE_VOICE_STREAM | kind).unwrap();
+        let lsf = Lsf::new("W1AW", to, *kind).unwrap();
         let mut lsd: [u8; 28] = lsf.0[..28].try_into().unwrap();
         lsd[14..14 + meta.len()].copy_from_slice(meta);
         Lsf::from_lsd(&lsd)
@@ -514,12 +578,12 @@ fn text_and_position_get_to_the_page() {
     // What six frames bring is known after them, and goes out with the next six. So
     // radios repeat it.
     let metas: [(u16, &[u8]); 4] = [
-        (3 << 7, b"\x31CQ CQ from W1"),
-        (3 << 7 | TYPE_META_POSITION, place),
-        (3 << 7, b"\x32AW           "),
-        (3 << 7, b"\x31CQ CQ from W1"),
+        (VOICE | 3 << 7, b"\x31CQ CQ from W1"),
+        (VOICE | 3 << 7 | TYPE_META_POSITION, place),
+        (VOICE | 3 << 7, b"\x32AW           "),
+        (VOICE | 3 << 7, b"\x31CQ CQ from W1"),
     ];
-    let source = recording(&voice_with("@ALL", &metas), "text-and-position");
+    let source = recording(&frames_with("@ALL", &metas), "text-and-position");
     let port = server.port;
     let program =
         thread::spawn(move || hotspot_hears(source, port, "\"W1AW\"", &Antenna::default()));
@@ -554,11 +618,11 @@ fn another_hotspot_stays_off_the_reflector() {
     let server = Server::start();
     let mut other = other_client(server.port);
     let metas: [(u16, &[u8]); 3] = [
-        (0, b""),
-        (TYPE_META_CALLSIGNS, &[0, 0, 0, 0, 0, 1]),
-        (0, b""),
+        (VOICE, b""),
+        (VOICE | TYPE_META_CALLSIGNS, &[0, 0, 0, 0, 0, 1]),
+        (VOICE, b""),
     ];
-    let source = recording(&voice_with("@ALL", &metas), "another-hotspot");
+    let source = recording(&frames_with("@ALL", &metas), "another-hotspot");
     let antenna = Antenna::default();
     let (_, log, reports) = hotspot_hears(source, server.port, "\"W1AW\"", &antenna);
     let why = "stopped relaying: sent by another hotspot or a repeater";
@@ -578,7 +642,7 @@ fn another_hotspot_stays_off_the_reflector() {
 
 /// 15 frames addressed to ECHO, and what is in them.
 fn echo_request(src: &str) -> (Vec<Complex32>, Vec<[u8; 16]>) {
-    let lsf = Lsf::new(src, "ECHO", TYPE_VOICE_STREAM).unwrap();
+    let lsf = Lsf::new(src, "ECHO", VOICE).unwrap();
     let over: Vec<[u8; 16]> = (0..15).map(|n| [n; 16]).collect();
     let mut iq = vec![Complex32::default(); 40_000];
     let mut modulator = tx::Modulator::default();
@@ -628,23 +692,37 @@ fn our_own_signal_is_not_relayed() {
 /// comes back.
 #[test]
 fn no_echo_for_others() {
-    let config = Config::parse("callsign = \"W1AW\"\n[transmit]\nenabled = true\n").unwrap();
-    let antenna = Antenna::default();
-    let permit = Permit::new(&config, true).unwrap();
-    let mut log = Vec::new();
-    run(
-        &config,
-        recording(&echo_request("N0CALL").0, "others"),
-        Some(Transmitter::new(&permit, Box::new(antenna.clone()))),
-        &mut Steps::default(),
-        &mut |t| log.push(t),
-        &Reporter::none(),
-        &AtomicBool::new(false),
-    )
-    .unwrap();
-    assert!(antenna.0.lock().unwrap().is_empty());
-    let want = "RF: N0CALL -> ECHO, no echo: only for your own callsign";
-    assert!(log.iter().any(|l| l == want), "{log:?}");
+    let only_can_0 = "[radio]\ncan = 0\n[transmit]\nenabled = true";
+    let echo = |iq: &[Complex32], want: &str| {
+        let config = Config::parse(&format!("callsign = \"W1AW\"\n{only_can_0}\n")).unwrap();
+        let antenna = Antenna::default();
+        let permit = Permit::new(&config, true).unwrap();
+        let mut log = Vec::new();
+        run(
+            &config,
+            recording(iq, "others"),
+            Some(Transmitter::new(&permit, Box::new(antenna.clone()))),
+            &mut Steps::default(),
+            &mut |t| log.push(t),
+            &Reporter::none(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(antenna.0.lock().unwrap().is_empty());
+        assert!(log.iter().any(|l| l == want), "{log:?}");
+    };
+    echo(
+        &echo_request("N0CALL").0,
+        "RF: N0CALL -> ECHO, no echo: only for your own callsign",
+    );
+    echo(
+        &frames_with("ECHO", &[(VOICE | 3 << 7, b"")]),
+        "RF: W1AW -> ECHO, CAN 3, no echo: another channel access number",
+    );
+    echo(
+        &frames_with("ECHO", &[(VOICE | 0b10, b"")]),
+        "RF: W1AW -> ECHO, voice and data, no echo: only for plain voice",
+    );
 }
 
 /// No reflector: record an over addressed to ECHO and send it back.
@@ -750,7 +828,7 @@ fn from_reflector(lengths: &[u16], stall_at: u32) -> Vec<Vec<u8>> {
     while Instant::now() < wait {
         other.next(Duration::from_millis(20));
     }
-    let lsf = Lsf::new("N0CALL", "@ALL", TYPE_VOICE_STREAM).unwrap();
+    let lsf = Lsf::new("N0CALL", "@ALL", VOICE).unwrap();
     let (mut n, mut due) = (0, Instant::now());
     for (id, length) in (1..).zip(lengths) {
         for i in 0..*length {

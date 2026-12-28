@@ -190,11 +190,10 @@ fuzz_target!(|ops: Vec<Op>| {
             };
             assert_eq!(StreamPacket::parse(&packet.to_bytes()), Some(packet));
             assert!(packet.lsf.src().contains("W1AW"), "relayed somebody else");
-            assert_eq!(
-                packet.lsf.type_field() & 0b11101,
-                0b101,
-                "encrypted or no voice"
-            );
+            // A stream in the open, with voice, data or both.
+            let kind = packet.lsf.type_field();
+            assert_eq!(kind & 0b11001, 1, "encrypted or no stream");
+            assert_ne!(kind & 0b110, 0, "nothing known in it");
             if stream_id.replace(packet.stream_id) != Some(packet.stream_id) {
                 sent = 0;
             }

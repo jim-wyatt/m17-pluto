@@ -50,9 +50,9 @@ fn sent(actions: &[Action]) -> Vec<u16> {
 }
 
 #[test]
-fn relays_only_listed_callsigns_with_plain_voice() {
+fn relays_only_listed_callsigns_in_the_open() {
     let verdict = |src: &str, kind| {
-        let out = relay(&[Event::Lsf(lsf(src, kind)), heard(0, true)]);
+        let out = relay(&[Event::Lsf(lsf(src, kind)), heard(LAST_FRAME, true)]);
         let Action::Start(_, verdict) = out[0] else {
             panic!("{out:?}")
         };
@@ -86,12 +86,129 @@ fn relays_only_listed_callsigns_with_plain_voice() {
         let kind = TYPE_VOICE_STREAM | encryption << 3;
         assert_eq!(verdict("W1AW", kind), Err(Refusal::Encrypted));
     }
-    for kind in [0x0001, 0x0003] {
-        assert_eq!(verdict("W1AW", kind), Err(Refusal::NotVoice), "{kind:04x}");
-    }
+    // Data alone, and the reserved kind.
+    assert_eq!(verdict("W1AW", 0x0003), Ok(()));
+    assert_eq!(verdict("W1AW", 0x0003 | 1 << 3), Err(Refusal::Encrypted));
+    assert_eq!(verdict("W1AW", 0x0001), Err(Refusal::Unknown));
     // What only hotspots and repeaters send, whoever it is.
     for src in ["W1AW", "N0CALL"] {
         assert_eq!(verdict(src, 0x0005 | 2 << 5), Err(Refusal::Gateway));
+    }
+}
+
+#[test]
+fn another_channel_access_number_can_stay_local() {
+    let verdict = |only, can: u16, kind| {
+        let mut relay = Relay::new(&["W1AW".into()], 6).only_can(only);
+        let mut out = Vec::new();
+        relay.process(&Event::Lsf(lsf("W1AW", kind | can << 7)), &mut out);
+        let [Action::Start(_, verdict)] = out[..] else {
+            panic!("{out:?}")
+        };
+        verdict
+    };
+    for can in 0..16 {
+        for kind in [TYPE_VOICE_STREAM, 0] {
+            assert_eq!(verdict(None, can, kind), Ok(()));
+            assert_eq!(verdict(Some(can as u8), can, kind), Ok(()));
+            let other = Some((can as u8 + 1) % 16);
+            assert_eq!(verdict(other, can, kind), Err(Refusal::Can));
+        }
+    }
+}
+
+/// M17_spec 2.2.0, "Lost Frames": "A receiver shall not present a substitute frame as a
+/// received frame (e.g. to a relay, recorder or data consumer)".
+#[test]
+fn nothing_is_made_up_in_a_stream_with_data() {
+    for kind in [0x0003, 0x0007] {
+        let over = |events: &[Event]| {
+            let start = Event::Lsf(lsf("W1AW", kind));
+            let end = Event::End { timed_out: true };
+            let out = relay(&[&[start], events, &[end]].concat());
+            let got = |a: &Action| match a {
+                Action::Send(p) => Some((p.frame_number, p.payload[0])),
+                _ => None,
+            };
+            out.iter().filter_map(got).collect::<Vec<_>>()
+        };
+        // Whole.
+        let whole = over(&[heard(0, true), heard(1, true), heard(2 | LAST_FRAME, true)]);
+        assert_eq!(whole, [(0, 0), (1, 1), (2 | LAST_FRAME, 2)]);
+        // With a gap, and without an end: the last one that came is the last one.
+        let gap = over(&[
+            heard(0, true),
+            heard(1, false),
+            heard(2, true),
+            heard(3, false),
+        ]);
+        assert_eq!(gap, [(0, 0), (2 | LAST_FRAME, 2)]);
+        assert_eq!(over(&[heard(0, true)]), [(LAST_FRAME, 0)]);
+        assert_eq!(over(&[heard(0, false)]), []);
+    }
+    // Too long, and in the middle of another.
+    let mut events = vec![Event::Lsf(lsf("W1AW", 0x0003))];
+    events.extend((0..MAX_FRAMES as u16 + 5).map(|n| heard(n, true)));
+    let numbers = sent(&relay(&events));
+    assert_eq!(numbers.len(), MAX_FRAMES as usize);
+    assert_eq!(
+        numbers.last(),
+        Some(&((MAX_FRAMES as u16 - 1) | LAST_FRAME))
+    );
+    let other = Event::Lsf(lsf("W1AW", TYPE_VOICE_STREAM));
+    let events = [
+        Event::Lsf(lsf("W1AW", 3)),
+        heard(0, true),
+        heard(1, true),
+        other,
+    ];
+    assert_eq!(sent(&relay(&events)), [0, 1 | LAST_FRAME]);
+}
+
+#[test]
+fn streams_can_be_addressed_to_the_reflector() {
+    let to = |name: &str, module: char, dst: &str, kind: u16, events: &[Event]| {
+        let config = Config::parse(&format!(
+            "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"{module}\"\n\
+             name = \"{name}\"\nlegacy_destination = true"
+        ))
+        .unwrap();
+        let destination = config.reflector.unwrap().destination();
+        let mut relay = Relay::new(&["W1AW".into()], 6).to(destination);
+        let mut out = Vec::new();
+        let start = Lsf::new("W1AW", dst, kind).unwrap();
+        for event in [&[Event::Lsf(start)], events].concat() {
+            relay.process(&event, &mut out);
+        }
+        // What the page and the log say stays as it was sent.
+        assert_eq!(out[0], Action::Start(start, Ok(())));
+        let sent = out.iter().filter_map(|a| match a {
+            Action::Send(p) => Some(p.lsf),
+            _ => None,
+        });
+        let sent: Vec<_> = sent.collect();
+        assert!(
+            sent.iter()
+                .all(|l| l.crc_ok() && l.0[6..28] == start.0[6..28])
+        );
+        sent.iter().map(Lsf::dst).collect::<Vec<_>>()
+    };
+    // Not by itself: a name is also for what goes on the air.
+    let name = "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"C\"\nname = \"M17-ABC\"";
+    let reflector = Config::parse(name).unwrap().reflector.unwrap();
+    assert_eq!(reflector.destination(), None);
+    let end = Event::End { timed_out: true };
+    let over = [heard(0, true), end];
+    let voice = TYPE_VOICE_STREAM;
+    // The second is the end that was made up.
+    assert_eq!(to("M17-ABC", 'C', "@ALL", voice, &over), ["M17-ABC C"; 2]);
+    assert_eq!(
+        to("m17-abc a", 'C', "N0CALL", voice, &over),
+        ["M17-ABC C"; 2]
+    );
+    assert_eq!(to("URFABC", 'Z', "@ALL", 3, &over), ["URFABC  Z"]);
+    for name in ["ECHO", "PARROT", "#PARROT"] {
+        assert_eq!(to("M17-ABC", 'C', name, voice, &over), [name; 2]);
     }
 }
 
@@ -589,6 +706,15 @@ fn mistakes_are_explained_in_plain_words() {
             "[reflector]\nmodule = \"A\"",
             "line 2: reflector.host is missing",
         ),
+        ("[radio]\ncan = 16", "radio.can must be 0 to 15"),
+        (
+            &format!("{reflector} \"A\"\nlegacy_destination = true"),
+            "reflector.legacy_destination needs reflector.name, such as \"M17-ABC A\"",
+        ),
+        (
+            &format!("{reflector} \"A\"\nname = \"M17-ABCDE\"\nlegacy_destination = true"),
+            "reflector.legacy_destination needs reflector.name, such as \"M17-ABC A\"",
+        ),
         (
             "[radio]\nuri = 5",
             "line 3: radio.uri must be text in quotes",
@@ -698,7 +824,7 @@ fn a_lost_last_frame_is_made_up_for() {
         assert_eq!(sent(&out).last(), Some(&0));
     }
     // Somebody else comes in without an end.
-    let other = Event::Lsf(lsf("W1AW", 0x0007));
+    let other = Event::Lsf(lsf("W1AW", TYPE_VOICE_STREAM | 1 << 7));
     let out = relay(&[start.clone(), heard(0, true), other, heard(0, true)]);
     let ids: Vec<_> = out
         .iter()

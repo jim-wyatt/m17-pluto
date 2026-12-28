@@ -105,9 +105,22 @@ time of the next try.
 
 Only your own callsign is relayed unless `relay_from` lists others.
 
-### `..., not relayed: encrypted` or `not a voice stream`
+### `..., not relayed: encrypted` or `unknown kind of stream`
 
-The hotspot relays unencrypted voice only.
+The hotspot relays voice and data that are not encrypted. The other message is for a
+kind of stream that the M17 specification does not define yet.
+
+### `..., not relayed: another channel access number`
+
+`radio.can` is set, and the radio uses another number. The line says which one, unless
+it is 0. Set the same number in both, or leave `radio.can` out.
+
+### The log says `relaying`, but nobody on the reflector hears it
+
+- The reflector may be an older one, that is urfd, or mrefd before version 1.0. Those
+  pass on only what is addressed to them. Set `legacy_destination = true` and `name` in
+  the `[reflector]` section. Packets do not get through such a reflector at all.
+- Data without voice is passed on, but others need a program or a radio that shows it.
 
 ### `..., not relayed: sent by another hotspot or a repeater`
 

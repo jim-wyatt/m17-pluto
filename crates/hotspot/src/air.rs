@@ -7,9 +7,7 @@
 use crate::playout::{FRAME_PERIOD, Step};
 use m17_net::packet::LAST_FRAME;
 use m17_phy::rx::Event;
-use m17_sys::{
-    Error, Frame, Lsf, TYPE_DATA, TYPE_ENCRYPTION, TYPE_META_CALLSIGNS, TYPE_VOICE_STREAM,
-};
+use m17_sys::{Error, Frame, Lsf, TYPE_ENCRYPTION, TYPE_META_CALLSIGNS, TYPE_VOICE_STREAM};
 use std::time::{Duration, Instant};
 
 /// Codec2 3200 silence, twice. An encoder fed with zeros settles on it: `c2enc
@@ -405,7 +403,7 @@ fn unfit(lsf: &Lsf) -> Option<&'static str> {
     if kind & TYPE_ENCRYPTION != 0 {
         // Amateur stations may not send messages encoded to hide their meaning.
         Some("encrypted")
-    } else if kind & (TYPE_VOICE_STREAM | TYPE_DATA) != TYPE_VOICE_STREAM {
+    } else if !lsf.is_plain_voice() {
         // Voice with data would need silence for one half of a lost frame, and
         // there is nothing to put in the other.
         Some("not a plain voice stream")

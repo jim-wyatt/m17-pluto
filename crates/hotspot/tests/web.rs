@@ -658,6 +658,12 @@ fn load_from_proc() {
     assert_eq!((before.total, before.idle, before.own), (100, 80, 10));
     let now = load::ticks("cpu  60 0 20 100 20 0 0 0 5 0\n", &own(38, 12)).unwrap();
     assert_eq!(load::percent(before, now), Some((40.0, 60.0)));
+    // The kernel's figure for everything is the coarser one.
+    let rough = load::Ticks {
+        idle: now.idle + 30,
+        ..now
+    };
+    assert_eq!(load::percent(before, rough), Some((40.0, 40.0)));
     assert_eq!(load::percent(now, before), None);
     assert_eq!(load::percent(now, now), None);
     for (system, own) in [

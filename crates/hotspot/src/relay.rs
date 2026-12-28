@@ -3,7 +3,7 @@
 use crate::air::SILENCE;
 use m17_net::packet::{LAST_FRAME, PacketDatagram, StreamPacket, is_signature};
 use m17_phy::rx::Event;
-use m17_sys::{Lsf, TYPE_ENCRYPTION, TYPE_META, TYPE_STREAM, TYPE_VOICE_STREAM};
+use m17_sys::{Lsf, TYPE_DATA, TYPE_ENCRYPTION, TYPE_META, TYPE_STREAM, TYPE_VOICE};
 
 /// 180 s. A transmitter stuck on must not hold the reflector for ever.
 pub const MAX_FRAMES: u32 = 180 * 25;
@@ -19,8 +19,10 @@ pub enum Refusal {
     /// Sent by another hotspot or a repeater. Passing it on would bring back what came
     /// from a reflector, and two hotspots on one channel would do so for ever.
     Gateway,
-    /// A stream of data without voice.
-    NotVoice,
+    /// For another channel access number than the one in the configuration.
+    Can,
+    /// A stream of the kind that is reserved.
+    Unknown,
     /// A packet without contents, or with a type that is none.
     NoType,
     TooLong,
@@ -53,12 +55,18 @@ pub struct Totals {
 
 pub struct Relay {
     allowed: Vec<String>,
+    can: Option<u8>,
+    /// Where streams go instead of where they were sent to.
+    destination: Option<[u8; 6]>,
     /// Of the current transmission, once known.
     lsf: Option<Lsf>,
     relaying: bool,
     stream_id: u16,
     /// Frames went out under this ID, but not yet the last one.
     open: bool,
+    /// The latest frame with data in it, which waits for the next one: nothing can be
+    /// made up in place of data, so if there is no next one, this becomes the last.
+    held: Option<StreamPacket>,
     /// Number of the next frame, once one has been received.
     number: Option<u16>,
     totals: Totals,
@@ -71,13 +79,30 @@ impl Relay {
     pub fn new(allowed: &[String], first_id: u16) -> Self {
         Relay {
             allowed: allowed.iter().map(|c| base(c).to_uppercase()).collect(),
+            can: None,
+            destination: None,
             lsf: None,
             relaying: false,
             stream_id: first_id,
             open: false,
+            held: None,
             number: None,
             totals: Totals::default(),
             packet: false,
+        }
+    }
+
+    /// Relays only what has this channel access number. Everything if `None`.
+    pub fn only_can(self, can: Option<u8>) -> Self {
+        Relay { can, ..self }
+    }
+
+    /// Streams go to this address, but for those that ask for an answer of their own:
+    /// see `addressed`.
+    pub fn to(self, destination: Option<[u8; 6]>) -> Self {
+        Relay {
+            destination,
+            ..self
         }
     }
 
@@ -113,12 +138,18 @@ impl Relay {
                     number
                 };
                 let last = cut || frame.frame_number == number | LAST_FRAME;
-                out.push(Action::Send(StreamPacket {
+                let packet = StreamPacket {
                     stream_id: self.stream_id,
-                    lsf,
+                    lsf: self.addressed(lsf),
                     frame_number: number | if last { LAST_FRAME } else { 0 },
                     payload: frame.payload,
-                }));
+                };
+                out.extend(self.held.take().map(Action::Send));
+                if lsf.type_field() & TYPE_DATA == 0 || last {
+                    out.push(Action::Send(packet));
+                } else {
+                    self.held = Some(packet);
+                }
                 self.open = !last;
                 // The reflector has closed this stream ID.
                 self.relaying = !last;
@@ -195,12 +226,14 @@ impl Relay {
     /// The last frame was not received. Without one the reflector would refuse
     /// everybody for 1.6 s, us included, so carry the flag in one more.
     fn close(&mut self, out: &mut Vec<Action>) {
-        if std::mem::take(&mut self.open)
-            && let (Some(lsf), Some(number)) = (self.lsf, self.number)
-        {
+        let open = std::mem::take(&mut self.open);
+        if let Some(mut packet) = self.held.take() {
+            packet.frame_number |= LAST_FRAME;
+            out.push(Action::Send(packet));
+        } else if open && let (Some(lsf), Some(number)) = (self.lsf, self.number) {
             out.push(Action::Send(StreamPacket {
                 stream_id: self.stream_id,
-                lsf,
+                lsf: self.addressed(lsf),
                 frame_number: number | LAST_FRAME,
                 payload: SILENCE,
             }));
@@ -209,18 +242,30 @@ impl Relay {
 
     fn verdict(&self, lsf: &Lsf) -> Result<(), Refusal> {
         let kind = lsf.type_field();
-        // Voice with data will do. The spec does not allow the reserved bits 12-15
-        // to be a reason to discard it.
-        if !is_packet(lsf) && kind & TYPE_VOICE_STREAM != TYPE_VOICE_STREAM {
-            Err(Refusal::NotVoice)
+        // The spec does not allow the reserved bits 12-15 to be a reason to discard it.
+        if !is_packet(lsf) && kind & (TYPE_VOICE | TYPE_DATA) == 0 {
+            Err(Refusal::Unknown)
         } else if kind & TYPE_ENCRYPTION != 0 {
             Err(Refusal::Encrypted)
         } else if lsf.from_gateway() {
             Err(Refusal::Gateway)
+        } else if self.can.is_some_and(|can| can != lsf.can()) {
+            Err(Refusal::Can)
         } else if !self.allowed.iter().any(|c| c == base(&lsf.src())) {
             Err(Refusal::Callsign)
         } else {
             Ok(())
+        }
+    }
+
+    /// Reflectors before mrefd 1.0 want their own name there. Their parrot and our own
+    /// echo go by name.
+    fn addressed(&self, lsf: Lsf) -> Lsf {
+        match self.destination {
+            Some(to) if !["ECHO", "PARROT", "#PARROT"].contains(&lsf.dst().as_str()) => {
+                lsf.with_dst(&to)
+            }
+            _ => lsf,
         }
     }
 }

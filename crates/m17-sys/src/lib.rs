@@ -29,6 +29,8 @@ pub const LSF_BYTES: usize = 30;
 pub const TYPE_VOICE_STREAM: u16 = (ffi::M17_TYPE_STREAM | ffi::M17_TYPE_VOICE) as u16;
 /// In the TYPE field: a stream, not a packet.
 pub const TYPE_STREAM: u16 = ffi::M17_TYPE_STREAM as u16;
+/// Voice, alone or next to data.
+pub const TYPE_VOICE: u16 = ffi::M17_TYPE_VOICE as u16;
 /// Data, alone or next to voice.
 pub const TYPE_DATA: u16 = ffi::M17_TYPE_DATA as u16;
 /// None of these bits is set without encryption.
@@ -102,6 +104,14 @@ impl Lsf {
         b[..LSF_BYTES - 2].copy_from_slice(lsd);
         b[LSF_BYTES - 2..].copy_from_slice(&crc(lsd).to_be_bytes());
         Lsf(b)
+    }
+
+    /// The same for somebody else.
+    pub fn with_dst(&self, dst: &[u8; 6]) -> Self {
+        let mut lsd = [0; LSF_BYTES - 2];
+        lsd.copy_from_slice(&self.0[..LSF_BYTES - 2]);
+        lsd[..6].copy_from_slice(dst);
+        Self::from_lsd(&lsd)
     }
 
     pub fn crc_ok(&self) -> bool {
