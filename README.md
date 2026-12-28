@@ -451,6 +451,8 @@ Limits:
   a dummy load, attenuators and a handheld.
 - [docs/features.md](docs/features.md): every feature of M17, and what the hotspot
   does with it.
+- [docs/conformance.md](docs/conformance.md): how it does with the M17 Project's test
+  vectors.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, testing and sending a change.
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 - [firmware/rt950pro](firmware/rt950pro/README.md): optional M17 firmware for the

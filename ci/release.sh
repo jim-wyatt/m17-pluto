@@ -164,7 +164,8 @@ END
 # own archives lack them, and the licences ask for them. It builds without the
 # internet. The test radio's firmware is not part of the hotspot.
 source=$name-source
-git archive --prefix="$source/" HEAD ':!firmware/rt950pro/OpenRTX' | tar -C "$work" -xf -
+git archive --prefix="$source/" HEAD ':!firmware/rt950pro/OpenRTX' \
+    ':!crates/m17-radio/tests/data/m17-conformance' | tar -C "$work" -xf -
 for part in crates/m17-sys/libm17 crates/iio/libiio; do
     git -C "$part" archive --prefix="$source/$part/" HEAD | tar -C "$work" -xf -
 done

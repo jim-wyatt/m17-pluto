@@ -18,7 +18,7 @@ which also lets it take in Apache-2.0 code.
 
 The licence texts of the submodules are in `crates/m17-sys/libm17/LICENSE`, and
 in `crates/iio/libiio/COPYING.txt` and `COPYING_MIT.txt`. A copy of the programs
-must come with its source, including both submodules and the Rust crates.
+must come with its source, including these two submodules and the Rust crates.
 `ci/release.sh` packs all of it into one source archive.
 
 The C library of the system is linked dynamically and is not part of this project.
@@ -54,6 +54,13 @@ Used only while building (bindings, compilers and macros):
 | libloading | ISC |
 | unicode-ident | (MIT or Apache-2.0) and Unicode-3.0 |
 
+Used only for the tests, in addition:
+
+| Crates | Licence |
+|---|---|
+| itoa, serde_json | MIT or Apache-2.0 |
+| zmij | MIT |
+
 Used only for fuzzing (`fuzz/Cargo.lock`), in addition:
 
 | Crates | Licence |
@@ -75,6 +82,11 @@ Used only for fuzzing (`fuzz/Cargo.lock`), in addition:
 `tests/unit/assets/M17_test_baseband.raw` from
 [OpenRTX](https://github.com/OpenRTX/OpenRTX) at commit `081eb87`, copyright the
 OpenRTX contributors, GPL-3.0-or-later.
+
+`crates/m17-radio/tests/data/m17-conformance` is a submodule: the
+[test vectors](https://github.com/M17-Project/m17-conformance) of the M17 Project. We
+use only its `vectors`, which are CC0-1.0. Its programs are MIT, or have the licences
+that they name, and are not used.
 
 The other recordings, and the reflector capture, were made for this project by
 running other people's programs. How each was made is recorded beside it:

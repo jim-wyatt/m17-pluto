@@ -398,7 +398,10 @@ impl Receiver {
         let Some((count, chunk)) = frame.lich.filter(|_| synced) else {
             return;
         };
-        if count == 0 {
+        // The link data may change there. Until there is any, six chunks in a row do,
+        // from wherever they start, and the CRC notices if it changed among them.
+        let known = self.lsf.is_some();
+        if count == 0 && known {
             self.lich = [None; 6];
         }
         self.lich[usize::from(count)] = Some(chunk);
@@ -412,8 +415,10 @@ impl Receiver {
             {
                 *dst = *src;
             }
-            self.lich = [None; 6];
             let lsf = Lsf(bytes);
+            if known || lsf.crc_ok() {
+                self.lich = [None; 6];
+            }
             if lsf.crc_ok() && self.lsf != Some(lsf) {
                 self.lsf = Some(lsf);
                 events.push(Event::Lsf(lsf));
