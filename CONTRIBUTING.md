@@ -162,10 +162,12 @@ For the maintainer:
 5. Publish it by hand, when it is complete. From then on its files and its tag
    cannot be changed, and no file can be added. Only its text can.
 
-Before step 5, a mistake is easy to correct: delete the draft and then the tag, and
-start again. Its signatures stay in a public log, which does no harm. After step 5,
-a mistake is followed by a new version. Even if you delete the release, its tag can
-never be used again.
+Nobody can move or delete a `v*` tag once it is pushed: a rule of the repository
+forbids it. So a mistake is followed by a new version. Before step 5, delete the
+draft first. If you must use the same number, switch the rule "version tags" off for
+as long as it takes to delete the tag, and on again. Signatures already made stay in a
+public log, which does no harm. After step 5, the tag can never be used again, even
+if you delete the release.
 
 To try the pipeline without a pull request, start the Release workflow by hand, or
 run `ci/release.sh --dry-run /some/new/folder`. That needs `cargo-cyclonedx`. A dry
