@@ -18,7 +18,8 @@ which also lets it take in Apache-2.0 code.
 
 The licence texts of the submodules are in `crates/m17-sys/libm17/LICENSE`, and
 in `crates/iio/libiio/COPYING.txt` and `COPYING_MIT.txt`. A copy of the programs
-must come with its source, including both submodules.
+must come with its source, including both submodules and the Rust crates.
+`ci/release.sh` packs all of it into one source archive.
 
 The C library of the system is linked dynamically and is not part of this project.
 ARM builds also link in code from Zig's toolchain: LLVM's libunwind (Apache-2.0

@@ -71,7 +71,7 @@ The list of parts is signed for each archive with programs. To check that, add
 `--predicate-type https://cyclonedx.org/bom`. With `--format json` it is also shown.
 
 A published release cannot be changed. GitHub signs what was in it, and this checks
-that a file is the one published:
+that a file is the one published. It needs a GitHub login too:
 
 ```bash
 gh release verify-asset vX.Y.Z FILE --repo jim-wyatt/m17-pluto

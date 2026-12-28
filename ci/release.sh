@@ -68,9 +68,9 @@ trap 'rm -rf "$work"' EXIT
 # pack NAME: folder NAME in $work becomes an archive that depends on nothing but
 # what is in it.
 pack() {
-    tar -C "$work" --sort=name --owner=0 --group=0 --numeric-owner --format=gnu \
-        --mode=u+w,go-w,a+rX --mtime="@$SOURCE_DATE_EPOCH" -cf - "$1" |
-        xz -9 -T1 >"$out/$1.tar.xz"
+    XZ_OPT='-9 -T1' tar -C "$work" --sort=name --owner=0 --group=0 --numeric-owner \
+        --format=gnu --mode=u+w,go-w,a+rX --mtime="@$SOURCE_DATE_EPOCH" \
+        -cJf "$out/$1.tar.xz" "$1"
 }
 
 # licences TARGET FOLDER: the licence texts of what is compiled into the programs,
@@ -154,18 +154,27 @@ END
 It does not transmit unless you switch that on in two places.
 
 The programs are under the GNU GPL, version 3 or later: see LICENSE. Their source
-is in $name-source.tar.xz, published beside this archive.
+is in $name-source.tar.xz, published beside this archive. It
+includes the source of libm17, libiio and the Rust crates.
 THIRD-PARTY.md lists the parts by others. Their licence texts are in licences/.
 END
 }
 
-# The source, with the C code that is compiled in. GitHub's own archives lack it.
-# The test radio's firmware is not part of the hotspot.
+# The source, with the C code and the Rust crates that are compiled in. GitHub's
+# own archives lack them, and the licences ask for them. It builds without the
+# internet. The test radio's firmware is not part of the hotspot.
 source=$name-source
 git archive --prefix="$source/" HEAD ':!firmware/rt950pro/OpenRTX' | tar -C "$work" -xf -
 for part in crates/m17-sys/libm17 crates/iio/libiio; do
     git -C "$part" archive --prefix="$source/$part/" HEAD | tar -C "$work" -xf -
 done
+(
+    cd "$work/$source"
+    echo >>.cargo/config.toml
+    # It prints the settings that make Cargo use the folder, but not with --quiet.
+    cargo vendor --locked --versioned-dirs >>.cargo/config.toml
+    grep -q '^directory = "vendor"' .cargo/config.toml || fail "no settings from cargo vendor"
+)
 pack "$source"
 
 # The programs, with what is needed to install them.
@@ -214,7 +223,7 @@ ci/sbom.py "$work/$source" $triples >"$out/$name.cdx.json"
 
 | File | What it is |
 |---|---|
-$table| \`$name-source.tar.xz\` | The source, with libm17 and libiio. GitHub's own source archives lack those two. |
+$table| \`$name-source.tar.xz\` | The source, with libm17, libiio and the Rust crates. GitHub's own source archives lack those. |
 | \`$name.cdx.json\` | The list of parts of the programs (SBOM, CycloneDX) |
 | \`$name.intoto.jsonl\` | The signatures |
 | \`SHA256SUMS\` | The checksums |
