@@ -112,7 +112,9 @@ untested. On Windows, use WSL2.
    recording: finished
    ```
 
-5. Plug in the Pluto, check that it answers, and start the hotspot:
+5. On Windows, first install Analog Devices'
+   [USB driver for the Pluto](https://github.com/analogdevicesinc/plutosdr-m2k-drivers-win/releases).
+   Then plug in the Pluto, check that it answers, and start the hotspot:
 
    ```bash
    iio_info -u ip:192.168.2.1
@@ -194,6 +196,7 @@ module = "A"
 name = "M17-ABC A"           # its name, shown on radios
 ```
 
+The module is a letter from A to Z: each one is a separate channel on the reflector.
 Find the host and module in a published M17 reflector list, or ask whoever runs
 the reflector.
 
@@ -320,7 +323,7 @@ target/release/m17-tunnel REFLECTOR -- ssh root@192.168.2.1 /tmp/hotspot.run/m17
 |---|---|
 | `radio: connecting to ip:192.168.2.1: ...; trying again` | Check the cable and the USB driver. Run `iio_info -u ip:192.168.2.1`. Use the IP address, not `pluto.local` |
 | `Device or resource busy` | Another program has the radio, such as SDRangel or a second hotspot. Stop it |
-| The radio is ready but shows nothing | Check the frequency and that the handheld is in M17 mode. Set `ppm` |
+| The radio is ready but shows nothing | Check the frequency and that the handheld is in M17 mode. Set [`ppm`](docs/troubleshooting.md#the-frequency-is-a-little-off) |
 | `not relayed: callsign is not in relay_from` | Add the callsign to `relay_from` |
 | `reflector: no answer from ...` | Check the host, port and module, your network and your callsign |
 

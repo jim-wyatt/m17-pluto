@@ -1,5 +1,15 @@
 # Programs on the Pluto
 
+## Before the first install
+
+The Pluto makes a new SSH identity at every power-up, unless it is kept. The
+watchdog install ends in a reboot, after which `ssh` would refuse to connect. So
+run this once, on the computer:
+
+```sh
+ssh root@192.168.2.1 'device_persistent_keys && chmod 600 /mnt/jffs2/etc/dropbear/*'
+```
+
 ## Hotspot
 
 `install-hotspot.sh` puts the hotspot into the Pluto's permanent storage, so that
@@ -102,13 +112,6 @@ To remove the watchdog, delete its line there and the script, and reboot.
 What it did is in the Pluto's log: `grep tx-watchdog /var/log/messages`.
 
 ## Optional settings
-
-To keep the Pluto's SSH identity, which it otherwise makes anew at every power-up,
-run this on it once:
-
-```sh
-device_persistent_keys && chmod 600 /mnt/jffs2/etc/dropbear/*
-```
 
 The Pluto also shows up as a small USB drive. Windows may ask to encrypt that at
 every power-up, if it requires BitLocker on removable drives. To leave the drive

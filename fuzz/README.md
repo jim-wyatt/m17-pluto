@@ -11,8 +11,8 @@ neither crashes nor breaks its own rules.
 | `relay` | received transmissions, after the receiver | one stream at a time goes to the reflector and each one ends, an echo is no longer than what was heard |
 | `http` | requests to the status page | whole and well-formed responses, nothing without the password or under another host name, few wrong passwords a second |
 
-libm17 stops on undefined behaviour in all but `http`, which has nothing hostile for
-it, and on bad memory accesses in `reflector`, `frames` and `relay`.
+libm17 stops on undefined behaviour in all five targets, and on bad memory accesses
+in `reflector`, `frames` and `relay`.
 
 It needs clang and a nightly compiler, which nothing else here does. `run.sh` names
 the nightly and installs it:

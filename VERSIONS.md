@@ -52,7 +52,7 @@ libiio is 1.0.0 (22 Sep 2026), the latest, from ADI's own package, as Ubuntu has
 ## Rust
 
 `Cargo.lock` has the exact version of every crate. None has an update waiting.
-`rust-toolchain.toml` pins the compiler: raise it there.
+`rust-toolchain.toml` pins the compiler: raise it there. Dependabot raises both.
 
 | Component | In use | Latest |
 |---|---|---|
@@ -74,7 +74,8 @@ libiio is 1.0.0 (22 Sep 2026), the latest, from ADI's own package, as Ubuntu has
 Some versions are also written where they are used: cargo-zigbuild and Zig in
 `ci/zig-requirements.txt`, cargo-deny, cargo-cyclonedx and cargo-fuzz in
 `.github/workflows`, the nightly in `fuzz/run.sh`, and libiio in
-`ci/install-libiio.sh`. Dependabot raises only cargo-zigbuild and Zig.
+`ci/install-libiio.sh` and the quick start of `README.md`. Dependabot raises only
+cargo-zigbuild and Zig.
 
 ## GitHub workflows
 
