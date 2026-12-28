@@ -109,6 +109,14 @@ Only your own callsign is relayed unless `relay_from` lists others.
 
 The hotspot relays unencrypted voice only.
 
+### `..., not relayed: sent by another hotspot or a repeater`
+
+Only hotspots and repeaters add the callsigns of others to a transmission. Passing it
+on would bring back to the reflector what came from one, and two hotspots on the same
+channel could do so for ever. If you did not expect another hotspot, look for one that
+uses your frequency. The log says `RF: stopped relaying: sent by another hotspot or a
+repeater` if it showed only in the middle of a transmission.
+
 ### `..., not relayed: listen-only link`
 
 `listen_only = true` is set.
@@ -197,6 +205,10 @@ it takes many minutes, the watchdog is an old one: run `device/install-watchdog.
 ### `TX: ... stays off: encrypted` or `stays off: not a plain voice stream`
 
 The hotspot puts unencrypted voice on the air and nothing else.
+
+### `TX: ... stays off: no callsign as its source`
+
+What came from the reflector does not say who is talking, so it is not put on the air.
 
 ### `TX: end, ..., nothing arrives any more`
 

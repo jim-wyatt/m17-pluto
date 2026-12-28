@@ -53,6 +53,26 @@ function hz(v, signed) {
   return (signed && n ? (n < 0 ? '−' : '+') : '') + Math.abs(n) + '\u00a0Hz';
 }
 
+const POINTS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+
+// Where a station says it is.
+function place(p) {
+  const side = (v, plus, minus) => Math.abs(v).toFixed(4) + '°\u00a0' + (v < 0 ? minus : plus);
+  return ['Position ' + side(p.latitude, 'N', 'S') + ', ' + side(p.longitude, 'E', 'W'),
+    p.altitude_m != null && 'altitude ' + num(p.altitude_m, 'm'),
+    p.speed_kmh > 0 && num(p.speed_kmh, 'km/h') + ' ' + POINTS[Math.round((p.bearing || 0) / 45) % 8],
+  ].filter(Boolean).join(' · ');
+}
+
+// The channel access number and the kind of stream, if they are not the usual ones.
+const unusual = x => [x.can ? 'CAN ' + x.can : '', x.packet || x.kind === 'voice' ? '' : x.kind || ''];
+
+// A text may run in either direction, whatever is around it.
+const said = text => el('p', 'msg', el('bdi', '', text));
+
+// What a station sends next to its voice.
+const extras = x => [x.text && said(x.text), x.position && el('p', 'sub', place(x.position))].filter(Boolean);
+
 // A scale from `lo` to `hi` with a mark at the value. `fill` draws a bar from
 // the left instead, and no tick in the middle.
 function meter(name, text, value, lo, hi, ends, fill) {
@@ -92,7 +112,8 @@ function talkNodes(d) {
         el('p', 'tag', net ? 'Talking, from the reflector'
           : x.packet ? 'Sending a packet, heard on the radio' : 'Talking, heard on the radio'),
         el('p', 'cs', x.src || 'unknown', el('span', '', route(x))),
-        el('p', 'to', ['for ' + span(d.uptime_ms - x.start_ms), fate(x)].filter(Boolean).join(' · '))),
+        el('p', 'to', ['for ' + span(d.uptime_ms - x.start_ms), ...unusual(x), fate(x)].filter(Boolean).join(' · ')),
+        ...extras(x)),
       el('div', 'meters', ...meters)));
   }
   if (out.length) return out;
@@ -174,15 +195,17 @@ function air() {
   put('air', rows, () => [el('b', '', rows[0]), rows[1]]);
 }
 
-// What came in a packet. A message may run in either direction, whatever is around it.
+// What came with it, and what became of it.
 function noteNodes(x) {
   const p = x.packet;
-  if (!p) return [fate(x)];
+  const facts = (...first) => [...first, ...unusual(x), fate(x)].filter(Boolean).join(' · ');
+  if (!p) return [...extras(x), facts() && el('p', x.text || x.position ? 'sub' : '', facts())].filter(Boolean);
   const what = p.text != null ? 'Text message' : p.kind ? 'Packet: ' + p.kind : 'Packet';
   const size = p.bytes == null ? '' : plural(p.bytes, 'byte');
   return [
-    p.text != null && el('p', 'msg', el('bdi', '', p.text || '(empty)')),
-    el('p', 'sub', [what, size, fate(x)].filter(Boolean).join(' · ')),
+    p.text != null && said(p.text || '(empty)'),
+    ...extras(x),
+    el('p', 'sub', facts(what, size)),
   ].filter(Boolean);
 }
 

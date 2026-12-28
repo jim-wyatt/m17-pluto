@@ -1,9 +1,13 @@
 //! What the web page shows. `run` reports, and the web thread adds it up, so
 //! the real-time loop takes no lock and never waits.
 
-use crate::json;
+use crate::{json, relay::is_packet};
 use m17_net::client::Dropped;
-use m17_sys::packet::{MAX_BYTES, TEXT as TEXT_MESSAGE, kind, split};
+use m17_sys::{
+    Lsf,
+    meta::{self, Position},
+    packet::{MAX_BYTES, TEXT as TEXT_MESSAGE, kind, split},
+};
 use std::{
     collections::VecDeque,
     mem::discriminant,
@@ -94,12 +98,13 @@ pub enum Report {
     Overrun,
     Link(LinkState),
     RfStart {
-        src: String,
-        dst: String,
+        lsf: Lsf,
         fate: &'static str,
-        /// The link setup announces a packet.
-        packet: bool,
     },
+    /// The present transmission has other metadata now.
+    RfMeta(Lsf),
+    /// Its relaying stopped before its end, for this reason.
+    RfCut(&'static str),
     /// The packet of the present transmission. `None` if it was damaged.
     RfPacket {
         packet: Option<Packet>,
@@ -113,17 +118,14 @@ pub enum Report {
         totals: crate::relay::Totals,
         unsent: u32,
     },
-    NetStart {
-        src: String,
-        dst: String,
-    },
+    NetStart(Lsf),
+    NetMeta(Lsf),
     NetFrame {
         missing: bool,
     },
     NetEnd,
     NetPacket {
-        src: String,
-        dst: String,
+        lsf: Lsf,
         packet: Packet,
     },
     Tx {
@@ -271,6 +273,13 @@ impl Tally {
 struct Talk {
     src: String,
     dst: String,
+    can: u8,
+    kind: String,
+    /// The latest whole text, and the pieces of it.
+    text: Option<String>,
+    pieces: meta::Text,
+    /// The latest one.
+    position: Option<Position>,
     /// Only for the radio.
     fate: Option<&'static str>,
     tally: Tally,
@@ -279,14 +288,30 @@ struct Talk {
 }
 
 impl Talk {
-    fn new(src: &str, dst: &str, fate: Option<&'static str>, tally: Tally) -> Self {
-        Talk {
-            src: clip(src, CALLSIGN),
-            dst: clip(dst, CALLSIGN),
+    fn new(lsf: &Lsf, fate: Option<&'static str>, tally: Tally) -> Self {
+        let mut talk = Talk {
+            src: lsf.src(),
+            dst: lsf.dst(),
+            can: lsf.can(),
+            kind: lsf.kind(),
+            text: None,
+            pieces: meta::Text::default(),
+            position: None,
             fate,
             tally,
-            packet: None,
+            packet: is_packet(lsf).then_some(None),
+        };
+        talk.meta(lsf);
+        talk
+    }
+
+    /// Text and position may take turns, so each stays until there is a new one.
+    fn meta(&mut self, lsf: &Lsf) {
+        if let Some(text) = self.pieces.push(lsf) {
+            let text = readable(&text);
+            self.text = Some(text.trim().into()).filter(|t: &String| !t.is_empty());
         }
+        self.position = lsf.position().or(self.position);
     }
 
     /// `ended` adds what is only known then.
@@ -308,6 +333,14 @@ impl Talk {
         json::string(out, &self.src);
         out.push_str(",\"dst\":");
         json::string(out, &self.dst);
+        out.push_str(",\"can\":");
+        json::integer(out, Some(self.can.into()));
+        out.push_str(",\"kind\":");
+        json::string(out, &self.kind);
+        out.push_str(",\"text\":");
+        json::text(out, self.text.as_deref());
+        out.push_str(",\"position\":");
+        write_position(self.position, out);
         out.push_str(",\"fate\":");
         json::text(out, self.fate);
         out.push_str(",\"start_ms\":");
@@ -340,6 +373,25 @@ impl Talk {
         }
         out.push('}');
     }
+}
+
+fn write_position(position: Option<Position>, out: &mut String) {
+    let Some(p) = position else {
+        out.push_str("null");
+        return;
+    };
+    // The fourth decimal is 11 m or less.
+    out.push_str("{\"latitude\":");
+    json::number(out, Some(p.latitude.into()), 4);
+    out.push_str(",\"longitude\":");
+    json::number(out, Some(p.longitude.into()), 4);
+    out.push_str(",\"altitude_m\":");
+    json::number(out, p.altitude.map(f64::from), 0);
+    out.push_str(",\"speed_kmh\":");
+    json::number(out, p.velocity.map(|(speed, _)| speed.into()), 0);
+    out.push_str(",\"bearing\":");
+    json::integer(out, p.velocity.map(|(_, bearing)| bearing.into()));
+    out.push('}');
 }
 
 #[derive(Clone, Copy)]
@@ -442,18 +494,20 @@ impl Status {
                     self.link = (state, now);
                 }
             }
-            Report::RfStart {
-                src,
-                dst,
-                fate,
-                packet,
-            } => {
+            Report::RfStart { lsf, fate } => {
                 self.cut_rf();
                 let tally = self.early.take().unwrap_or(Tally::new(now));
-                self.rf = Some(Talk {
-                    packet: packet.then_some(None),
-                    ..Talk::new(&src, &dst, Some(fate), tally)
-                });
+                self.rf = Some(Talk::new(&lsf, Some(fate), tally));
+            }
+            Report::RfMeta(lsf) => {
+                if let Some(talk) = &mut self.rf {
+                    talk.meta(&lsf);
+                }
+            }
+            Report::RfCut(why) => {
+                if let Some(talk) = &mut self.rf {
+                    talk.fate = Some(why);
+                }
             }
             Report::RfPacket { packet, fate } => {
                 if let Some(talk) = &mut self.rf {
@@ -488,9 +542,14 @@ impl Status {
                     self.remember(Origin::Rf, talk);
                 }
             }
-            Report::NetStart { src, dst } => {
+            Report::NetStart(lsf) => {
                 self.end_net();
-                self.net = Some(Talk::new(&src, &dst, None, Tally::new(now)));
+                self.net = Some(Talk::new(&lsf, None, Tally::new(now)));
+            }
+            Report::NetMeta(lsf) => {
+                if let Some(talk) = &mut self.net {
+                    talk.meta(&lsf);
+                }
             }
             Report::NetFrame { missing } => {
                 if let Some(talk) = &mut self.net {
@@ -498,10 +557,10 @@ impl Status {
                 }
             }
             Report::NetEnd => self.end_net(),
-            Report::NetPacket { src, dst, packet } => {
+            Report::NetPacket { lsf, packet } => {
                 let talk = Talk {
                     packet: Some(Some(packet)),
-                    ..Talk::new(&src, &dst, None, Tally::new(now))
+                    ..Talk::new(&lsf, None, Tally::new(now))
                 };
                 self.remember(Origin::Net, talk);
             }

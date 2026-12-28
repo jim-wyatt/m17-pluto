@@ -43,6 +43,14 @@ not been tried with a real handheld, and has transmitted only through a cable.
   air yet. Until a packet from the radio has ended, the
   hotspot does not transmit: it used to take the channel for free after a quarter of a
   second.
+- The status page shows the text and the position that a station sends next to its
+  voice, and, like the log, a channel access number other than 0 and streams that are
+  not plain voice. Text and position are not written to the log.
+- What another hotspot or a repeater sends on the channel is not passed to the
+  reflector: two hotspots on one channel could otherwise pass the same transmission
+  on for ever. The status page says when relaying stops in the middle.
+- A transmission from the reflector whose source is not a callsign does not go on the
+  air.
 - When the hotspot starts to hear a transmission in the middle, it knows who is talking
   after six frames (0.24 s). It took up to eleven.
 - When the USB link is lost during a transmission, the Pluto switches its transmitter

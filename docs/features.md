@@ -36,9 +36,9 @@ with a real radio.
 | Callsign encoding | libm17's | Done. Agrees with [independent vectors](conformance.md) |
 | Source is the transmitting station | The hotspot transmits under its own callsign | Done. Identification rule: 13 |
 | Broadcast destination (`@ALL`) | Received; used for everything from the reflector | Done |
-| Hash addresses (`#...`) | Encoded and decoded as the vectors say | 15: refused as a source |
+| Hash addresses (`#...`) | Encoded and decoded as the vectors say. Refused as a source, like every address that is no callsign: not relayed, and not put on the air | Done |
 | `ECHO` destination | The hotspot records the transmission and sends it back | Done. With a radio: 11 |
-| Channel access number (CAN) | Set on what is transmitted. Not checked on receive: every number is received | 15: shown, and an optional filter |
+| Channel access number (CAN) | Set on what is transmitted. Not checked on receive: every number is received, and shown if it is not 0 | 15: an optional filter |
 | Reserved TYPE bits and values | Bits are ignored. A stream of a reserved kind is not relayed | Done |
 
 ## Stream mode
@@ -57,10 +57,10 @@ with a real radio.
 
 | Feature | Today | Stage |
 |---|---|---|
-| Text | To the reflector, unchanged. Not shown. Not put on the air | 15 |
-| GNSS position | To the reflector, unchanged. Not shown. Not put on the air | 15 |
+| Text | To the reflector, unchanged. Shown on the status page once all of it is here. Not put on the air | 15: on the air |
+| GNSS position | To the reflector, unchanged. Shown on the status page, with altitude, speed and direction. Not put on the air | 15: on the air |
 | Extended callsigns | On everything the hotspot transmits: the talker, and the reflector's name | Done |
-| Extended callsigns heard on the radio | Passed to the reflector, where they do not belong | 15 |
+| Extended callsigns heard on the radio | Sent only by hotspots and repeaters, so the transmission is not passed to the reflector | Done |
 
 ## Encryption and signatures
 

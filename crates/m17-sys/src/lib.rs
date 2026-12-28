@@ -15,6 +15,7 @@ pub mod ffi {
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 }
 
+pub mod meta;
 pub mod packet;
 
 use std::ffi::{CStr, CString};
@@ -33,7 +34,9 @@ pub const TYPE_DATA: u16 = ffi::M17_TYPE_DATA as u16;
 /// None of these bits is set without encryption.
 pub const TYPE_ENCRYPTION: u16 = (ffi::M17_TYPE_ENCR_SCRAM | ffi::M17_TYPE_ENCR_AES) as u16;
 /// What META holds, if there is no encryption. Otherwise the length of the key.
-pub const TYPE_META: u16 = TYPE_META_CALLSIGNS | ffi::M17_TYPE_META_POSITION as u16;
+pub const TYPE_META: u16 = TYPE_META_CALLSIGNS | TYPE_META_POSITION;
+/// META holds a position, if there is no encryption. It holds text if neither bit is set.
+pub const TYPE_META_POSITION: u16 = ffi::M17_TYPE_META_POSITION as u16;
 /// META holds extended callsign data, if there is no encryption.
 pub const TYPE_META_CALLSIGNS: u16 = ffi::M17_TYPE_META_EXT_CALL as u16;
 /// The stream ends with a digital signature.

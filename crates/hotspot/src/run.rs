@@ -170,6 +170,8 @@ pub fn run(
     let mut keyed = false;
     // Of the reflector stream that is playing, and of the latest echo.
     let (mut playing, mut echoed) = (None, None);
+    // The latest link setup of that stream, whose metadata may change.
+    let mut meta = None;
     let mut radio_error = String::new();
     // Said once, not each time the radio comes or goes.
     let (mut invited, mut advised) = (false, false);
@@ -217,8 +219,7 @@ pub fn run(
                         describe(p.packet())
                     ));
                     reports.report_with(|| Report::NetPacket {
-                        src,
-                        dst,
+                        lsf: *p.lsf(),
                         packet: Packet::new(p.packet()),
                     });
                 }
@@ -331,14 +332,11 @@ pub fn run(
                         (_, Some(r)) if r.listen_only => ", not relayed: listen-only link",
                         (Ok(()), _) => ", relaying",
                     };
-                    log(format!("RF: {} -> {}{fate}", lsf.src(), lsf.dst()));
-                    reports.report_with(|| Report::RfStart {
-                        src: lsf.src(),
-                        dst: lsf.dst(),
-                        fate: told(fate),
-                        packet: is_packet(&lsf),
-                    });
+                    log(format!("RF: {}{fate}", route(&lsf)));
+                    let fate = told(fate);
+                    reports.report(Report::RfStart { lsf, fate });
                 }
+                Action::Meta(lsf) => reports.report(Report::RfMeta(lsf)),
                 Action::Send(p) if p.lsf.dst() == ECHO => echo.push(&p),
                 Action::Send(p) => {
                     if let Some(link) = &mut link {
@@ -370,7 +368,16 @@ pub fn run(
                     let fate = "damaged";
                     reports.report(Report::RfPacket { packet: None, fate });
                 }
-                Action::Cut(why) => log(format!("RF: stopped relaying{}", refusal(why))),
+                Action::Cut(why) => {
+                    let why = match why {
+                        Refusal::Gateway => {
+                            "stopped relaying: sent by another hotspot or a repeater"
+                        }
+                        _ => "stopped relaying: longer than 180 s",
+                    };
+                    log(format!("RF: {why}"));
+                    reports.report(Report::RfCut(why));
+                }
                 Action::End(totals) => {
                     if let Some((lsf, payloads)) = echo.take()
                         && let Some((air, _)) = &mut air
@@ -412,14 +419,17 @@ pub fn run(
             match &step {
                 Step::Start(lsf) => {
                     playing = Some(*lsf);
-                    reports.report_with(|| Report::NetStart {
-                        src: lsf.src(),
-                        dst: lsf.dst(),
-                    });
+                    meta = Some(*lsf);
+                    reports.report(Report::NetStart(*lsf));
                 }
-                Step::Frame(frame) => reports.report(Report::NetFrame {
-                    missing: frame.is_none(),
-                }),
+                Step::Frame(frame) => {
+                    if let Some(lsf) = frame.map(|f| f.lsf).filter(|lsf| meta != Some(*lsf)) {
+                        meta = Some(lsf);
+                        reports.report(Report::NetMeta(lsf));
+                    }
+                    let missing = frame.is_none();
+                    reports.report(Report::NetFrame { missing });
+                }
                 Step::End => reports.report(Report::NetEnd),
             }
             if let Some((air, _)) = &mut air {
@@ -510,6 +520,19 @@ fn abort(why: &str, log: &mut dyn FnMut(String)) -> ! {
     std::process::abort()
 }
 
+/// From whom, to whom, and what is out of the ordinary about it.
+fn route(lsf: &Lsf) -> String {
+    let mut text = format!("{} -> {}", lsf.src(), lsf.dst());
+    if lsf.can() != 0 {
+        text += &format!(", CAN {}", lsf.can());
+    }
+    let kind = lsf.kind();
+    if !["voice", "packet"].contains(&&*kind) {
+        text += &format!(", {kind}");
+    }
+    text
+}
+
 /// For the status page.
 fn told(fate: &'static str) -> &'static str {
     match fate.trim_start_matches(", ") {
@@ -522,9 +545,10 @@ fn refusal(why: Refusal) -> &'static str {
     match why {
         Refusal::Callsign => ", not relayed: callsign is not in relay_from",
         Refusal::Encrypted => ", not relayed: encrypted",
+        Refusal::Gateway => ", not relayed: sent by another hotspot or a repeater",
         Refusal::NotVoice => ", not relayed: not a voice stream",
         Refusal::NoType => ", not relayed: no valid type or nothing in it",
-        Refusal::TooLong => ": longer than 180 s",
+        Refusal::TooLong => ", not relayed: longer than 180 s",
     }
 }
 
@@ -556,7 +580,7 @@ impl Output for LogOutput {
         match step {
             Step::Start(lsf) => {
                 (self.frames, self.missing) = (0, 0);
-                self.line(format!("NET: {} -> {}", lsf.src(), lsf.dst()));
+                self.line(format!("NET: {}", route(lsf)));
             }
             Step::Frame(frame) => {
                 self.frames += 1;

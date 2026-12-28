@@ -11,7 +11,7 @@ use hotspot::{
 use libfuzzer_sys::fuzz_target;
 use m17_net::packet::{PacketDatagram, StreamPacket};
 use m17_phy::rx::{Event, Signal};
-use m17_sys::{Lsf, StreamFrame};
+use m17_sys::{Lsf, StreamFrame, meta::Text};
 use std::time::{Duration, Instant};
 
 #[derive(Arbitrary, Debug)]
@@ -45,6 +45,7 @@ fuzz_target!(|input: (u16, Vec<Op>)| {
     let mut recorder = Recorder::default();
     let mut air = Air::new("W1AW", None, 0).unwrap();
     let mut now = Instant::now();
+    let mut text = Text::default();
     let (mut heard, mut open) = (0u32, None::<u16>);
     let mut left = 10_000u16;
     let signal = Signal {
@@ -97,6 +98,14 @@ fuzz_target!(|input: (u16, Vec<Op>)| {
             let mut actions = Vec::new();
             relay.process(&event, &mut actions);
             for action in actions {
+                if let Action::Start(lsf, _) | Action::Meta(lsf) = &action {
+                    let whole = text.push(lsf).unwrap_or_default();
+                    assert!(whole.len() <= 52 && whole.len() % 13 == 0);
+                    if let Some(p) = lsf.position() {
+                        assert!(p.latitude.abs() < 90.1 && p.longitude.abs() < 180.1);
+                    }
+                    assert!(!lsf.kind().is_empty() && lsf.can() < 16);
+                }
                 if let Action::Packet(packet, _) = &action {
                     let text = Packet::new(packet).text.unwrap_or_default();
                     assert!(text.len() <= 1645 && !text.contains(char::is_control));
@@ -104,12 +113,14 @@ fuzz_target!(|input: (u16, Vec<Op>)| {
                 if let Action::Packet(_, Ok(d)) = &action {
                     // From somebody who may, in the open, and nothing else.
                     assert_eq!((&*d.lsf().src(), d.lsf().type_field() & 0x19), ("W1AW", 0));
+                    assert!(!d.lsf().from_gateway());
                     assert_eq!(PacketDatagram::parse(&d.to_bytes()).as_ref(), Some(d));
                     assert_eq!(open, None);
                 }
                 let Action::Send(packet) = action else {
                     continue;
                 };
+                assert!(!packet.lsf.from_gateway() && packet.lsf.source_is_station());
                 // The reflector takes one stream at a time, and not number 0.
                 assert_ne!(packet.stream_id, 0);
                 assert!(open.is_none_or(|id| id == packet.stream_id), "two at once");

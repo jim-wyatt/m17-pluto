@@ -6,18 +6,18 @@ use hotspot::{
     playout::Step,
     run::{Output, run},
     source::Source,
-    status::{LinkState, Packet, Report, Reporter},
+    status::{Fixed, LinkState, Load, Packet, Report, Reporter, Status, TxMode},
     transmitter::{Permit, Sink, Transmitter},
 };
 use m17_net::{
     client::{self, Event},
     link::Link,
-    packet::{LAST_FRAME, PacketDatagram},
+    packet::{LAST_FRAME, PacketDatagram, StreamPacket},
     sim::Reflector,
 };
 use m17_phy::{Complex32, IQ_RATE, rx, tx};
 use m17_radio::file::{Format, write_cs16};
-use m17_sys::{Lsf, TYPE_VOICE_STREAM};
+use m17_sys::{Lsf, TYPE_META_CALLSIGNS, TYPE_META_POSITION, TYPE_VOICE_STREAM};
 use std::{
     net::UdpSocket,
     sync::{
@@ -280,7 +280,7 @@ fn radio_to_reflector_and_back() {
     });
     assert_eq!(rf.len(), 22, "{rf:?}");
     assert!(
-        matches!(rf[0], Report::RfStart { src, fate: "relaying", .. } if src == "N0CALL"),
+        matches!(rf[0], Report::RfStart { lsf, fate: "relaying" } if lsf.src() == "N0CALL"),
         "{rf:?}"
     );
     for report in &rf[1..21] {
@@ -298,11 +298,11 @@ fn radio_to_reflector_and_back() {
     let net = only(|r| {
         matches!(
             r,
-            Report::NetStart { .. } | Report::NetFrame { .. } | Report::NetEnd
+            Report::NetStart(_) | Report::NetFrame { .. } | Report::NetEnd
         )
     });
     assert_eq!(net.len(), 12, "{net:?}");
-    assert!(matches!(net[0], Report::NetStart { src, .. } if src == "N0CALL"));
+    assert!(matches!(net[0], Report::NetStart(lsf) if lsf.src() == "N0CALL"));
     assert!(
         net[1..11]
             .iter()
@@ -462,6 +462,118 @@ fn recording(iq: &[Complex32], name: &str) -> Source {
     let source = Source::recording(path.to_str().unwrap(), Format::Cs16, IQ_RATE as u32, 0.0);
     std::fs::remove_file(&path).unwrap();
     source.unwrap()
+}
+
+/// Six frames of voice from W1AW with each of these in META, and the type that says
+/// what it is.
+fn voice_with(to: &str, metas: &[(u16, &[u8])]) -> Vec<Complex32> {
+    let with = |(kind, meta): &(u16, &[u8])| {
+        let lsf = Lsf::new("W1AW", to, TYPE_VOICE_STREAM | kind).unwrap();
+        let mut lsd: [u8; 28] = lsf.0[..28].try_into().unwrap();
+        lsd[14..14 + meta.len()].copy_from_slice(meta);
+        Lsf::from_lsd(&lsd)
+    };
+    let mut symbols = vec![m17_sys::preamble(), m17_sys::lsf_frame(&with(&metas[0]))];
+    let count = 6 * metas.len() as u16;
+    for n in 0..count {
+        let lsf = with(&metas[usize::from(n / 6)]);
+        let last = if n + 1 == count { LAST_FRAME } else { 0 };
+        symbols.push(m17_sys::stream_frame(&[n as u8; 16], &lsf, (n % 6) as u8, n | last).unwrap());
+    }
+    symbols.push(m17_sys::eot());
+    let mut iq = vec![Complex32::default(); 40_000];
+    let mut modulator = tx::Modulator::default();
+    modulator.modulate(symbols.as_flattened(), &mut iq);
+    modulator.flush(&mut iq);
+    iq.extend([Complex32::default(); 4_000]);
+    iq
+}
+
+/// What the page shows at the end of these reports, as JSON.
+fn page(reports: &[Report]) -> String {
+    let fixed = Fixed {
+        version: "",
+        callsign: "W1AW".into(),
+        frequency_hz: 0,
+        reflector: None,
+        tx: TxMode::Off,
+    };
+    let now = Instant::now();
+    let (mut status, mut json) = (Status::new(fixed, now), String::new());
+    reports.iter().for_each(|r| status.apply(now, r.clone()));
+    status.write_json(now, 0, &Load::default(), 0, &mut json);
+    json
+}
+
+/// To the reflector, where somebody sends the same back.
+#[test]
+fn text_and_position_get_to_the_page() {
+    let server = Server::start();
+    let mut other = other_client(server.port);
+    let place = b"\x01\x80\x00\x3C\x71\xC7\xCD\x55\x56";
+    // What six frames bring is known after them, and goes out with the next six. So
+    // radios repeat it.
+    let metas: [(u16, &[u8]); 4] = [
+        (3 << 7, b"\x31CQ CQ from W1"),
+        (3 << 7 | TYPE_META_POSITION, place),
+        (3 << 7, b"\x32AW           "),
+        (3 << 7, b"\x31CQ CQ from W1"),
+    ];
+    let source = recording(&voice_with("@ALL", &metas), "text-and-position");
+    let port = server.port;
+    let program =
+        thread::spawn(move || hotspot_hears(source, port, "\"W1AW\"", &Antenna::default()));
+    let mut heard = Vec::new();
+    while !heard.last().is_some_and(StreamPacket::is_last) {
+        match other.next(Duration::from_secs(5)) {
+            Some(Event::Frame(f)) => heard.push(f),
+            event => panic!("{event:?}"),
+        }
+    }
+    for f in heard {
+        other
+            .send_frame(77, &f.lsf, f.frame_number, &f.payload)
+            .unwrap();
+        thread::sleep(Duration::from_millis(40));
+    }
+    let (_, log, reports) = program.join().unwrap();
+    let line = "RF: W1AW -> @ALL, CAN 3, relaying";
+    assert!(log.iter().any(|l| l == line), "{log:#?}");
+    // They are nobody's business but the page's.
+    assert!(!log.iter().any(|l| l.contains("CQ") || l.contains("42.5")));
+    let json = page(&reports);
+    let shown = "\"can\":3,\"kind\":\"voice\",\"text\":\"CQ CQ from W1AW\",\
+                 \"position\":{\"latitude\":42.5000,\"longitude\":-71.2500,";
+    // Once from the radio, and once from the reflector.
+    assert_eq!(json.matches(shown).count(), 2, "{json}");
+}
+
+/// Its first link setup does not say that it is one.
+#[test]
+fn another_hotspot_stays_off_the_reflector() {
+    let server = Server::start();
+    let mut other = other_client(server.port);
+    let metas: [(u16, &[u8]); 3] = [
+        (0, b""),
+        (TYPE_META_CALLSIGNS, &[0, 0, 0, 0, 0, 1]),
+        (0, b""),
+    ];
+    let source = recording(&voice_with("@ALL", &metas), "another-hotspot");
+    let antenna = Antenna::default();
+    let (_, log, reports) = hotspot_hears(source, server.port, "\"W1AW\"", &antenna);
+    let why = "stopped relaying: sent by another hotspot or a repeater";
+    let line = format!("RF: {why}");
+    assert_eq!(log.iter().filter(|l| **l == line).count(), 1, "{log:#?}");
+    assert!(page(&reports).contains(&format!("\"fate\":\"{why}\"")));
+    let mut heard = Vec::new();
+    while let Some(event) = other.next(Duration::from_millis(100)) {
+        if let Event::Frame(p) = event {
+            assert!(!p.lsf.from_gateway());
+            heard.push(p.frame_number);
+        }
+    }
+    // Told in the sixth frame of the callsigns. The next one makes a proper end.
+    assert_eq!(heard.last(), Some(&(12 | LAST_FRAME)), "{heard:x?}");
 }
 
 /// 15 frames addressed to ECHO, and what is in them.
