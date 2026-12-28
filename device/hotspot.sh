@@ -1,0 +1,75 @@
+#!/bin/sh
+# Runs on the Pluto: unpacks the hotspot into memory, starts it, and starts it
+# again when it ends. autorun.sh calls it at power-up.
+#
+# usage: hotspot.sh start [HOTSPOT OPTION...] | stop | status
+#
+# It only receives, unless `start` is given --transmit and the configuration
+# allows it too. STORE, RUN and PAUSE are for the tests.
+
+store=${STORE:-/mnt/jffs2}
+run=${RUN:-/tmp/hotspot.run}
+config=$store/hotspot.toml
+
+say() { logger -t hotspot "$*"; }
+
+# Whether the process in this file is ours. A number may have been used again.
+alive() {
+    read -r pid 2>/dev/null <"$run/$1.pid" &&
+        tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline" | grep -q "$2"
+}
+
+unpack() {
+    xz -dc "$store/$1.xz" >"$run/$1.new" && chmod +x "$run/$1.new" &&
+        mv "$run/$1.new" "$run/$1"
+}
+
+case ${1:-} in
+start)
+    shift
+    alive keeper 'hotspot.sh keep' && { echo "already running"; exit 0; }
+    mkdir -p "$run"
+    STORE=$store RUN=$run setsid sh "$0" keep "$@" </dev/null >/dev/null 2>&1 &
+    ;;
+keep)
+    shift
+    echo $$ >"$run/keeper.pid"
+    # The other half of m17-tunnel, which the PC starts over ssh.
+    unpack m17-tunnel || say "cannot unpack m17-tunnel"
+    unpack hotspot || { say "cannot unpack the hotspot"; exit 1; }
+    if ! problem=$("$run/hotspot" "$config" --check 2>&1); then
+        say "not started: $problem"
+        exit 1
+    fi
+    while :; do
+        # The inner shell becomes the hotspot, so that is whose number it writes.
+        sh -c 'echo $$ >"$0/hotspot.pid"; exec "$0/hotspot" "$@"' \
+            "$run" "$config" "$@" 2>&1 | logger -t hotspot
+        say "ended, starting it again"
+        sleep "${PAUSE:-10}"
+    done
+    ;;
+stop)
+    alive keeper 'hotspot.sh keep' && kill "$pid"
+    alive hotspot "$run/hotspot" && kill "$pid"
+    # It switches the transmitter off first.
+    for _ in 1 2 3 4 5; do
+        alive hotspot "$run/hotspot" || break
+        sleep 1
+    done
+    alive hotspot "$run/hotspot" && kill -9 "$pid"
+    rm -f "$run"/*.pid
+    ;;
+status)
+    if alive hotspot "$run/hotspot"; then
+        echo "running"
+    else
+        echo "not running"
+        exit 1
+    fi
+    ;;
+*)
+    echo "usage: $0 start [HOTSPOT OPTION...] | stop | status" >&2
+    exit 2
+    ;;
+esac

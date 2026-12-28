@@ -79,7 +79,7 @@ sudo apt install pipx
 pipx install --include-deps cargo-zigbuild
 export CARGO_ZIGBUILD_ZIG_PATH=~/.local/bin/python-zig
 rustup target add armv7-unknown-linux-gnueabihf
-cargo zigbuild --release -p hotspot --target armv7-unknown-linux-gnueabihf.2.25
+cargo zigbuild --release -p hotspot -p m17-net --target armv7-unknown-linux-gnueabihf.2.25
 ```
 
 The result is `target/armv7-unknown-linux-gnueabihf/release/hotspot`.
@@ -90,18 +90,13 @@ A Pluto has no network but its USB cable. `m17-tunnel` lets a hotspot on it reac
 one reflector through the computer it is plugged into, inside an ssh connection.
 It carries nothing else, and works only while that computer is awake.
 
+Install the hotspot as in [device/README.md](device/README.md), with
+`host = "127.0.0.1"` for the reflector. Then, on the computer:
+
 ```bash
 cargo build --release -p m17-net
-cargo zigbuild --release -p hotspot -p m17-net --target armv7-unknown-linux-gnueabihf.2.25
-for f in hotspot m17-tunnel; do
-  ssh root@192.168.2.1 "cat > /tmp/$f && chmod +x /tmp/$f" \
-    < target/armv7-unknown-linux-gnueabihf/release/$f
-done
-target/release/m17-tunnel REFLECTOR -- ssh root@192.168.2.1 /tmp/m17-tunnel --board
+target/release/m17-tunnel REFLECTOR -- ssh root@192.168.2.1 /tmp/hotspot.run/m17-tunnel --board
 ```
-
-In the hotspot's configuration on the Pluto, set `uri = "local:"` and the
-reflector's `host = "127.0.0.1"`. The Pluto forgets `/tmp` when it restarts.
 
 ## Reflectors
 
