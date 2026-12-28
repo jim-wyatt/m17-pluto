@@ -42,7 +42,27 @@ An M17 hotspot. CONFIG is a file like hotspot.example.toml.
   -h, --help       show this
   --version        show the version";
 
+/// Whether this was started under the name `m17-tunnel`. On a Pluto that name is
+/// a link to this program, as there is little room for a second one.
+fn is_tunnel(called: Option<&str>) -> bool {
+    called.is_some_and(|name| name.rsplit('/').next() == Some("m17-tunnel"))
+}
+
+/// The board's end of `m17-tunnel`. It has nothing to do with the radio, and
+/// only ends when something is wrong.
+fn tunnel() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let wrong = m17_net::tunnel::board(&args)
+        .unwrap_or_else(|| "usage on this board: m17-tunnel --board [PORT]".into());
+    print_line(io::stderr(), format_args!("m17-tunnel: {wrong}"));
+    ExitCode::FAILURE
+}
+
 fn main() -> ExitCode {
+    if is_tunnel(std::env::args().next().as_deref()) {
+        return tunnel();
+    }
     match start() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

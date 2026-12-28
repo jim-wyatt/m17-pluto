@@ -286,7 +286,7 @@ sudo apt install pipx
 pipx install --include-deps cargo-zigbuild
 export CARGO_ZIGBUILD_ZIG_PATH=~/.local/bin/python-zig
 rustup target add armv7-unknown-linux-gnueabihf
-cargo zigbuild --release -p hotspot -p m17-net --target armv7-unknown-linux-gnueabihf.2.25
+cargo zigbuild --release -p hotspot --target armv7-unknown-linux-gnueabihf.2.25
 ```
 
 If `cargo zigbuild` is not found, run `pipx ensurepath` and open a new terminal.
@@ -374,7 +374,7 @@ transmitter cabled to its own receiver at -40 dB:
 - An earlier version received 291 transmissions of 1 to 160 s whole: 37,044
   frames, none lost.
 - ECHO sent back all 75 frames of a test transmission.
-- The hotspot used about 43 % of the Pluto's processor and 3 MB of memory. An
+- The hotspot used about 41 % of the Pluto's processor and 3 MB of memory. An
   open status page added under 1 %.
 - With the program killed while transmitting, the watchdog switched the
   transmitter off in about 1 s. A transmission of 196 s was cut off at 180 s. When

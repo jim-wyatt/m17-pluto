@@ -4,7 +4,7 @@
 //! Each datagram goes behind its length in two bytes. An empty one only says
 //! that this end is still there.
 
-use crate::link::{Open, open};
+use crate::link::{DEFAULT_PORT, Open, open};
 use std::{
     io::{self, ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddr, UdpSocket},
@@ -155,6 +155,21 @@ impl End for Remote {
         }
         received
     }
+}
+
+/// The board's end as a program: its input and output carry the traffic. Takes
+/// the arguments after the program's name, and only returns if something is
+/// wrong. `None` if the arguments are not `--board [PORT]`.
+pub fn board(args: &[&str]) -> Option<String> {
+    let port = match args {
+        ["--board"] => DEFAULT_PORT,
+        ["--board", port] => port.parse().ok()?,
+        _ => return None,
+    };
+    Some(match Board::new(port) {
+        Ok(end) => run(io::stdin(), io::stdout(), end, || ()).to_string(),
+        Err(e) => format!("port {port}: {e}"),
+    })
 }
 
 /// Pass datagrams both ways until something breaks, and say what. Calls `ready`

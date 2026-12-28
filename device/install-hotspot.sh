@@ -18,20 +18,17 @@ grep -q '^uri = "local:"' "$config" || {
     echo "$config needs uri = \"local:\" to run on a Pluto" >&2
     exit 1
 }
-for program in hotspot m17-tunnel; do
-    [ -f "$built/$program" ] || {
-        echo "$built/$program is missing. Build it first: ci/check.sh cross armv7-unknown-linux-gnueabihf.2.25" >&2
-        exit 1
-    }
-done
-for program in hotspot m17-tunnel; do
-    xz -9e -c "$built/$program" >"$pack/$program.xz"
-done
+[ -f "$built/hotspot" ] || {
+    echo "$built/hotspot is missing. Build it first: ci/check.sh cross armv7-unknown-linux-gnueabihf.2.25" >&2
+    exit 1
+}
+# The numbers suit ARM code, whose instructions are four bytes long.
+xz --lzma2=preset=9e,lc=1,lp=2,pb=2 -c "$built/hotspot" >"$pack/hotspot.xz"
 cp "$cd_to/hotspot.sh" "$pack/hotspot.sh"
 cp "$config" "$pack/hotspot.toml"
 (cd "$pack" && md5sum ./* >sums)
 
-# The old programs go first, as there is no room for two of each. If that is
+# The old program goes first, as there is no room for two. If that is
 # interrupted, the hotspot does not start until this has run again.
 # shellcheck disable=SC2087,SC2016
 tar -C "$pack" -cf - . | ${SSH:-ssh} "$host" '
@@ -43,8 +40,9 @@ tar -C "$pack" -cf - . | ${SSH:-ssh} "$host" '
             "nothing starts it again if it ends"
     [ ! -f $store/hotspot.sh ] || sh $store/hotspot.sh stop
     cd $store
+    # Older versions had an m17-tunnel.xz as well.
     rm -f hotspot.xz m17-tunnel.xz
-    cp $new/hotspot.xz $new/m17-tunnel.xz $new/hotspot.sh $new/hotspot.toml .
+    cp $new/hotspot.xz $new/hotspot.sh $new/hotspot.toml .
     chmod 700 hotspot.sh; chmod 600 hotspot.toml
     sync; md5sum -c $new/sums >/dev/null; rm -rf $new
     grep -q "^sh $store/hotspot.sh start" autorun.sh 2>/dev/null ||

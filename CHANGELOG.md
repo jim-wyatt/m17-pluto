@@ -50,7 +50,8 @@ not been tried with a real handheld, and has transmitted only through a cable.
   written to a file. OpenRTX's M17 receiver decodes that file, in software.
 - The hotspot can run on the Pluto itself, start at power-up, and reach a
   reflector, by name, IPv4 or IPv6 address, through the computer it is plugged
-  into (`m17-tunnel`).
+  into (`m17-tunnel`). It takes less than half of the 896 KB of storage that a Pluto
+  has for it.
 - A simulated reflector, to try the hotspot without the internet.
 - A checklist of [bench tests](docs/bench-tests.md) on real hardware.
 - `listen --record` names the file by date, frequency and gain when given a

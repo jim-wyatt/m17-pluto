@@ -34,9 +34,10 @@ start)
 keep)
     shift
     echo $$ >"$run/keeper.pid"
-    # The other half of m17-tunnel, which the PC starts over ssh.
-    unpack m17-tunnel || say "cannot unpack m17-tunnel"
     unpack hotspot || { say "cannot unpack the hotspot"; exit 1; }
+    # Under this name it is the other half of m17-tunnel, which the PC starts
+    # over ssh.
+    ln -sf hotspot "$run/m17-tunnel"
     if ! problem=$("$run/hotspot" "$config" --check 2>&1); then
         say "not started: $problem"
         exit 1
