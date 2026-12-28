@@ -3,7 +3,7 @@
 use crate::air::SILENCE;
 use m17_net::packet::{LAST_FRAME, StreamPacket, is_signature};
 use m17_phy::rx::Event;
-use m17_sys::{Lsf, TYPE_ENCRYPTION, TYPE_VOICE_STREAM};
+use m17_sys::{Lsf, TYPE_ENCRYPTION, TYPE_META, TYPE_VOICE_STREAM};
 
 /// 180 s. A transmitter stuck on must not hold the reflector for ever.
 pub const MAX_FRAMES: u32 = 180 * 25;
@@ -136,8 +136,17 @@ impl Relay {
     }
 
     fn lsf(&mut self, lsf: Lsf, out: &mut Vec<Action>) {
-        // Within a transmission only the metadata may change.
-        let same = self.lsf.is_some_and(|old| old.0[..14] == lsf.0[..14]);
+        // Within a transmission only the metadata may change, and what kind it is.
+        let same = self.lsf.is_some_and(|old| {
+            let both = old.type_field() | lsf.type_field();
+            let may_change = if both & TYPE_ENCRYPTION == 0 {
+                TYPE_META
+            } else {
+                0
+            };
+            let changed = old.type_field() ^ lsf.type_field();
+            old.0[..12] == lsf.0[..12] && changed & !may_change == 0
+        });
         if same {
             self.lsf = Some(lsf);
             return;
