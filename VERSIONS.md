@@ -52,6 +52,7 @@ libiio is 1.0.0 (22 Sep 2026), the latest, from ADI's own package, as Ubuntu has
 ## Rust
 
 `Cargo.lock` has the exact version of every crate. None has an update waiting.
+`rust-toolchain.toml` pins the compiler: raise it there.
 
 | Component | In use | Latest |
 |---|---|---|
@@ -63,9 +64,40 @@ libiio is 1.0.0 (22 Sep 2026), the latest, from ADI's own package, as Ubuntu has
 | cmake crate | 0.1.58 | 0.1.58 |
 | cargo-zigbuild (ARM builds) | 0.25.1 | 0.25.1 |
 | Zig (ARM builds) | 0.17.1 | 0.17.1 |
+| cargo-deny (dependency checks) | 0.22.3 | 0.22.3 |
+| cargo-cyclonedx (list of parts in a release) | 0.5.10 | 0.5.10 |
+| reuse (licence checks, from pipx) | 6.3.0 | 6.3.0 |
 | cargo-fuzz (fuzzing) | 0.13.2 | 0.13.2 |
 | libfuzzer-sys (fuzzing) | 0.4.13 | 0.4.13 |
-| Rust nightly (fuzzing only) | 1.103.0, 27 Dec 2026 | changes daily |
+| Rust nightly (fuzzing only) | `nightly-2026-12-27` | changes daily |
+
+Some versions are also written where they are used: cargo-zigbuild and Zig in
+`ci/zig-requirements.txt`, cargo-deny, cargo-cyclonedx and cargo-fuzz in
+`.github/workflows`, the nightly in `fuzz/run.sh`, and libiio in
+`ci/install-libiio.sh`. Dependabot does not raise these.
+
+## GitHub workflows
+
+They run on GitHub's Ubuntu 26.04 machines. Each action is pinned to the commit
+of a release, and Dependabot raises them.
+
+| Component | In use | Latest |
+|---|---|---|
+| actions/checkout | 7.0.1 | 7.0.1 |
+| actions/upload-artifact | 7.0.2 | 7.0.2 |
+| actions/download-artifact | 8.0.2 | 8.0.2 |
+| actions/attest | 4.2.2 | 4.2.2 |
+| github/codeql-action | 4.39.7 | 4.39.7 |
+| ossf/scorecard-action | 2.6.0 | 2.6.0 |
+
+To check the workflows and scripts on the PC, from their makers' releases:
+
+| Component | In use | Latest |
+|---|---|---|
+| shellcheck (GitHub's machines have 0.11.0) | 0.12.0 | 0.12.0 |
+| actionlint | 1.7.12 | 1.7.12 |
+| zizmor | 1.33.1 | 1.33.1 |
+| scorecard | 5.7.0 | 5.7.0 |
 
 ## Source code we include
 

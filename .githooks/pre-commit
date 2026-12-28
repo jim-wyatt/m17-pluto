@@ -1,15 +1,15 @@
 #!/bin/sh
 # The checks that must pass before a commit. Switch them on once per clone:
 #   git config core.hooksPath .githooks
+# GitHub runs the same ones, and more: see ci/check.sh.
 set -eu
 
 # Git points these at the commit in progress, which confuses the builds that
 # ask git about a submodule.
 staged=$(git diff --cached --name-only --diff-filter=ACMRD)
 unstaged=$(git diff --name-only)
+# shellcheck disable=SC2046
 unset $(git rev-parse --local-env-vars)
-
-command -v cargo >/dev/null || PATH=$PATH:$HOME/.cargo/bin
 
 step() {
     echo "pre-commit: $*"
@@ -20,28 +20,19 @@ step() {
     fi
 }
 
-for script in $(printf '%s\n' "$staged" | grep -E '\.sh$|^\.githooks/' || :); do
-    [ ! -f "$script" ] || step sh -n "$script"
-done
-
 # Nothing below reads text for people, except the notes beside test data.
 printf '%s\n' "$staged" | grep -qvE '\.md$|^$' || exit 0
 
 if [ -n "$unstaged" ]; then
     echo "pre-commit: these have changes that are checked but not committed:"
-    printf '  %s\n' $unstaged
+    printf '%s\n' "$unstaged" | sed 's/^/  /'
 fi
 
-step cargo fmt --check
-step cargo clippy --all-targets -- -D warnings
-step cargo test
-
-# The boards. Skipped without the tools, see "Build for the boards" in README.md.
-PATH=$PATH:$HOME/.local/bin
-if command -v cargo-zigbuild >/dev/null; then
-    : "${CARGO_ZIGBUILD_ZIG_PATH:=$HOME/.local/bin/python-zig}"
-    export CARGO_ZIGBUILD_ZIG_PATH
-    step cargo zigbuild --release -p hotspot -p m17-net --target armv7-unknown-linux-gnueabihf.2.25
+step ci/check.sh lint
+step ci/check.sh test
+# Skipped without the tools, see "Run it on the Pluto" in README.md.
+if [ -x "$HOME/.local/bin/cargo-zigbuild" ] || command -v cargo-zigbuild >/dev/null; then
+    step ci/check.sh cross
 else
-    echo "pre-commit: cargo-zigbuild is missing, so the ARM build is not checked"
+    echo "pre-commit: cargo-zigbuild is missing, so the ARM builds are not checked"
 fi

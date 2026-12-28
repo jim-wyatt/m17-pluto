@@ -1,0 +1,61 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Issues are public. Replace callsigns with N0CALL and remove passwords
+        from everything you paste or attach. Report security problems privately,
+        not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: And how to make it happen again, if you know.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "`git rev-parse --short HEAD`"
+    validations:
+      required: true
+  - type: dropdown
+    id: board
+    attributes:
+      label: Where does the hotspot run?
+      options:
+        - PC with an ADALM-Pluto
+        - On the ADALM-Pluto itself
+        - On a PlutoSky R1
+        - No radio (files or simulation)
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware of the board and of your handheld
+      description: For example the Pluto firmware version. Say "no radio" if none.
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: Your hotspot.toml, without your callsign and any password.
+      render: toml
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Replace callsigns with N0CALL.
+      render: text
+  - type: textarea
+    id: recording
+    attributes:
+      label: IQ recording, if the problem is on the air
+      description: >-
+        Attach a short one or link to it, with its sample rate and format. It may
+        hold callsigns and voices, yours or other people's: share only what you
+        may make public.

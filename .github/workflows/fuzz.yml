@@ -1,0 +1,42 @@
+# Feeds hostile input to the parsers: shortly for a change to the code, longer
+# every week. What it learns is not kept. A crash becomes an ordinary test, see
+# fuzz/README.md.
+name: Fuzz
+
+on:
+  pull_request:
+    paths: ["crates/**", "fuzz/**"]
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    name: Fuzz
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - run: ci/install-libiio.sh
+      - run: rustup toolchain install
+      - run: cargo install --locked cargo-fuzz@0.13.2
+      # All targets run at once, each for this many seconds.
+      - run: ci/check.sh fuzz "$TIME"
+        env:
+          TIME: ${{ github.event_name == 'schedule' && 900 || 60 }}
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz
+          path: |
+            fuzz/artifacts
+            fuzz/logs

@@ -1,0 +1,75 @@
+# Third-party code and data
+
+This project is licensed under [GPL-3.0-or-later](LICENSE). It contains or uses
+the following, each under its own licence.
+
+## In the programs
+
+| Component | Version | Licence | How it is used |
+|---|---|---|---|
+| [libm17](https://github.com/M17-Project/libm17) | commit `c749bb4` | GPL-2.0-or-later | submodule `crates/m17-sys/libm17`, compiled into the programs |
+| [libiio](https://github.com/analogdevicesinc/libiio) | v1.0.0 (`9a92966`) | LGPL-2.1-or-later, some files MIT | built for the boards from submodule `crates/iio/libiio` and linked statically; on the PC, ADI's installed library is linked dynamically |
+| Rust standard library, and the crates it is built from | 1.101.0 | MIT or Apache-2.0 for the library itself | linked statically |
+| Rust crates, below | `Cargo.lock` | below | linked statically |
+
+Because libm17 is compiled in, the programs are distributed under the GPL.
+libm17 allows any later version of it, and this project uses GPL-3.0-or-later,
+which also lets it take in Apache-2.0 code.
+
+The licence texts of the submodules are in `crates/m17-sys/libm17/LICENSE`, and
+in `crates/iio/libiio/COPYING.txt` and `COPYING_MIT.txt`. A copy of the programs
+must come with its source, including both submodules.
+
+The C library of the system is linked dynamically and is not part of this project.
+ARM builds also link in code from Zig's toolchain: LLVM's libunwind (Apache-2.0
+with the LLVM exception) and compiler support code.
+
+## Rust crates
+
+From `cargo deny list`, for the Linux targets we build. Where a crate offers
+several licences, any one of them may be chosen.
+
+In the programs:
+
+| Crates | Licence |
+|---|---|
+| bitflags, cfg-if, ctrlc, libc, num-complex, num-traits, serde, serde_core, serde_spanned, toml, toml_datetime, toml_parser, toml_writer | MIT or Apache-2.0 |
+| nix, winnow | MIT |
+
+Used only while building (bindings, compilers and macros):
+
+| Crates | Licence |
+|---|---|
+| autocfg, cc, cexpr, cmake, find-msvc-tools, glob, log, minimal-lexical, pkg-config, prettyplease, proc-macro2, quote, regex, regex-automata, regex-syntax, rustc-hash, serde_derive, shlex, syn | MIT or Apache-2.0 |
+| memchr | MIT or Unlicense |
+| clang-sys | Apache-2.0 |
+| nom | MIT |
+| bindgen | BSD-3-Clause |
+| libloading | ISC |
+| unicode-ident | (MIT or Apache-2.0) and Unicode-3.0 |
+
+Used only for fuzzing (`fuzz/Cargo.lock`), in addition:
+
+| Crates | Licence |
+|---|---|
+| arbitrary, derive_arbitrary, getrandom, jobserver | MIT or Apache-2.0 |
+| libfuzzer-sys | (MIT or Apache-2.0) and NCSA |
+
+## Not part of the programs
+
+| Component | Licence | Notes |
+|---|---|---|
+| [OpenRTX fork](https://github.com/sp5wwp/OpenRTX), branch `rt950pro-next` | GPL-3.0-or-later | optional submodule `firmware/rt950pro/OpenRTX`, the test radio's firmware |
+| `firmware/rt950pro/tx-signal/stubs/peripherals/gpio.h` | GPL-3.0-or-later | carries the OpenRTX contributors' notice |
+
+## Test data
+
+`crates/m17-radio/tests/data/openrtx_reference_48k.s16` is the first 3 seconds of
+`tests/unit/assets/M17_test_baseband.raw` from
+[OpenRTX](https://github.com/OpenRTX/OpenRTX) at commit `081eb87`, copyright the
+OpenRTX contributors, GPL-3.0-or-later.
+
+The other recordings, and the reflector capture, were made for this project by
+running other people's programs. How each was made is recorded beside it:
+[radio](crates/m17-radio/tests/data/README.md),
+[reflector](crates/m17-net/tests/data/README.md).

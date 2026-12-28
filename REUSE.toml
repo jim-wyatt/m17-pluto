@@ -1,0 +1,17 @@
+# Who holds the copyright of each file and under which licence, as
+# https://reuse.software/spec-3.3/ describes. Check with `reuse lint`.
+# Submodules are not covered: they keep their own licences, see THIRD-PARTY.md.
+# Where several tables match a file, the last one wins.
+version = 1
+
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "The M17 hotspot authors"
+SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# The first 3 seconds of tests/unit/assets/M17_test_baseband.raw from OpenRTX.
+[[annotations]]
+path = "crates/m17-radio/tests/data/openrtx_reference_48k.s16"
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright 2020-2026 OpenRTX Contributors"
+SPDX-License-Identifier = "GPL-3.0-or-later"

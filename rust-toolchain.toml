@@ -1,0 +1,6 @@
+# The compiler for everything but fuzzing, which needs a nightly (fuzz/run.sh).
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["armv7-unknown-linux-gnueabihf", "aarch64-unknown-linux-gnu"]

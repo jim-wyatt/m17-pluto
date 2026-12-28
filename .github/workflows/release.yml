@@ -1,0 +1,67 @@
+# Pushing a tag like v0.1.0 makes a draft release. Look at it, then publish it by
+# hand. ci/release.sh does the work, and can be tried without a tag.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: true
+      - run: ci/install-libiio.sh
+      - run: pip install --user --break-system-packages --require-hashes -r ci/zig-requirements.txt
+      - run: rustup toolchain install
+      - run: cargo install --locked cargo-cyclonedx@0.5.10
+      - run: ci/release.sh "${TAG#v}" release
+        env:
+          TAG: ${{ github.ref_name }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release
+          if-no-files-found: error
+
+  # Apart from the build, so that nothing the build runs can write to GitHub.
+  publish:
+    name: Draft the release
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # to make the release
+      id-token: write # to sign as this workflow
+      attestations: write # to store the signature
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+      - run: sha256sum -c SHA256SUMS
+      # States which workflow and commit made these files.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: attest
+        with:
+          subject-path: m17-hotspot-*
+      - run: |
+          cp "$BUNDLE" "m17-hotspot-${TAG#v}.intoto.jsonl"
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" \
+              --notes-file notes.md SHA256SUMS m17-hotspot-*
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}

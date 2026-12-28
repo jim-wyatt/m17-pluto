@@ -1,0 +1,41 @@
+# Which crates may be used. Check both workspaces:
+#   cargo deny check
+#   cargo deny --manifest-path fuzz/Cargo.toml check
+
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "armv7-unknown-linux-gnueabihf",
+    "aarch64-unknown-linux-gnu",
+]
+
+[advisories]
+# Known vulnerabilities are always refused.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+
+[licenses]
+include-dev = true
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "GPL-3.0-or-later",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+]
+# Only the fuzzers use this crate.
+exceptions = [{ crate = "libfuzzer-sys", allow = ["NCSA"] }]
+unused-license-exception = "allow"
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Our own crates name each other by path, without a version.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
