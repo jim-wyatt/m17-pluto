@@ -12,7 +12,8 @@ On a PC the log is what the program prints. On a Pluto, run
 
 ### `radio: connecting to ip:192.168.2.1: ...; trying again`
 
-The Pluto does not answer. The hotspot keeps trying, and prints this advice once:
+The Pluto does not answer. Without `--transmit`, the hotspot keeps trying and prints
+this advice once. With `--transmit` it exits instead, with `error: TX: connecting to ...`.
 
 ```text
 radio: try `iio_info -u ip:192.168.2.1`, and check the cable and the Pluto's USB driver on the computer; only one program can use the radio at a time; see docs/troubleshooting.md
@@ -102,6 +103,16 @@ The hotspot relays unencrypted voice only.
 
 `listen_only = true` is set.
 
+### `RF: stopped relaying: longer than 180 s`
+
+A transmission from your radio is cut off at 180 s, so that a transmitter stuck on
+does not hold the reflector. The next transmission is relayed as usual.
+
+### `RF: end, ..., N not sent for want of a link`
+
+The reflector link was not up when those frames came, so they were not sent.
+Look for the reflector lines before it.
+
 ### Nothing arrives from a reflector that runs on another computer
 
 WSL in its default network mode passes replies, but not packets nobody asked for.
@@ -132,6 +143,10 @@ also not to receive: the log says `not started: ...` with the reason.
 Install the [watchdog](../device/README.md#transmit-watchdog), and check the
 Pluto's log with `grep tx-watchdog /var/log/messages`.
 
+### `TX: ..., stays off: encrypted` or `stays off: not a plain voice stream`
+
+The hotspot puts unencrypted voice on the air and nothing else.
+
 ### `TX: end, ..., nothing arrives any more`
 
 The reflector stopped sending in the middle of a transmission, or its packets get
@@ -149,6 +164,18 @@ the next one is tried again.
 ### `TX: samples came too late, leaving gaps...`
 
 The computer or the USB link did not keep up with the transmission.
+
+## On the Pluto
+
+### `REMOTE HOST IDENTIFICATION HAS CHANGED`
+
+The Pluto has a new SSH identity, as it makes one at every power-up unless it is
+kept. Keep it: see [Before the first install](../device/README.md#before-the-first-install).
+Then remove the old one on the computer, and connect again:
+
+```sh
+ssh-keygen -R 192.168.2.1
+```
 
 ## The status page
 
