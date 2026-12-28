@@ -80,6 +80,10 @@ pub struct Reflector {
     #[serde(default = "default_port")]
     pub port: u16,
     pub module: char,
+    /// Goes into the ninth place of the callsign on the link, where M17
+    /// hotspots put an H. Empty for none.
+    #[serde(default = "default_suffix")]
+    pub suffix: String,
     /// Relay nothing from the radio.
     #[serde(default)]
     pub listen_only: bool,
@@ -101,6 +105,10 @@ fn default_port() -> u16 {
     DEFAULT_PORT
 }
 
+fn default_suffix() -> String {
+    "H".into()
+}
+
 fn default_buffer() -> u64 {
     200
 }
@@ -119,6 +127,17 @@ impl Config {
                 ..
             }) => list.clone(),
             _ => vec![self.callsign.clone()],
+        }
+    }
+
+    /// The callsign to link with. A listen-only link takes no suffix, and there
+    /// is no room for one after nine characters.
+    pub fn link_callsign(&self) -> String {
+        match &self.reflector {
+            Some(r) if !r.listen_only && !r.suffix.is_empty() && self.callsign.len() < 9 => {
+                format!("{:8}{}", self.callsign, r.suffix)
+            }
+            _ => self.callsign.clone(),
         }
     }
 
@@ -151,6 +170,10 @@ impl Config {
             }
             if !reflector.module.is_ascii_uppercase() {
                 return Err("reflector.module must be a letter from A to Z".into());
+            }
+            let plain = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit();
+            if reflector.suffix.len() > 1 || !reflector.suffix.chars().all(plain) {
+                return Err("reflector.suffix must be one letter or digit, or empty".into());
             }
             let address = m17_sys::address(&self.callsign);
             if reflector.listen_only && !address.is_ok_and(|a| may_listen(&a)) {

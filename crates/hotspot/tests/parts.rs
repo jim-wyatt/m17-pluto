@@ -62,9 +62,19 @@ fn relays_only_listed_callsigns_with_plain_voice() {
     assert_eq!(verdict("W1AW", TYPE_VOICE_STREAM), Ok(()));
     assert_eq!(verdict("W1AW H", TYPE_VOICE_STREAM), Ok(()));
     assert_eq!(verdict("W1AW-7", TYPE_VOICE_STREAM), Ok(()));
+    for whole in [
+        "W1AW    H",
+        "W1AW-4H",
+        "W1AW/P",
+        "W1AW/3A",
+        "EA8/W1AW",
+        "F/W1AW",
+    ] {
+        assert_eq!(verdict(whole, TYPE_VOICE_STREAM), Ok(()), "{whole}");
+    }
     // Voice and data, and CAN 5.
     assert_eq!(verdict("W1AW", 0x0007 | 5 << 7), Ok(()));
-    for other in ["W1AWX", "W1A", "N0CALL", "#W1AW"] {
+    for other in ["W1AWX", "W1A", "N0CALL", "#W1AW", "EA8/N0CAL", "N0CAL/W1"] {
         if let Ok(lsf) = Lsf::new(other, "@ALL", TYPE_VOICE_STREAM) {
             let out = relay(&[Event::Lsf(lsf), heard(0, true)]);
             assert_eq!(out, [Action::Start(lsf, Err(Refusal::Callsign))]);
@@ -312,7 +322,21 @@ fn configuration_is_checked() {
 
     let reflector = "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"A\"\n";
     assert_eq!(Config::parse(reflector).unwrap().relay_from(), ["W1AW"]);
+    for (callsign, extra, link) in [
+        ("W1AW", "", "W1AW    H"),
+        ("KI4DZW-1", "", "KI4DZW-1H"),
+        ("KI4DZW-12", "", "KI4DZW-12"),
+        ("W1AW", "suffix = \"R\"", "W1AW    R"),
+        ("W1AW", "suffix = \"\"", "W1AW"),
+        ("W1AW", "listen_only = true", "W1AW"),
+    ] {
+        let text = format!("{}{extra}", reflector.replace("W1AW", callsign));
+        let config = Config::parse(&text).unwrap();
+        assert_eq!(config.link_callsign(), link);
+        assert_eq!(config.callsign, callsign);
+    }
     for bad in [
+        "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"A\"\nsuffix = \" H\"",
         "callsign = \"W1AW\"\nspelling = 1",
         "callsign = \"@ALL\"",
         "callsign = \"W1AW\"\n[radio]\nfrequency_mhz = 44.1",

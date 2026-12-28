@@ -20,6 +20,7 @@ can = 0             # channel access number
 # port = 17000
 # name = "M17-ABC A"               # shown on radios that hear its traffic
 # module = "A"
+# suffix = "H"        # marks the link as a hotspot, as in "W1AW    H"
 # listen_only = false
 # relay_from = ["CALL1", "CALL2"]   # only your own callsign if left out
 # buffer_ms = 200

@@ -138,7 +138,21 @@ impl Relay {
     }
 }
 
-/// A callsign without a suffix such as " H", "-7" or "/P".
+/// A callsign without a suffix such as " H", "-7" or "/P", or a country prefix
+/// such as "EA8/".
 fn base(callsign: &str) -> &str {
-    callsign.split([' ', '-', '/', '.']).next().unwrap_or("")
+    let mut parts = callsign.split([' ', '-', '/', '.']);
+    let first = parts.next().unwrap_or("");
+    match parts.next() {
+        Some(second) if callsign[first.len()..].starts_with('/') && !is_whole(first) => second,
+        _ => first,
+    }
+}
+
+/// Whether letters follow the digits, as in "W1AW" but not in "EA8" or "F".
+fn is_whole(callsign: &str) -> bool {
+    let after_prefix = callsign
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .trim_start_matches(|c: char| c.is_ascii_uppercase());
+    after_prefix.ends_with(|c: char| c.is_ascii_uppercase())
 }

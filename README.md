@@ -50,7 +50,9 @@ cargo run --release -p hotspot -- hotspot.toml
 ```
 
 Without a `[reflector]` section it only listens to the radio. With one, it relays
-only the callsigns in `relay_from`, which is your own if you leave it out. To use
+only the callsigns in `relay_from`, which is your own if you leave it out. They
+match with any suffix or country prefix. The link itself carries your callsign
+with an `H` in the ninth place, as other hotspots do; `suffix` changes that. To use
 a recording in place of the radio, add `--iq FILE cs16 RATE 0`.
 
 To see what the hotspot would transmit, set `enabled = true` under `[transmit]`

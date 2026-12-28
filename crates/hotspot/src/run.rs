@@ -44,13 +44,16 @@ pub fn run(
     let (mut link, delay, target) = match &config.reflector {
         Some(r) => {
             let settings = client::Config {
-                callsign: config.callsign.clone(),
+                callsign: config.link_callsign(),
                 module: r.module,
                 listen_only: r.listen_only,
             };
             let link = Link::new(&r.host, r.port, &settings).map_err(|e| e.to_string())?;
             let target = format!("{}:{} module {}", r.host, r.port, r.module);
-            log(format!("reflector: linking to {target}"));
+            log(format!(
+                "reflector: linking to {target} as {}",
+                settings.callsign
+            ));
             (Some(link), r.buffer(), target)
         }
         None => (None, Duration::ZERO, String::new()),

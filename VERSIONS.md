@@ -18,7 +18,7 @@ There is no package manager: ADI releases the whole system as one image.
 |---|---|---|---|
 | ADI firmware | v0.40 | v0.40 (14 Dec 2026) | |
 | FPGA design (hdl) | 2026.1.0 | part of the firmware | |
-| U-Boot (boot loader) | v0.20, built 6 Jul 2020 | `b234c`, with v0.40 | behind: a firmware update does not replace it. A failed update of its own can leave the board unable to start |
+| U-Boot (boot loader) | 2025.01 (`b234c`) | the one in v0.40 | updated by itself, from `boot.frm`: a firmware update does not replace it. It needs its own settings block, so the board's settings have to be carried over. A failed update can leave the board unable to start |
 | Linux | 6.12.77 | 6.12.123 | longterm series, still maintained |
 | Buildroot | 2026.02 | 2026.11 | |
 | Dropbear (SSH) | 2025.89 | 2026.95 | |
