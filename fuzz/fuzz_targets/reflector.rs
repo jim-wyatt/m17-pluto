@@ -132,7 +132,10 @@ impl World {
                     self.air.finished(self.now);
                 }
             } else {
-                assert!(self.now < self.last_order + STARVED, "left the transmitter waiting");
+                assert!(
+                    self.now < self.last_order + STARVED,
+                    "left the transmitter waiting"
+                );
                 assert!(self.silence <= 25, "on the air for nothing but silence");
             }
         }
@@ -231,5 +234,8 @@ fuzz_target!(|ops: Vec<Op>| {
         world.wait(Duration::from_millis(50));
     }
     assert_eq!(world.playout.next_due(), None, "still playing after 30 s");
-    assert!(!world.keyed && world.air.idle(), "still on the air after 30 s");
+    assert!(
+        !world.keyed && world.air.idle(),
+        "still on the air after 30 s"
+    );
 });

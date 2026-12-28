@@ -82,7 +82,9 @@ gh release verify-asset vX.Y.Z FILE --repo jim-wyatt/m17-pluto
 The handling of reflector datagrams, radio frames, radio signals, relayed
 transmissions and requests to the status page is fuzzed for every pull request and
 for longer every week, with libm17's C code built with sanitizers for most of them.
+The one for radio signals starts from a few made-up transmissions.
 [fuzz](fuzz/README.md) lists what each target checks.
 
-Every pull request also goes through CodeQL, for the Rust code and the GitHub
-workflows, and its crates are checked against the known security holes.
+Every pull request also goes through CodeQL, for the Rust code, the status page's
+JavaScript and the GitHub workflows, and its crates are checked against the known
+security holes.

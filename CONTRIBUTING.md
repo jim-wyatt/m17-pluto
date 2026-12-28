@@ -31,10 +31,11 @@ git config core.hooksPath .githooks
 ```
 
 The hook runs `lint`, `test` and, if `cargo-zigbuild` is installed, `cross` of
-[ci/check.sh](ci/check.sh). GitHub runs the same for every pull request, and also
-`deny`, which checks the crates for known holes and licences, `site`, which builds
-the website and checks its links, the fuzzers for a minute each, and CodeQL, a
-security scanner.
+[ci/check.sh](ci/check.sh), and `site` when `README.md` changes. GitHub runs
+these for every pull request, and also `arm-test`, some of the tests as armv7
+under qemu-user, `deny`, which checks the crates for known holes and licences,
+`site`, which builds the website and checks its links, the fuzzers for a minute
+each, and CodeQL, a security scanner.
 
 ## Tools for working on it
 
@@ -84,7 +85,7 @@ A push to `main` publishes the site.
 
 1. Fork, and make a branch from `main`.
 2. Make your change, with tests.
-3. Check that the two commands below pass. `lint` needs `shellcheck`.
+3. Check that the two commands below pass. `lint` needs `shellcheck` and `reuse`.
 4. Open a pull request against `main`, and say how you tested it.
 
 Nobody can push to `main` directly, the maintainer included. A pull request can be
@@ -153,6 +154,8 @@ For the maintainer:
    git tag -s vX.Y.Z -m vX.Y.Z origin/main
    git push origin vX.Y.Z
    ```
+
+   A tag whose commit is not part of `main` is refused.
 
 4. Download the files of the draft with `gh release download vX.Y.Z` and
    [check them](SECURITY.md#check-a-download). Try the programs.

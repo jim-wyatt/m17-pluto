@@ -1,11 +1,14 @@
 # https://docs.github.com/en/code-security/dependabot/working-with-dependabot/dependabot-options-reference
+# A release has to be a week old before it is proposed. Security updates do not
+# wait.
 version: 2
 updates:
   - package-ecosystem: cargo
     directories: ["/", "/fuzz"]
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     groups:
       cargo:
         update-types: [minor, patch]
@@ -14,7 +17,8 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     groups:
       actions:
         update-types: [minor, patch]
@@ -26,17 +30,20 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
 
   # cargo-zigbuild and Zig. It rewrites the hashes too.
   - package-ecosystem: pip
     directory: "/ci"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: rust-toolchain
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7

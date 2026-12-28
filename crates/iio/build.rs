@@ -11,6 +11,10 @@ fn main() {
     } else {
         bundled()
     };
+    println!(
+        "cargo:rerun-if-changed={}",
+        include.join("iio/iio.h").display()
+    );
     bindgen::Builder::default()
         .header(include.join("iio/iio.h").to_str().unwrap())
         .clang_arg(format!("-I{}", include.display()))

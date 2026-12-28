@@ -77,6 +77,9 @@ Some versions are also written where they are used: cargo-zigbuild and Zig in
 `ci/install-libiio.sh` and the quick start of `README.md`. Dependabot raises only
 cargo-zigbuild and Zig.
 
+`fuzz/Cargo.lock` is a second lock file. After changing what a crate depends on,
+bring it up to date too, or "Dependencies" and `lint` can fail.
+
 ## GitHub workflows
 
 They run on GitHub's Ubuntu 26.04 machines. Each action is pinned to the commit
@@ -94,6 +97,16 @@ of a release, and Dependabot raises them.
 | actions/deploy-pages | 5.0.1 | 5.0.1 |
 
 The website is built by `site/build.py` with the Python 3 of the machine.
+
+From Ubuntu's packages on GitHub's machines:
+
+| Package | Version | For |
+|---|---|---|
+| reuse | 5.0.2 (latest is 6.3.0) | licence checks |
+| qemu-user | 10.2.1 | the armv7 tests |
+| libc6-armhf-cross | 2.43 | the armv7 tests |
+
+Dependabot waits until a release is a week old. Security updates do not wait.
 
 To check the workflows and scripts on the PC, from their makers' releases:
 

@@ -221,7 +221,14 @@ fuzz_target!(|input: Input| {
             Op::Guess(times) => {
                 let bytes = request(0, 0, 0, 4, &[(0, 2)]);
                 for _ in 0..*times % 16 {
-                    let response = answer(&mut guard, now, local, local.ip(), bytes.as_bytes(), |_, _| {});
+                    let response = answer(
+                        &mut guard,
+                        now,
+                        local,
+                        local.ip(),
+                        bytes.as_bytes(),
+                        |_, _| {},
+                    );
                     wrong += u64::from(check(&response, Some(false)) == 401);
                 }
                 assert!(wrong <= 5 + (now - start).as_secs(), "too many guesses");
