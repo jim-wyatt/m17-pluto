@@ -54,3 +54,23 @@ If `/mnt/jffs2/autorun.sh` exists already, look at it first. To remove the
 watchdog, delete its line there and the script, and reboot.
 
 What it did is in the Pluto's log: `grep tx-watchdog /var/log/messages`.
+
+## Optional settings
+
+To keep the Pluto's SSH identity, which it otherwise makes anew at every power-up,
+run this on it once:
+
+```sh
+device_persistent_keys && chmod 600 /mnt/jffs2/etc/dropbear/*
+```
+
+The Pluto also shows up as a small USB drive. Windows may ask to encrypt that at
+every power-up, if it requires BitLocker on removable drives. To leave the drive
+empty, make this the first line of `/mnt/jffs2/autorun.sh`:
+
+```sh
+/etc/init.d/S45msd stop >/dev/null; echo > /sys/kernel/config/usb_gadget/composite_gadget/functions/mass_storage.0/lun.0/file
+```
+
+Firmware can then be updated over SSH only, with `update_frm.sh`. Without the
+line, the drive is back after the next power-up.
