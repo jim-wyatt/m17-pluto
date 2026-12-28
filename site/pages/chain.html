@@ -1,0 +1,158 @@
+<!-- title: How it works: the receive and transmit chains -->
+<!-- description: What happens to an M17 signal between the antenna and the reflector, step by step, with the sample rate at each step and links to the source code. -->
+<h1>How it works</h1>
+
+<p class="lead">This page follows a signal from the antenna to the voice data, and back again. It
+describes the code as it is today, and each step links to its source file.</p>
+
+<p>You need to know what FM is, and to have heard of I/Q. Four words come back often:</p>
+
+<ul>
+<li><strong>Sample rate.</strong> How many I/Q pairs are handled each second. 384 kS/s is 384,000
+a second. Less is less work.</li>
+<li><strong>Symbol.</strong> M17 sends 4800 symbols a second. Each is one of four frequencies:
+2400 or 800 Hz below the carrier, or 800 or 2400 Hz above it. This is called 4FSK.</li>
+<li><strong>Frame.</strong> 192 symbols, which take 40 ms: 8 that mark the start, and 184 with
+data. So there are 25 frames a second.</li>
+<li><strong>Tap.</strong> One stored number in a filter. A filter with 28 taps does 28 multiplications for
+each result.</li>
+</ul>
+
+<figure class="diagram">
+<div class="scroll" role="region" tabindex="0" aria-label="Drawing: eye diagram">
+<!-- diagram: eye -->
+</div>
+<figcaption>What the receiver works with, if all goes well: 80 short pieces of the signal, drawn
+over each other. At the right moment every piece is close to one of the four levels. Drawn from this
+project's own modulator and receive filters by
+<a href="{{repo}}/crates/m17-phy/examples/eye.rs">eye.rs</a>. Simulated, no noise.</figcaption>
+</figure>
+
+<p class="note">The software does the work on the processor: of a PC, with the Pluto on a USB cable,
+or of the Pluto itself. The Pluto's FPGA does one step of it each way, with the design
+that Analog Devices ships. Moving more there is a <a href="fpga.html">plan, not yet begun</a>.</p>
+
+<h2 id="receive">Receive</h2>
+
+<figure class="diagram">
+<div class="scroll" role="region" tabindex="0" aria-label="Drawing: the receive chain">
+<!-- diagram: rx-chain -->
+</div>
+<figcaption>The receive chain today. The steps below say the same in words.</figcaption>
+</figure>
+
+<ol>
+<li><strong>Radio chip.</strong> The AD9363 is tuned 100 kHz below the channel. Direct conversion
+receivers have a false signal at exactly 0 Hz, and this keeps ours away from it. The chip delivers
+3.072 MS/s. <a href="{{repo}}/crates/m17-radio/src/pluto.rs">pluto.rs</a> sets it up, and reads
+each rate back to be sure.</li>
+<li><strong>Decimator in the FPGA.</strong> Analog Devices' own design filters the samples and
+keeps one in eight: 384 kS/s, as 16-bit I and Q. We only switch it on.</li>
+<li><strong>Mixer.</strong> From here on it is our software. The signal sits at +100 kHz, and is
+turned back to 0 Hz. The correction for the Pluto's crystal (<code>ppm</code>) is part of the same
+shift. <a href="{{repo}}/crates/m17-phy/src/mixer.rs">mixer.rs</a></li>
+<li><strong>First filter.</strong> 28 taps, and one sample in four is kept: 96 kS/s. It only
+removes what would otherwise fold onto the channel.
+<a href="{{repo}}/crates/m17-phy/src/filter.rs">filter.rs</a></li>
+<li><strong>Channel filter.</strong> 96 taps, and one sample in two is kept: 48 kS/s. It passes
+5 kHz either side of its middle (at -6 dB), hardly more than the signal needs. A test requires that
+everything from 8 kHz out is at least 65 dB down, both filters together.</li>
+<li><strong>Discriminator.</strong> FM is frequency, and frequency is how far the phase turns from
+one sample to the next. The result is a plain wave at 48 kS/s, ten samples per symbol.
+<a href="{{repo}}/crates/m17-phy/src/rx.rs">rx.rs</a>, as are the next four steps.</li>
+<li><strong>Matched filter.</strong> A root raised cosine (RRC) filter with 81 taps, which come from
+libm17. The transmitter uses the same shape. Together they make each symbol clear at its own moment,
+without a remainder of its neighbours.</li>
+<li><strong>Sync search.</strong> Every frame starts with eight known symbols, the sync word. While nobody is
+heard, the receiver compares every sample position with them. Once it follows a transmission, it
+looks only two samples either side of where the next frame should start.</li>
+<li><strong>Symbol fit.</strong> With a whole frame there, the receiver estimates three things from
+all 184 symbols: the exact moment to read them (between samples), the deviation, and the carrier
+error. It goes over them three times. There is no clock recovery loop that runs all the time.</li>
+<li><strong>Moving the filter.</strong> The channel filter is so narrow that a transmitter a little
+off frequency would be cut on one side. So the measured carrier error moves the middle of the filter
+to the signal. When the transmission ends, the filter goes back to 0 Hz.</li>
+<li><strong>Decoder.</strong> <a href="{{repo}}/crates/m17-sys/src/lib.rs">libm17</a>, the
+M17 Project's C library, corrects bit errors and takes the frame apart. It gets the symbols as
+measured, not rounded, so that it knows which ones are doubtful.</li>
+<li><strong>Is it real?</strong> Noise alone looks like a sync word all the time. Nothing is
+reported until a start frame with a correct checksum arrives, or two voice frames in a row whose
+numbers follow on from each other. After six frames without a sync word, the transmission counts as
+lost.</li>
+</ol>
+
+<p>The frames then go to the hotspot, which decides what to do with them. It has no voice codec: the
+voice data passes through unchanged.</p>
+
+<p>A recording goes the same way. <a href="{{repo}}/crates/hotspot/src/source.rs">source.rs</a>
+first converts it to 384 kS/s, in place of the radio chip and the decimator.</p>
+
+<h2 id="transmit">Transmit</h2>
+
+<figure class="diagram">
+<div class="scroll" role="region" tabindex="0" aria-label="Drawing: the transmit chain">
+<!-- diagram: tx-chain -->
+</div>
+<figcaption>The transmit chain today. The steps below say the same in words.</figcaption>
+</figure>
+
+<ol>
+<li><strong>What and when.</strong> <a href="{{repo}}/crates/hotspot/src/air.rs">air.rs</a>
+decides what goes on the air: traffic from the reflector, or an echo. It waits while somebody is
+heard, fills short gaps with silence, and ends a transmission just under 180 s.</li>
+<li><strong>Frame builder.</strong> libm17 turns each 16 bytes of voice into 192 symbols. A
+transmission is a preamble, a start frame with the callsigns, the voice frames, and an end
+marker.</li>
+<li><strong>Pulse shaping.</strong> The 81-tap RRC filter again. It makes ten samples from each
+symbol: 48 kS/s. <a href="{{repo}}/crates/m17-phy/src/tx.rs">tx.rs</a>, as are the next two
+steps.</li>
+<li><strong>Interpolator.</strong> 97 taps, and eight samples from each one: 384 kS/s. What comes
+out is still the wanted frequency, not yet I/Q.</li>
+<li><strong>Phase accumulator.</strong> A 32-bit counter goes round as fast as the wanted frequency
+says. A table of 1024 points on a circle turns it into I and Q. The phase never jumps, so this is
+clean FM of constant strength.</li>
+<li><strong>Level.</strong> The first and last 2 ms rise and fall smoothly, because a hard edge
+would splatter over the band
+(<a href="{{repo}}/crates/hotspot/src/transmitter.rs">transmitter.rs</a>). Everything is then
+multiplied by 0.7, to leave room for the next filter's overshoot
+(<a href="{{repo}}/crates/m17-radio/src/pluto.rs">pluto.rs</a>).</li>
+<li><strong>Interpolator in the FPGA.</strong> Analog Devices' design makes eight samples from each
+one: 3.072 MS/s.</li>
+<li><strong>Radio chip.</strong> For transmitting it is tuned to the channel itself, with the
+<code>ppm</code> correction.</li>
+</ol>
+
+<p>The hotspot does not receive while it transmits. It would only hear itself.</p>
+
+<h3 id="limits">What keeps the transmitter in check</h3>
+
+<p>The limits are in several places on purpose, so that one mistake is not enough:</p>
+
+<ul>
+<li>Transmitting is off unless it is switched on in the configuration and also on the command
+line.</li>
+<li><a href="{{repo}}/crates/m17-radio/src/pluto.rs">pluto.rs</a> tunes the transmitter only to ten
+fixed channels, and caps its gain at -20 dB.</li>
+<li><a href="{{repo}}/crates/hotspot/src/transmitter.rs">transmitter.rs</a> stops by itself after
+180 s, or when the next frame does not come within 0.2 s.</li>
+<li><a href="{{repo}}/device/tx-watchdog.sh">tx-watchdog.sh</a> is a program of its own on the
+Pluto. It switches the transmit oscillator off when no samples have moved for half a second, or when
+it has been on for 185 s. In a test it switched the
+transmitter off about 1 s after the hotspot was killed. What happens when the USB link is lost has not been
+tested. The hotspot tests it at every
+start, and does not transmit without it.</li>
+</ul>
+
+<h2 id="load">What it costs</h2>
+
+<p><span class="state measured">● Measured</span> The whole hotspot, running on the Pluto, used
+about 43 % of its processor and 3 MB of memory. How that divides over the steps above has not been
+measured. More on the <a href="status.html">status page</a>.</p>
+
+<h2 id="tested">How the chain is tested</h2>
+
+<p>A program that decodes only its own signal proves little: both ends can share a mistake. So the
+receiver is also tested with
+<a href="{{repo}}/crates/m17-radio/tests/data/README.md">signals that other M17 programs made</a>,
+with noise and with carrier and clock errors added. No real handheld has been received yet, and no
+independent receiver has checked the transmitter.</p>

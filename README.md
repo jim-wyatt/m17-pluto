@@ -1,5 +1,11 @@
 # M17 hotspot for the ADALM-Pluto, in Rust
 
+[![CI](https://github.com/jim-wyatt/m17-pluto/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jim-wyatt/m17-pluto/actions/workflows/ci.yml?query=branch%3Amain)
+[![CodeQL](https://github.com/jim-wyatt/m17-pluto/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/jim-wyatt/m17-pluto/actions/workflows/codeql.yml?query=branch%3Amain)
+[![Fuzz](https://github.com/jim-wyatt/m17-pluto/actions/workflows/fuzz.yml/badge.svg?branch=main)](https://github.com/jim-wyatt/m17-pluto/actions/workflows/fuzz.yml?query=branch%3Amain)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/jim-wyatt/m17-pluto/badge)](https://scorecard.dev/viewer/?uri=github.com/jim-wyatt/m17-pluto)
+[![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
+
 A hotspot for M17 amateur digital voice. The radio is an ADALM-Pluto. The program
 runs on a Linux PC or on the Pluto itself.
 
@@ -7,8 +13,13 @@ runs on a Linux PC or on the Pluto itself.
 
 The status page, shown with made-up example data.
 
+The website, with how it works and the plan for the FPGA:
+<https://jim-wyatt.github.io/m17-pluto/>
+
+<!-- site:experimental -->
 **It is experimental and has no release yet. It has not yet received a real
-handheld.**
+handheld, and has transmitted only through a cable.**
+<!-- /site:experimental -->
 
 What it does:
 
@@ -21,12 +32,14 @@ What it does:
 
 What to know before you start:
 
+<!-- site:warnings -->
 - **Transmitting is limited to ten channels of one US region's band plan**
   (SERA, 440.925 to 441.175 MHz). If that plan is not yours, do not transmit with
   it. You can still receive.
 - Nothing has been transmitted into an antenna, and harmonics and frequency
   accuracy have not been measured.
 - Voice only. No packet mode.
+<!-- /site:warnings -->
 
 More in [Status and limits](#status-and-limits).
 
@@ -219,10 +232,12 @@ and a gain of at most -20 dB, which is about -11 dBm on a Pluto. The default is
 -30 dB. These limits hold for this program only. The Pluto itself can tune and transmit far outside
 them.
 
+<!-- site:handheld -->
 **Never connect a handheld's antenna socket to the Pluto's input.** A 1 W
 handheld will destroy it. Use a dummy load and some distance, or about 60 dB of
 suitably rated attenuation. If another program transmits through a cable from the
 Pluto to its own receiver, put 30 dB of attenuation in the cable.
+<!-- /site:handheld -->
 
 Legal notes:
 
@@ -337,6 +352,7 @@ The hotspot has no voice codec. It passes Codec2 frames through unchanged.
 
 ## Status and limits
 
+<!-- site:measured -->
 Measured on 27 and 28 December 2026 with one ADALM-Pluto, firmware v0.40, its own
 transmitter cabled to its own receiver at -40 dB:
 
@@ -356,18 +372,22 @@ transmitter cabled to its own receiver at -40 dB:
 
 Decoding signals made by other M17 programs (jancona/m17 and OpenRTX) is tested
 in software.
+<!-- /site:measured -->
 
 Not done or not measured:
 
+<!-- site:not-done -->
 - No real handheld has been received.
 - Nothing has been transmitted into an antenna.
 - Harmonics and frequency accuracy have not been measured.
 - What happens to a transmission when the USB link is lost has not been tested.
 - Only the ADALM-Pluto has been tried. The same program is meant for the
   PlutoSky R1, but has not run on one.
+<!-- /site:not-done -->
 
 Limits:
 
+<!-- site:limits -->
 - Voice only, no packet mode.
 - Traffic from the reflector falls at most 2 s behind while the channel is busy.
   After that, beginnings are lost.
@@ -386,6 +406,7 @@ Limits:
   hotspot. With transmitting on, it goes on the air under your callsign.
 - M17 does not prove who is talking. `relay_from` keeps out other callsigns, not
   somebody who uses yours.
+<!-- /site:limits -->
 
 ## More
 

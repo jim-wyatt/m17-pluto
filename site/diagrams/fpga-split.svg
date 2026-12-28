@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 835" role="img" aria-labelledby="fpga-split-title fpga-split-desc" font-size="13">
+<title id="fpga-split-title">Proposed split between FPGA and processor</title>
+<desc id="fpga-split-desc">Receive runs down the left. In the FPGA: Analog Devices' decimator, which exists, then as proposals step 1 mixer and first filter, step 2 channel filter, step 4 discriminator and matched filter, and, undecided, the sync search. The symbol fit, decoder, relay rules and transmit limits stay on the processor. Transmit runs up the right: frames from the processor, then step 3, pulse shaping, interpolation and phase accumulator in the FPGA, then Analog Devices' interpolator, which exists.</desc>
+<defs>
+<marker id="fpga-split-head" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path class="d-arrow" d="M0 0 10 4 0 8z"/></marker>
+</defs>
+
+<rect class="d-lane" x="10" y="10" width="740" height="66" rx="6"/>
+<rect class="d-lane" x="10" y="108" width="740" height="478" rx="6"/>
+<rect class="d-lane" x="10" y="618" width="740" height="207" rx="6"/>
+
+<rect class="d-box" x="250" y="22" width="260" height="42" rx="4"/>
+<text class="d-text" x="380" y="48" font-size="15" font-weight="600" text-anchor="middle">AD9363 radio chip</text>
+<path class="d-line" marker-end="url(#fpga-split-head)" d="M250 43H200V124"/>
+<text class="d-text" x="190" y="100" text-anchor="end">3.072 MS/s</text>
+<path class="d-line" marker-end="url(#fpga-split-head)" d="M580 124V43H510"/>
+<text class="d-text" x="590" y="100">3.072 MS/s</text>
+
+<text class="d-text" x="390" y="131" font-weight="600" text-anchor="middle">FPGA</text>
+
+<rect class="d-box" x="70" y="124" width="260" height="56" rx="4"/>
+<text class="d-text" x="200" y="147" font-size="15" font-weight="600" text-anchor="middle">Decimator ÷8</text>
+<text class="d-dim" x="200" y="167" text-anchor="middle">✓ exists, by Analog Devices</text>
+<path class="d-line" marker-end="url(#fpga-split-head)" d="M200 180V218"/>
+<text class="d-text" x="210" y="204">384 kS/s</text>
+
+<rect class="d-box d-planned" x="70" y="218" width="260" height="60" rx="4"/>
+<text class="d-text" x="200" y="243" font-size="15" font-weight="600" text-anchor="middle">1. Mixer, first filter ÷4</text>
+<text class="d-dim" x="200" y="264" text-anchor="middle">◇ planned</text>
+<path class="d-line" marker-end="url(#fpga-split-head)" d="M200 278V316"/>
+<text class="d-text" x="210" y="302">96 kS/s</text>
+
+<rect class="d-box d-planned" x="70" y="316" width="260" height="60" rx="4"/>
+<text class="d-text" x="200" y="341" font-size="15" font-weight="600" text-anchor="middle">2. Channel filter ÷2</text>
+<text class="d-dim" x="200" y="362" text-anchor="middle">◇ planned</text>
+<path class="d-line" marker-end="url(#fpga-split-head)" d="M200 376V414"/>
+<text class="d-text" x="210" y="400">48 kS/s, I and Q</text>
+
+<rect class="d-box d-planned" x="70" y="414" width="260" height="60" rx="4"/>
+<text class="d-text" x="200" y="439" font-size="15" font-weight="600" text-anchor="middle">4. Discriminator, RRC</text>
+<text class="d-dim" x="200" y="460" text-anchor="middle">◇ planned</text>
+<path class="d-line" marker-end="url(#fpga-split-head)" d="M200 474V512"/>
+<text class="d-text" x="210" y="498">48 kS/s, frequency</text>
+
+<rect class="d-box d-planned" x="70" y="512" width="260" height="60" rx="4"/>
+<text class="d-text" x="200" y="537" font-size="15" font-weight="600" text-anchor="middle">Sync search</text>
+<text class="d-dim" x="200" y="558" text-anchor="middle">? undecided</text>
+<path class="d-line" marker-end="url(#fpga-split-head)" d="M200 572V652"/>
+
+<path class="d-line d-accent" marker-end="url(#fpga-split-head)" d="M70 680H36V346H70"/>
+<text class="d-accent-text" x="46" y="607">carrier error</text>
+
+<rect class="d-box" x="450" y="124" width="260" height="56" rx="4"/>
+<text class="d-text" x="580" y="147" font-size="15" font-weight="600" text-anchor="middle">Interpolator ×8</text>
+<text class="d-dim" x="580" y="167" text-anchor="middle">✓ exists, by Analog Devices</text>
+<path class="d-line" marker-end="url(#fpga-split-head)" d="M580 316V180"/>
+<text class="d-text" x="590" y="253">384 kS/s</text>
+<rect class="d-box d-planned" x="450" y="316" width="260" height="80" rx="4"/>
+<text class="d-text" x="580" y="341" font-size="15" font-weight="600" text-anchor="middle">3. Pulse shaping, ×10, ×8,</text>
+<text class="d-text" x="580" y="360" font-size="15" font-weight="600" text-anchor="middle">phase accumulator, level</text>
+<text class="d-dim" x="580" y="382" text-anchor="middle">◇ planned</text>
+<path class="d-line" marker-end="url(#fpga-split-head)" d="M580 652V396"/>
+<text class="d-text" x="590" y="528">4800 symbols/s</text>
+
+<text class="d-text" x="390" y="641" font-weight="600" text-anchor="middle">Processor</text>
+<rect class="d-box" x="70" y="652" width="260" height="60" rx="4"/>
+<text class="d-text" x="200" y="677" font-size="15" font-weight="600" text-anchor="middle">Symbol fit, decoder</text>
+<text class="d-dim" x="200" y="698" text-anchor="middle">stays</text>
+<rect class="d-box" x="450" y="652" width="260" height="60" rx="4"/>
+<text class="d-text" x="580" y="677" font-size="15" font-weight="600" text-anchor="middle">Frame builder</text>
+<text class="d-dim" x="580" y="698" text-anchor="middle">stays</text>
+<path class="d-line" marker-end="url(#fpga-split-head)" d="M200 712V748"/>
+<path class="d-line" marker-end="url(#fpga-split-head)" d="M580 748V712"/>
+<rect class="d-box" x="70" y="748" width="640" height="62" rx="4"/>
+<text class="d-text" x="390" y="774" font-size="15" font-weight="600" text-anchor="middle">Relay rules, reflector, status page</text>
+<text class="d-text" x="390" y="796" font-size="15" font-weight="600" text-anchor="middle">Every transmit limit, and the watchdog</text>
+</svg>

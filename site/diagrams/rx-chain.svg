@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 580" role="img" aria-labelledby="rx-chain-title rx-chain-desc" font-size="13">
+<title id="rx-chain-title">The receive chain today</title>
+<desc id="rx-chain-desc">The AD9363 radio chip delivers 3.072 million samples a second. Analog Devices' FPGA design filters them and keeps one in eight, 384 thousand a second. The rest is software: mixer, first filter down to 96 thousand a second, channel filter down to 48 thousand, discriminator and matched filter, sync search, symbol fit, libm17 decoder, hotspot. The symbol fit sends the measured carrier error back to the channel filter.</desc>
+<defs>
+<marker id="rx-chain-head" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path class="d-arrow" d="M0 0 10 4 0 8z"/></marker>
+</defs>
+
+<rect class="d-lane" x="10" y="10" width="375" height="130" rx="6"/>
+<rect class="d-lane" x="395" y="10" width="355" height="130" rx="6"/>
+<rect class="d-lane" x="10" y="185" width="740" height="385" rx="6"/>
+
+<text class="d-dim" x="24" y="31">Radio chip</text>
+<text class="d-dim" x="409" y="31">FPGA: Analog Devices' design</text>
+<text class="d-dim" x="135" y="207">Processor: this project's software</text>
+
+<text class="d-text" x="24" y="76">antenna</text>
+<path class="d-line" marker-end="url(#rx-chain-head)" d="M24 86H100"/>
+<rect class="d-box" x="100" y="46" width="180" height="80" rx="4"/>
+<text class="d-text" x="190" y="72" font-size="15" font-weight="600" text-anchor="middle">AD9363</text>
+<text class="d-dim" x="190" y="92" text-anchor="middle">tuned 100 kHz</text>
+<text class="d-dim" x="190" y="109" text-anchor="middle">below the channel</text>
+<path class="d-line" marker-end="url(#rx-chain-head)" d="M280 86H480"/>
+<text class="d-text" x="333" y="78" text-anchor="middle">3.072 MS/s</text>
+<rect class="d-box" x="480" y="46" width="180" height="80" rx="4"/>
+<text class="d-text" x="570" y="72" font-size="15" font-weight="600" text-anchor="middle">Decimator ÷8</text>
+<text class="d-dim" x="570" y="92" text-anchor="middle">filters, then keeps</text>
+<text class="d-dim" x="570" y="109" text-anchor="middle">one sample in eight</text>
+
+<path class="d-line" marker-end="url(#rx-chain-head)" d="M570 126V163H115V222"/>
+<text class="d-text" x="342" y="157" text-anchor="middle">384 kS/s, 16-bit I and Q</text>
+
+<rect class="d-box" x="30" y="222" width="170" height="78" rx="4"/>
+<text class="d-text" x="115" y="247" font-size="15" font-weight="600" text-anchor="middle">Mixer</text>
+<text class="d-dim" x="115" y="267" text-anchor="middle">channel to 0 Hz,</text>
+<text class="d-dim" x="115" y="284" text-anchor="middle">corrects ppm</text>
+<path class="d-line" marker-end="url(#rx-chain-head)" d="M200 261H295"/>
+<text class="d-text" x="245" y="252" text-anchor="middle">384 kS/s</text>
+<rect class="d-box" x="295" y="222" width="170" height="78" rx="4"/>
+<text class="d-text" x="380" y="247" font-size="15" font-weight="600" text-anchor="middle">First filter ÷4</text>
+<text class="d-dim" x="380" y="267" text-anchor="middle">28 taps</text>
+<path class="d-line" marker-end="url(#rx-chain-head)" d="M465 261H560"/>
+<text class="d-text" x="510" y="252" text-anchor="middle">96 kS/s</text>
+<rect class="d-box" x="560" y="222" width="170" height="78" rx="4"/>
+<text class="d-text" x="645" y="247" font-size="15" font-weight="600" text-anchor="middle">Channel filter ÷2</text>
+<text class="d-dim" x="645" y="267" text-anchor="middle">96 complex taps,</text>
+<text class="d-dim" x="645" y="284" text-anchor="middle">±5 kHz, movable</text>
+
+<path class="d-line" marker-end="url(#rx-chain-head)" d="M585 300V326H115V352"/>
+<text class="d-text" x="300" y="320" text-anchor="middle">48 kS/s, I and Q</text>
+<path class="d-line d-accent" marker-end="url(#rx-chain-head)" d="M680 352V300"/>
+<text class="d-accent-text" x="672" y="331" text-anchor="end">carrier</text>
+<text class="d-accent-text" x="690" y="331">error</text>
+
+<rect class="d-box" x="30" y="352" width="170" height="78" rx="4"/>
+<text class="d-text" x="115" y="377" font-size="15" font-weight="600" text-anchor="middle">FM discriminator</text>
+<text class="d-dim" x="115" y="397" text-anchor="middle">then matched filter</text>
+<text class="d-dim" x="115" y="414" text-anchor="middle">RRC, 81 taps</text>
+<path class="d-line" marker-end="url(#rx-chain-head)" d="M200 391H295"/>
+<text class="d-text" x="245" y="382" text-anchor="middle">48 kS/s</text>
+<rect class="d-box" x="295" y="352" width="170" height="78" rx="4"/>
+<text class="d-text" x="380" y="377" font-size="15" font-weight="600" text-anchor="middle">Sync search</text>
+<text class="d-dim" x="380" y="397" text-anchor="middle">8 known symbols</text>
+<text class="d-dim" x="380" y="414" text-anchor="middle">start each frame</text>
+<path class="d-line" marker-end="url(#rx-chain-head)" d="M465 391H560"/>
+<text class="d-text" x="510" y="382" text-anchor="middle">a frame</text>
+<rect class="d-box" x="560" y="352" width="170" height="78" rx="4"/>
+<text class="d-text" x="645" y="377" font-size="15" font-weight="600" text-anchor="middle">Symbol fit</text>
+<text class="d-dim" x="645" y="397" text-anchor="middle">timing, deviation,</text>
+<text class="d-dim" x="645" y="414" text-anchor="middle">carrier error</text>
+
+<path class="d-line" marker-end="url(#rx-chain-head)" d="M645 430V456H115V482"/>
+<text class="d-text" x="380" y="450" text-anchor="middle">184 soft symbols a frame, 25 frames/s</text>
+
+<rect class="d-box" x="30" y="482" width="170" height="74" rx="4"/>
+<text class="d-text" x="115" y="507" font-size="15" font-weight="600" text-anchor="middle">Decoder</text>
+<text class="d-dim" x="115" y="527" text-anchor="middle">libm17: error</text>
+<text class="d-dim" x="115" y="544" text-anchor="middle">correction</text>
+<path class="d-line" marker-end="url(#rx-chain-head)" d="M200 519H295"/>
+<text class="d-text" x="245" y="510" text-anchor="middle">frames</text>
+<rect class="d-box" x="295" y="482" width="170" height="74" rx="4"/>
+<text class="d-text" x="380" y="507" font-size="15" font-weight="600" text-anchor="middle">Hotspot</text>
+<text class="d-dim" x="380" y="527" text-anchor="middle">relay rules, echo,</text>
+<text class="d-dim" x="380" y="544" text-anchor="middle">status page</text>
+<path class="d-line" marker-end="url(#rx-chain-head)" d="M465 519H560"/>
+<text class="d-text" x="510" y="510" text-anchor="middle">UDP</text>
+<text class="d-text" x="570" y="524">reflector</text>
+</svg>

@@ -1,0 +1,57 @@
+<!-- title: Get started · M17 hotspot -->
+<!-- description: Decode a recording with the M17 hotspot without a radio, then receive with an ADALM-Pluto. -->
+<h1>Get started</h1>
+<p class="lead">Start with the recording. It shows that the program builds and decodes on your computer, before any radio is involved.</p>
+
+<table>
+<thead><tr><th scope="col">What you have</th><th scope="col">What you can do</th></tr></thead>
+<tbody>
+<tr><th scope="row">A computer</th><td><a href="#recording">Decode the recording</a> that comes with the source</td></tr>
+<tr><th scope="row">Also an ADALM-Pluto and an M17 radio</th><td><a href="#receive">Receive</a> and log who is talking, and relay to a reflector</td></tr>
+<tr><th scope="row">Also a licence, a dummy load or filtered antenna, and the watchdog</th><td><a href="#transmit">Transmit</a>, on ten channels of one US region's band plan</td></tr>
+</tbody>
+</table>
+
+<h2 id="recording">Decode the recording</h2>
+<p>You need Ubuntu 26.04, or Windows with WSL2 running it. First install the build tools, libiio and Rust: <a href="{{repo}}/README.md#quick-start-receive">step 1 of the quick start</a>. Then:</p>
+<div class="scroll" role="region" tabindex="0" aria-label="Commands to decode the recording">
+<pre><code>git clone --recurse-submodules https://github.com/jim-wyatt/m17-pluto.git
+cd m17-pluto &amp;&amp; cargo build --release -p hotspot
+cp hotspot.example.toml hotspot.toml
+nano hotspot.toml   # set callsign to yours
+target/release/hotspot hotspot.toml \
+    --iq crates/m17-radio/tests/data/jancona_voice_125k.cs16 cs16 125000 0</code></pre>
+</div>
+<p>After a summary of your settings, it prints:</p>
+<div class="scroll" role="region" tabindex="0" aria-label="Expected output">
+<pre><code>recording: playing crates/m17-radio/tests/data/jancona_voice_125k.cs16, not listening to a radio
+RF: N0CALL -&gt; @ALL
+RF: end, 0.8 s, 0 of 20 frames lost
+recording: finished</code></pre>
+</div>
+<p class="note">The recording was made by another M17 program, not by this one. It plays no sound: the hotspot has no voice codec.</p>
+
+<h2 id="receive">Receive with a Pluto</h2>
+<p>The Pluto has been tested with firmware v0.40. Plug it in, then follow <a href="{{repo}}/README.md#quick-start-receive">steps 5 and 6 of the quick start</a>. Set your radio to the same frequency, use low power, and talk.</p>
+<div class="warning">
+<!-- readme: handheld -->
+</div>
+<p>No real handheld has been received yet. If you try one, please <a href="contribute.html#measure">say what happened</a>.</p>
+<ul>
+<li><a href="{{repo}}/README.md#link-to-a-reflector">Link to a reflector</a></li>
+<li><a href="{{repo}}/README.md#status-page">Watch in a browser</a></li>
+<li><a href="{{repo}}/README.md#run-it-on-the-pluto">Run it on the Pluto itself</a></li>
+<li><a href="{{repo}}/docs/configuration.md">Every setting and command-line option</a></li>
+<li><a href="{{repo}}/docs/troubleshooting.md">Troubleshooting</a></li>
+</ul>
+
+<h2 id="transmit">Transmit</h2>
+<p>Transmitting is off unless you switch it on in two places. You need an amateur
+radio licence that covers it, and the frequency list may not fit where you live. Nothing has been
+transmitted into an antenna yet, and harmonics have not been measured: use a dummy load, or a filter for
+the band before any antenna. Read these first:</p>
+<ul>
+<li><a href="{{repo}}/README.md#transmitting">What transmitting needs, and the limits in the software</a></li>
+<li><a href="{{repo}}/device/README.md#transmit-watchdog">The transmit watchdog on the Pluto</a></li>
+<li><a href="{{repo}}/README.md#hear-yourself-echo">Hear yourself with ECHO</a>, first into a file, which transmits nothing</li>
+</ul>

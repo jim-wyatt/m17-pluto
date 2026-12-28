@@ -55,6 +55,29 @@ cargo run -p m17-net --example link -- 127.0.0.1 A CALLSIGN --send PARROT 50
 [fuzz](fuzz/README.md) feeds hostile input to everything that reads from the
 network or the air. Run `fuzz/run.sh` after changing any of that.
 
+## The website
+
+The pages at <https://jim-wyatt.github.io/m17-pluto/> are built from `site/` by
+`site/build.py`, which needs only Python 3:
+
+```bash
+ci/check.sh site
+python3 -m http.server -b 127.0.0.1 -d target/site
+```
+
+- A page is `site/pages/NAME.html`: a title comment, a description comment, then
+  the content of `<main>`. A new page also goes in the list in `build.py`.
+- `<!-- readme: NAME -->` shows the part of `README.md` between
+  `<!-- site:NAME -->` and `<!-- /site:NAME -->`. Change the text there. Only
+  paragraphs, flat lists, bold, code and links can be shown.
+- `<!-- diagram: NAME -->` puts `site/diagrams/NAME.svg` into the page. Drawings
+  take their colours from the `d-` classes in `style.css`.
+- `{{repo}}/PATH#ANCHOR` links to a file on GitHub, and the build checks that the
+  file and heading exist.
+- No scripts, no style attributes, and nothing loaded from another host.
+
+A push to `main` publishes the site.
+
 ## Pull requests
 
 1. Fork, and make a branch from `main`.
