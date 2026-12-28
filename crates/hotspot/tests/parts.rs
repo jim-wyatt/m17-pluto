@@ -89,6 +89,10 @@ fn relays_only_listed_callsigns_with_plain_voice() {
     for kind in [0x0001, 0x0003] {
         assert_eq!(verdict("W1AW", kind), Err(Refusal::NotVoice), "{kind:04x}");
     }
+    // What only hotspots and repeaters send, whoever it is.
+    for src in ["W1AW", "N0CALL"] {
+        assert_eq!(verdict(src, 0x0005 | 2 << 5), Err(Refusal::Gateway));
+    }
 }
 
 #[test]
@@ -123,6 +127,7 @@ fn relays_only_listed_callsigns_with_plain_packets() {
         let kind = encryption << 3;
         assert_eq!(verdict("W1AW", kind, text), Err(Refusal::Encrypted));
     }
+    assert_eq!(verdict("W1AW", 2 << 5, text), Err(Refusal::Gateway));
     for bad in [&b"\x05"[..], b"\xFFHi", b""] {
         assert_eq!(verdict("W1AW", 0, bad), Err(Refusal::NoType));
     }
@@ -246,8 +251,8 @@ fn metadata_may_change_but_the_source_may_not() {
     lsd[20] = 1;
     let text = Lsf::from_lsd(&lsd);
     let out = relay(&[Event::Lsf(first), Event::Lsf(text), heard(0, true)]);
-    assert_eq!(out.len(), 2);
-    assert!(matches!(out[1], Action::Send(p) if p.lsf == text));
+    assert_eq!(out[1], Action::Meta(text));
+    assert!(matches!(out[2..], [Action::Send(p)] if p.lsf == text));
     let other = lsf("N0CALL", TYPE_VOICE_STREAM);
     let out = relay(&[Event::Lsf(first), Event::Lsf(other), heard(0, true)]);
     assert_eq!(sent(&out), []);
@@ -284,6 +289,24 @@ fn text_and_position_may_take_turns() {
     assert_eq!(types(&out)[5..7], [0, 1]);
     // With encryption the same bits are the length of the key.
     assert_eq!(starts(&relay(&[encrypted, longer_key])), 2);
+}
+
+/// The first link setup does not always have the callsigns.
+#[test]
+fn another_hotspot_is_cut_off_as_soon_as_it_shows() {
+    let plain = lsf("W1AW", TYPE_VOICE_STREAM);
+    let gateway = lsf("W1AW", TYPE_VOICE_STREAM | 2 << 5);
+    let mut events = vec![Event::Lsf(plain), heard(0, true), heard(1, true)];
+    events.extend([Event::Lsf(gateway), heard(2, true)]);
+    // It does not start again in the same transmission.
+    events.extend([Event::Lsf(plain), heard(3, true)]);
+    let out = relay(&events);
+    // The reflector gets an end, still without the callsigns.
+    assert_eq!(sent(&out), [0, 1, 2 | LAST_FRAME]);
+    let from = |a: &Action| matches!(a, Action::Send(p) if p.lsf != plain);
+    assert!(!out.iter().any(from));
+    let cuts = out.iter().filter(|a| matches!(a, Action::Cut(_)));
+    assert_eq!(cuts.collect::<Vec<_>>(), [&Action::Cut(Refusal::Gateway)]);
 }
 
 #[test]

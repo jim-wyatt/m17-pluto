@@ -256,6 +256,27 @@ fn a_failed_transmission_is_not_resumed() {
     assert!(b.air.idle());
 }
 
+/// M17_spec 2.2.0: "A hash address shall not be used as a source address", and the
+/// broadcast address and those above it are only for destinations, or reserved.
+#[test]
+fn streams_from_nobody_stay_off_the_air() {
+    let keyed = |source: u64| {
+        let mut lsd: [u8; 28] = talker(TYPE_VOICE_STREAM).0[..28].try_into().unwrap();
+        lsd[6..12].copy_from_slice(&source.to_be_bytes()[2..]);
+        let mut b = Bench::new();
+        b.step(0, Step::Start(Lsf::from_lsd(&lsd)));
+        b.step(0, frame(0));
+        b.step(40, Step::End);
+        b.poll(5000);
+        b.orders.contains(&Order::Key)
+    };
+    assert!(keyed(1) && keyed(0xEE6B_27FF_FFFF));
+    let hash = 0xEE6B_2800_0001;
+    for source in [0, 0xEE6B_2800_0000, hash, 0xF461_0900_0000, (1 << 48) - 1] {
+        assert!(!keyed(source), "{source:x}");
+    }
+}
+
 #[test]
 fn encrypted_and_data_streams_stay_off_the_air() {
     for kind in [0x000D, 0x0015, 0x001D, 0x0003, 0x0007, 0x0001] {

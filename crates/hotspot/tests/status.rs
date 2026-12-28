@@ -8,6 +8,7 @@ use hotspot::{
 };
 use m17_net::client::{self, Dropped};
 use m17_phy::rx::Signal;
+use m17_sys::{Lsf, TYPE_META_CALLSIGNS, TYPE_META_POSITION, TYPE_VOICE_STREAM};
 use std::{
     io::Write,
     process::{Command, Stdio},
@@ -86,37 +87,41 @@ impl Page {
     }
 }
 
+fn lsf(src: &str, dst: &str, kind: u16) -> Lsf {
+    Lsf::new(src, dst, kind).unwrap()
+}
+
+/// With `meta` in its place, and the type that says what it is.
+fn with_meta(kind: u16, meta: &[u8]) -> Lsf {
+    let mut lsd = [0; 28];
+    lsd.copy_from_slice(&lsf("W1AW", "@ALL", TYPE_VOICE_STREAM | kind).0[..28]);
+    lsd[14..14 + meta.len()].copy_from_slice(meta);
+    Lsf::from_lsd(&lsd)
+}
+
 fn rf_start(src: &str) -> Report {
     Report::RfStart {
-        src: src.into(),
-        dst: "ALL".into(),
+        lsf: lsf(src, "@ALL", TYPE_VOICE_STREAM),
         fate: "relaying",
-        packet: false,
     }
 }
 
 fn rf_packet_start(src: &str, dst: &str) -> Report {
     Report::RfStart {
-        src: src.into(),
-        dst: dst.into(),
+        lsf: lsf(src, dst, 0),
         fate: "relaying",
-        packet: true,
     }
 }
 
 fn net_packet(src: &str, packet: &[u8]) -> Report {
     Report::NetPacket {
-        src: src.into(),
-        dst: "W1AW".into(),
+        lsf: lsf(src, "W1AW", 0),
         packet: Packet::new(packet),
     }
 }
 
 fn net_start(src: &str) -> Report {
-    Report::NetStart {
-        src: src.into(),
-        dst: "ALL".into(),
-    }
+    Report::NetStart(lsf(src, "@ALL", TYPE_VOICE_STREAM))
 }
 
 fn frame(synced: bool, offset_hz: f32, deviation_hz: f32) -> Report {
@@ -236,12 +241,13 @@ fn strings_are_escaped() {
     // The same everywhere a string can get in.
     let mut p = Page::with(Some((hostile.into(), '"', true)));
     p.at(0, Report::Radio(RadioState::Down(hostile.into())));
-    p.at(0, rf_start(hostile));
-    p.at(0, net_start(hostile));
-    p.at(0, Report::NetEnd);
+    let block = &hostile.as_bytes()[..13];
+    let text = with_meta(0, &[b"\x11", block].concat());
+    p.at(0, rf_start("W1AW"));
+    p.at(0, Report::RfMeta(text));
     let message = [b"\x05", hostile.as_bytes()].concat();
-    p.at(0, net_packet(hostile, &message));
-    p.at(0, net_start(hostile));
+    p.at(0, net_packet("W1AW", &message));
+    p.at(0, Report::NetStart(text));
     p.at(
         0,
         Report::Tx {
@@ -293,7 +299,7 @@ fn a_packet_from_the_radio_is_followed_to_its_end() {
             &format!("[(t['fate'], t['packet']) for t in {path}]"),
         )
     };
-    p.at(1000, rf_packet_start("W1AW", "ALL"));
+    p.at(1000, rf_packet_start("W1AW", "@ALL"));
     p.at(1000, frame(true, 0.0, 2400.0));
     let empty = "{'kind': None, 'bytes': None, 'text': None}";
     let known = "{'kind': 'a text message', 'bytes': 4, 'text': 'Hi'}";
@@ -308,7 +314,7 @@ fn a_packet_from_the_radio_is_followed_to_its_end() {
     );
     assert_eq!(packet(&p, "[d['rf']]"), format!("[('{fate}', {known})]"));
     p.at(1100, rf_end(1, 0));
-    p.at(2000, rf_packet_start("W1AW", "ALL"));
+    p.at(2000, rf_packet_start("W1AW", "@ALL"));
     p.at(
         2100,
         Report::RfPacket {
@@ -333,6 +339,59 @@ fn a_packet_from_the_radio_is_followed_to_its_end() {
     p.at(4000, net_packet("K1ABC", b"\x05Hi\0"));
     assert_eq!(packet(&p, "[d['net']]"), "[(None, None)]");
     assert_eq!(packet(&p, "d['heard'][:1]"), format!("[(None, {known})]"));
+}
+
+/// What a station sends next to its voice, as it comes in.
+#[test]
+fn text_and_position_stay_until_there_is_news() {
+    let mut p = Page::new();
+    let shown = |p: &Page, path: &str| {
+        let json = p.json(9000, 0, &Load::default());
+        let keys = "('can','kind','text','position')";
+        get(&json, &format!("[tuple({path}[k] for k in {keys})]"))
+    };
+    let other = lsf("W1AW", "@ALL", 0x0807 | 5 << 7);
+    p.at(0, Report::RfMeta(other));
+    p.at(
+        1000,
+        Report::RfStart {
+            lsf: other,
+            fate: "",
+        },
+    );
+    let nothing = "[(5, 'voice and data, signed', None, None)]";
+    assert_eq!(shown(&p, "d['rf']"), nothing);
+
+    p.at(2000, Report::NetStart(with_meta(0, b"\x31CQ CQ from W1")));
+    assert_eq!(shown(&p, "d['net']"), "[(0, 'voice', None, None)]");
+    // Its place as in the test vector of M17_spec, the only thing valid of it.
+    let place = b"\x01\x80\x00\x3C\x71\xC7\xCD\x55\x56";
+    let position = "{'latitude': 42.5, 'longitude': -71.25, 'altitude_m': None, \
+                    'speed_kmh': None, 'bearing': None}";
+    p.at(2200, Report::NetMeta(with_meta(TYPE_META_POSITION, place)));
+    p.at(2400, Report::NetMeta(with_meta(0, b"\x32AW\n<b>       ")));
+    let both = format!("[(0, 'voice', 'CQ CQ from W1AW <b>', {position})]");
+    assert_eq!(shown(&p, "d['net']"), both);
+    // Neither a type that is no text nor a position that is not valid.
+    p.at(
+        2600,
+        Report::NetMeta(with_meta(TYPE_META_CALLSIGNS, b"\x11no")),
+    );
+    p.at(
+        2800,
+        Report::NetMeta(with_meta(TYPE_META_POSITION, b"\x01\x70")),
+    );
+    p.at(3000, Report::NetEnd);
+    p.at(3000, Report::NetMeta(with_meta(0, b"\x11of nobody")));
+    assert_eq!(shown(&p, "d['heard'][0]"), both);
+    // Spaces only.
+    p.at(4000, Report::NetStart(with_meta(0, b"\x11             ")));
+    assert_eq!(shown(&p, "d['net']"), "[(0, 'voice', None, None)]");
+    // Nothing of it belongs to the radio.
+    assert_eq!(shown(&p, "d['rf']"), nothing);
+    p.at(5000, Report::RfCut("stopped relaying"));
+    let json = p.json(9000, 0, &Load::default());
+    assert_eq!(get(&json, "d['rf']['fate']"), "stopped relaying");
 }
 
 #[test]
@@ -527,12 +586,16 @@ fn a_million_reports_take_no_more_room() {
     let mut p = Page::with(Some(("h".repeat(100_000), 'A', false)));
     let long = "😀\"\u{1}".repeat(300);
     let message = [b"\x05", "é\"\\\u{1}".repeat(160).as_bytes()].concat();
+    let blocks = [1, 2, 4, 8].map(|n| with_meta(0, &[&[0xF0 | n], &[0xFF; 13][..]].concat()));
     for n in 0..200_000 {
         p.at(n, Report::Log(long.clone()));
-        p.at(n, rf_start(&long));
+        p.at(n, rf_start("W1AW"));
         p.at(n, frame(true, 0.0, 2400.0));
-        p.at(n, net_start(&long));
-        p.at(n, net_packet(&long, &message));
+        p.at(n, Report::NetStart(blocks[n as usize % 4]));
+        for block in blocks {
+            p.at(n, Report::NetMeta(block));
+        }
+        p.at(n, net_packet("W1AW", &message));
         p.at(n, Report::Radio(RadioState::Up(long.clone())));
     }
     let json = p.json(0, 0, &Load::default());
@@ -545,7 +608,7 @@ fn a_million_reports_take_no_more_room() {
             &json,
             "max(len(l['text']) for l in d['log']['lines']) <= 200, \
              d['log']['lines'][0]['text'][-1] == '…', \
-             max(len(h['src']) for h in d['heard']) <= 16, len(d['radio']['detail']) <= 200"
+             d['net']['text'] == '\u{fffd}' * 52, len(d['radio']['detail']) <= 200"
         ),
         "(True, True, True, True)"
     );

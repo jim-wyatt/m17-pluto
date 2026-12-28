@@ -409,6 +409,9 @@ fn unfit(lsf: &Lsf) -> Option<&'static str> {
         // Voice with data would need silence for one half of a lost frame, and
         // there is nothing to put in the other.
         Some("not a plain voice stream")
+    } else if !lsf.source_is_station() {
+        // Nobody could tell who is talking.
+        Some("no callsign as its source")
     } else {
         None
     }

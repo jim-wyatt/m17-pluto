@@ -405,10 +405,8 @@ mod tests {
                 Report::Radio(RadioState::Up("PlutoSDR, firmware v0.40".into())),
                 frame(),
                 Report::RfStart {
-                    src: "N0CALL".into(),
-                    dst: "@ALL".into(),
+                    lsf,
                     fate: "no reflector",
-                    packet: false,
                 },
                 frame(),
                 Report::Overrun,

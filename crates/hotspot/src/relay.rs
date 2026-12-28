@@ -16,6 +16,9 @@ const MAX_GAP: usize = 6;
 pub enum Refusal {
     Callsign,
     Encrypted,
+    /// Sent by another hotspot or a repeater. Passing it on would bring back what came
+    /// from a reflector, and two hotspots on one channel would do so for ever.
+    Gateway,
     /// A stream of data without voice.
     NotVoice,
     /// A packet without contents, or with a type that is none.
@@ -27,6 +30,8 @@ pub enum Refusal {
 pub enum Action {
     /// A transmission starts. `Err` says why it stays off the reflector.
     Start(Lsf, Result<(), Refusal>),
+    /// The same transmission has other metadata now.
+    Meta(Lsf),
     Send(StreamPacket),
     /// A packet: its type and contents. `Err` says why it stays off the reflector.
     Packet(Vec<u8>, Result<PacketDatagram, Refusal>),
@@ -169,7 +174,13 @@ impl Relay {
             old.0[..12] == lsf.0[..12] && changed & !may_change == 0
         });
         if same {
+            if self.relaying && lsf.from_gateway() {
+                self.close(out);
+                self.relaying = false;
+                out.push(Action::Cut(Refusal::Gateway));
+            }
             self.lsf = Some(lsf);
+            out.push(Action::Meta(lsf));
             return;
         }
         self.close(out);
@@ -204,6 +215,8 @@ impl Relay {
             Err(Refusal::NotVoice)
         } else if kind & TYPE_ENCRYPTION != 0 {
             Err(Refusal::Encrypted)
+        } else if lsf.from_gateway() {
+            Err(Refusal::Gateway)
         } else if !self.allowed.iter().any(|c| c == base(&lsf.src())) {
             Err(Refusal::Callsign)
         } else {
