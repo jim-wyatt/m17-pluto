@@ -63,6 +63,9 @@ libiio is 1.0.0 (22 Sep 2026), the latest, from ADI's own package, as Ubuntu has
 | cmake crate | 0.1.58 | 0.1.58 |
 | cargo-zigbuild (ARM builds) | 0.25.1 | 0.25.1 |
 | Zig (ARM builds) | 0.17.1 | 0.17.1 |
+| cargo-fuzz (fuzzing) | 0.13.2 | 0.13.2 |
+| libfuzzer-sys (fuzzing) | 0.4.13 | 0.4.13 |
+| Rust nightly (fuzzing only) | 1.103.0, 27 Dec 2026 | changes daily |
 
 ## Source code we include
 

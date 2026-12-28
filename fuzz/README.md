@@ -1,0 +1,30 @@
+# Fuzzing
+
+Feeds the hotspot damaged and hostile input, millions of times, and checks that it
+neither crashes nor breaks its own rules.
+
+| Target | Input | Also checked |
+|---|---|---|
+| `reflector` | datagrams from a reflector | few answers per datagram, never on the air for longer than 180 s, playback soon over once the reflector is silent |
+| `frames` | symbols of single frames from the air | only listed callsigns and plain voice are relayed, for 180 s at most |
+| `receiver` | whole radio signals | transmissions end, and the next good one is received whatever came before |
+
+libm17 stops on undefined behaviour in all three, and on bad memory accesses in the
+first two.
+
+It needs clang and a nightly compiler, which nothing else here does:
+
+```sh
+rustup toolchain install nightly --profile minimal
+cargo install --locked cargo-fuzz
+fuzz/run.sh 60      # seconds; the first run also has to build
+```
+
+What it learned stays in `corpus`, so each run continues from the last. When it
+finds something, `logs` names a file under `artifacts`. To repeat just that:
+
+```sh
+cargo +nightly fuzz run reflector fuzz/artifacts/reflector/crash-...
+```
+
+Then add an ordinary test for it, so that `cargo test` covers it from then on.

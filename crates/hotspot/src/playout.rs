@@ -11,6 +11,10 @@ use std::{
 pub const FRAME_PERIOD: Duration = Duration::from_millis(40);
 /// Streams waiting their turn. More would mean something is wrong.
 const MAX_STREAMS: usize = 4;
+/// How long before its time a frame may come, on top of the delay. Real ones come
+/// every 40 ms. Without a limit, a few packets with frame numbers far apart would
+/// keep everybody else waiting for many minutes.
+const MAX_EARLY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -53,7 +57,7 @@ pub struct Playout {
     delay: Duration,
     /// The first one plays.
     streams: VecDeque<Stream>,
-    late: u64,
+    refused: u64,
 }
 
 impl Playout {
@@ -61,13 +65,13 @@ impl Playout {
         Playout {
             delay,
             streams: VecDeque::new(),
-            late: 0,
+            refused: 0,
         }
     }
 
-    /// Frames that came after their time.
-    pub fn late(&self) -> u64 {
-        self.late
+    /// Frames that came after their time, or long before it.
+    pub fn refused(&self) -> u64 {
+        self.refused
     }
 
     pub fn push(&mut self, now: Instant, packet: StreamPacket) {
@@ -80,7 +84,7 @@ impl Playout {
             Some(i) => &mut self.streams[i],
             None => {
                 if self.streams.len() == MAX_STREAMS {
-                    self.late += 1;
+                    self.refused += 1;
                     return;
                 }
                 self.streams.push_back(Stream {
@@ -106,8 +110,12 @@ impl Playout {
         let near_number = i32::from(stream.base) + near;
         let step = (i32::from(number) - near_number).rem_euclid(0x8000);
         let index = near + if step < 0x4000 { step } else { step - 0x8000 };
-        if stream.next.is_some_and(|next| index < next) || stream.due(index) < now {
-            self.late += 1;
+        let due = stream.due(index);
+        if stream.next.is_some_and(|next| index < next)
+            || due < now
+            || due > now + self.delay + MAX_EARLY
+        {
+            self.refused += 1;
             // The end still matters.
             if packet.is_last() {
                 stream.closed = true;

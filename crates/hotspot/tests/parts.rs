@@ -294,6 +294,24 @@ fn hostile_frame_numbers_do_not_stall_or_panic() {
     let _ = FRAME_PERIOD;
 }
 
+/// Found by fuzzing: 100 packets in 0.1 s played for 13 minutes.
+#[test]
+fn numbers_far_apart_do_not_fill_many_minutes() {
+    let mut playout = Playout::new(200 * MS);
+    let start = Instant::now();
+    for i in 0..100 {
+        playout.push(start + i * MS, packet(1, i as u16 * 200));
+    }
+    playout.close(1);
+    assert!(playout.refused() > 90);
+    let mut steps = Vec::new();
+    for t in 0..6000 {
+        playout.poll(start + t * MS, &mut steps);
+    }
+    assert_eq!(steps.last(), Some(&Step::End));
+    assert_eq!(playout.next_due(), None);
+}
+
 #[test]
 fn configuration_is_checked() {
     let example = include_str!("../../../hotspot.example.toml");

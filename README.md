@@ -108,6 +108,11 @@ your callsign:
 cargo run -p m17-net --example link -- 127.0.0.1 A CALLSIGN --send PARROT 50
 ```
 
+## Fuzzing
+
+[fuzz](fuzz) feeds hostile input to everything that reads from the network or the
+air. Run `fuzz/run.sh` after changing any of that.
+
 ## Firmware for the test radio
 
 [firmware/rt950pro](firmware/rt950pro) builds M17 firmware for the Radtel

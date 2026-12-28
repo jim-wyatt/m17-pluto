@@ -1,0 +1,142 @@
+//! Hostile radio signals. Whatever came before, the receiver has to get the next
+//! ordinary transmission.
+#![no_main]
+
+use arbitrary::Arbitrary;
+use libfuzzer_sys::fuzz_target;
+use m17_phy::{
+    Complex32,
+    rx::{Event, Receiver},
+    tx,
+};
+use m17_sys::{Lsf, TYPE_VOICE_STREAM};
+
+#[derive(Arbitrary, Debug)]
+enum Part {
+    /// A sync word, then any symbols, however large.
+    Frame {
+        sync: u8,
+        symbols: Vec<i8>,
+    },
+    /// A real frame, perhaps cut short.
+    Real {
+        lsf: bool,
+        lsd: [u8; 28],
+        number: u16,
+        lich: u8,
+        keep: u8,
+    },
+    /// Part of a real transmission, with some symbols changed.
+    Over {
+        frames: u8,
+        skip: u16,
+        keep: u16,
+        damage: Vec<(u16, i8)>,
+    },
+    Iq(Vec<(f32, f32)>),
+    Silence(u8),
+}
+
+#[derive(Arbitrary, Debug)]
+struct Input {
+    parts: Vec<Part>,
+    /// Carrier error and level of the frames above.
+    offset: i8,
+    level: u8,
+}
+
+fuzz_target!(|input: Input| {
+    let mut iq = Vec::new();
+    let mut modulator = tx::Modulator::default();
+    for part in input.parts.iter().take(6) {
+        match part {
+            Part::Frame { sync, symbols } => {
+                let sync = match sync % 4 {
+                    0 => m17_sys::lsf_sync(),
+                    1 => m17_sys::eot_sync(),
+                    _ => m17_sys::stream_sync(),
+                };
+                modulator.modulate(&sync, &mut iq);
+                modulator.modulate(&symbols[..symbols.len().min(200)], &mut iq);
+            }
+            Part::Real {
+                lsf,
+                lsd,
+                number,
+                lich,
+                keep,
+            } => {
+                let header = Lsf::from_lsd(lsd);
+                let frame = if *lsf {
+                    m17_sys::lsf_frame(&header)
+                } else {
+                    m17_sys::stream_frame(&[3; 16], &header, lich % 6, *number).unwrap()
+                };
+                modulator.modulate(&frame[..frame.len().min(255 - usize::from(*keep))], &mut iq);
+            }
+            Part::Over {
+                frames,
+                skip,
+                keep,
+                damage,
+            } => {
+                let lsf = Lsf::new("N0CALL", "@ALL", TYPE_VOICE_STREAM).unwrap();
+                let payloads = vec![[9; 16]; usize::from(frames % 12) + 1];
+                let mut symbols = tx::voice_symbols(&lsf, &payloads).unwrap();
+                let len = symbols.len();
+                for &(at, symbol) in damage {
+                    symbols[usize::from(at) % len] = symbol;
+                }
+                symbols.drain(..usize::from(*skip) % len);
+                symbols.truncate(usize::from(*keep));
+                modulator.modulate(&symbols, &mut iq);
+            }
+            Part::Iq(samples) => iq.extend(samples.iter().map(|&(re, im)| Complex32 { re, im })),
+            Part::Silence(n) => iq.extend(vec![Complex32::default(); usize::from(*n) * 40]),
+        }
+    }
+    let level = (f32::from(input.level) + 1.0) / 128.0;
+    let turn = f32::from(input.offset) * 40.0 / m17_phy::IQ_RATE * std::f32::consts::TAU;
+    for (i, z) in iq.iter_mut().enumerate() {
+        *z *= Complex32::from_polar(level, (turn * i as f32) % std::f32::consts::TAU);
+    }
+
+    let mut receiver = Receiver::default();
+    let mut events = Vec::new();
+    // In the pieces the radio delivers.
+    for piece in iq.chunks(8192) {
+        receiver.process(piece, &mut events);
+    }
+    let seconds = iq.len() as f32 / m17_phy::IQ_RATE;
+    assert!(
+        events.len() as f32 <= 3.0 * seconds * 25.0 + 8.0,
+        "{} events",
+        events.len()
+    );
+
+    events.clear();
+    receiver.process(&vec![Complex32::default(); 384 * 700], &mut events);
+    assert!(
+        !matches!(events.last(), Some(Event::Frame { .. })),
+        "never ends"
+    );
+    events.clear();
+    let lsf = Lsf::new("W1AW", "@ALL", TYPE_VOICE_STREAM).unwrap();
+    let payloads = [[1; 16], [0xA5; 16], [0x3C; 16]];
+    let mut clean = Vec::new();
+    let mut modulator = tx::Modulator::default();
+    modulator.modulate(&tx::voice_symbols(&lsf, &payloads).unwrap(), &mut clean);
+    modulator.flush(&mut clean);
+    clean.extend(vec![Complex32::default(); 384 * 40]);
+    receiver.process(&clean, &mut events);
+    let got: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Frame { frame, .. } => Some(frame.payload),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(events.first(), Some(&Event::Lsf(lsf)));
+    assert_eq!(got, payloads);
+    assert_eq!(events.last(), Some(&Event::End { timed_out: false }));
+});
