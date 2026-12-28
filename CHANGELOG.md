@@ -17,7 +17,9 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - Echo: a transmission addressed to `ECHO` is sent back to you.
 - A read-only status page, off unless configured: the reflector link, who is
   talking, the radio, the transmitter, the last stations heard, the load and the
-  log.
+  log. It says so when the hotspot behind it is not responding.
+- A log that cannot be written, because its reader has gone or the disk is full,
+  does not stop the hotspot.
 - When a reflector refuses the link, the hotspot asks again after a minute, and
   then less and less often, down to once an hour. The status page shows when.
 - `--check` checks the configuration without a radio and says what it means. It
@@ -31,7 +33,8 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - IQ recordings can be used in place of the radio, and the transmit signal can be
   written to a file. OpenRTX's M17 receiver decodes that file, in software.
 - The hotspot can run on the Pluto itself, start at power-up, and reach a
-  reflector through the computer it is plugged into (`m17-tunnel`).
+  reflector, by name, IPv4 or IPv6 address, through the computer it is plugged
+  into (`m17-tunnel`).
 - A simulated reflector, to try the hotspot without the internet.
 - Optional scripts that build M17 firmware for the Radtel RT-950 Pro. That
   firmware has not been flashed or tried by this project.

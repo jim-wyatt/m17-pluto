@@ -1,7 +1,7 @@
 //! Where the radio signal comes from. Each source runs in a thread of its own
 //! and sends what it receives through a channel.
 
-use crate::config::Radio;
+use crate::{config::Radio, print_line};
 use m17_phy::{
     Complex32, IQ_RATE,
     mixer::Mixer,
@@ -226,7 +226,10 @@ impl Drop for Listener<'_> {
 fn deliver(send: &SyncSender<Heard>, heard: Heard) {
     match send.try_send(heard) {
         Ok(()) | Err(TrySendError::Disconnected(_)) => {}
-        Err(TrySendError::Full(_)) => eprintln!("radio: the hotspot is too slow, dropped an event"),
+        Err(TrySendError::Full(_)) => print_line(
+            io::stderr(),
+            "radio: the hotspot is too slow, dropped an event",
+        ),
     }
 }
 

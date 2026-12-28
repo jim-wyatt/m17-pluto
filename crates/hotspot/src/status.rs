@@ -94,6 +94,8 @@ pub struct Reporter {
     dropped: Arc<AtomicU64>,
     /// A report of it can be lost, and this may not be wrong.
     on_air: Arc<AtomicBool>,
+    /// Passes of the main loop.
+    passes: Arc<AtomicU64>,
 }
 
 impl Reporter {
@@ -139,6 +141,15 @@ impl Reporter {
 
     pub fn dropped(&self) -> u64 {
         self.dropped.load(Relaxed)
+    }
+
+    /// The main loop has come round once more.
+    pub fn pass(&self) {
+        self.passes.fetch_add(1, Relaxed);
+    }
+
+    pub fn passes(&self) -> u64 {
+        self.passes.load(Relaxed)
     }
 }
 
@@ -272,6 +283,8 @@ struct Line {
 pub struct Status {
     fixed: Fixed,
     start: Instant,
+    /// Passes of the main loop, and when their number was last seen to change.
+    passes: (u64, u64),
     radio: RadioState,
     overruns: u64,
     /// Since when, too.
@@ -306,6 +319,7 @@ impl Status {
                 ..fixed
             },
             start: now,
+            passes: (0, 0),
             radio: RadioState::Down("not connected yet".into()),
             overruns: 0,
             link: (LinkState::Linking, 0),
@@ -429,6 +443,13 @@ impl Status {
         self.heard.push_front((origin, talk));
     }
 
+    /// How often the main loop has come round, to tell how long ago it last did.
+    pub fn set_passes(&mut self, now: Instant, passes: u64) {
+        if passes != self.passes.0 {
+            self.passes = (passes, self.ms(now));
+        }
+    }
+
     /// For when the report was lost. Who it is is then unknown.
     pub fn set_on_air(&mut self, now: Instant, on: bool) {
         if !on {
@@ -454,6 +475,8 @@ impl Status {
         json::string(out, &self.fixed.callsign);
         out.push_str(",\"uptime_ms\":");
         json::integer(out, Some(self.ms(now)));
+        out.push_str(",\"loop_age_ms\":");
+        json::integer(out, Some(self.ms(now).saturating_sub(self.passes.1)));
         out.push_str(",\"reports_dropped\":");
         json::integer(out, Some(dropped));
 

@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::Path,
     process::{Command, Stdio},
@@ -196,14 +196,114 @@ fn a_recording_at_the_wrong_rate_gets_a_hint() {
     assert!(said.contains("no M17 heard; check its format"), "{said}");
 }
 
+/// As in `hotspot ... | head -1`, or with the log on a full disk.
+#[test]
+fn a_log_that_cannot_be_written_does_not_end_the_program() {
+    let path = config("unread", "callsign = \"W1AW\"");
+    let args = [&path, "--iq", RECORDING, "cs16", "125000", "0"];
+    let start = |out: Stdio| {
+        Command::new(env!("CARGO_BIN_EXE_hotspot"))
+            .args(args)
+            .stdout(out)
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    let ended_well = |program: std::process::Child| {
+        let output = program.wait_with_output().unwrap();
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success() && error.is_empty(), "{error}");
+    };
+
+    let mut program = start(Stdio::piped());
+    let mut line = String::new();
+    let mut reader = BufReader::new(program.stdout.take().unwrap());
+    reader.read_line(&mut line).unwrap();
+    assert!(line.starts_with("W1AW on "), "{line}");
+    drop(reader);
+    ended_well(program);
+
+    let full = fs::OpenOptions::new().write(true).open("/dev/full");
+    ended_well(start(full.unwrap().into()));
+}
+
+/// The status of the page at `port`, or nothing if there is no answer yet.
+fn status(port: u16) -> String {
+    let mut page = String::new();
+    if let Ok(mut c) = TcpStream::connect(("127.0.0.1", port)) {
+        let _ = write!(
+            c,
+            "GET /api/status?since=0 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
+        );
+        let _ = c.read_to_string(&mut page);
+    }
+    page
+}
+
+fn free_port() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+/// A log that nobody takes holds up the main loop, which the page has to show:
+/// it is served by a thread of its own.
+#[test]
+fn the_page_tells_when_the_main_loop_stands_still() {
+    let port = free_port();
+    let text = format!("callsign = \"W1AW\"\n[web]\nlisten = \"127.0.0.1:{port}\"");
+    let path = config("stall", &text);
+    // Silence first, so that the lines about the recording come late enough.
+    let recording = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stall.cs16");
+    let mut samples = vec![0; 3 * 125_000 * 4];
+    samples.extend(fs::read(RECORDING).unwrap());
+    fs::write(&recording, samples).unwrap();
+    let (reader, mut writer) = std::io::pipe().unwrap();
+    let mut program = Command::new(env!("CARGO_BIN_EXE_hotspot"))
+        .args([path.as_str(), "--iq", recording.to_str().unwrap()])
+        .args(["cs16", "125000", "0"])
+        .stdout(writer.try_clone().unwrap())
+        .spawn()
+        .unwrap();
+    let mut reader = BufReader::new(reader);
+    let mut line = String::new();
+    while !line.starts_with("web: page on") {
+        line.clear();
+        assert!(reader.read_line(&mut line).unwrap() > 0);
+    }
+    // More than a pipe holds.
+    let filler = std::thread::spawn(move || writer.write_all(&[b'\n'; 1 << 20]));
+
+    let age = || -> Option<u64> {
+        let page = status(port);
+        let (_, rest) = page.split_once("\"loop_age_ms\":")?;
+        rest.split(',').next()?.parse().ok()
+    };
+    let wait_for = |want: &dyn Fn(u64) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let age = age();
+            if age.is_some_and(want) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "loop_age_ms is {age:?}");
+            sleep(Duration::from_millis(100));
+        }
+    };
+    wait_for(&|age| age < 1000);
+    wait_for(&|age| age > 2000);
+    // Somebody takes the log again.
+    let drain = std::thread::spawn(move || std::io::copy(&mut reader, &mut std::io::sink()));
+    wait_for(&|age| age < 1000);
+    program.kill().unwrap();
+    program.wait().unwrap();
+    filler.join().unwrap().unwrap();
+    drain.join().unwrap().unwrap();
+}
+
 /// Somebody who tries the page without a radio should not read that it is down.
 #[test]
 fn a_recording_counts_as_the_radio_on_the_page() {
-    let port = TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let port = free_port();
     let text = format!("callsign = \"W1AW\"\n[web]\nlisten = \"127.0.0.1:{port}\"");
     let path = config("page", &text);
     let mut program = Command::new(env!("CARGO_BIN_EXE_hotspot"))
@@ -215,14 +315,7 @@ fn a_recording_counts_as_the_radio_on_the_page() {
     let mut page = String::new();
     while !page.contains("playing a recording") && Instant::now() < deadline {
         sleep(Duration::from_millis(100));
-        page.clear();
-        if let Ok(mut c) = TcpStream::connect(("127.0.0.1", port)) {
-            let _ = write!(
-                c,
-                "GET /api/status?since=0 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n"
-            );
-            let _ = c.read_to_string(&mut page);
-        }
+        page = status(port);
     }
     program.kill().unwrap();
     program.wait().unwrap();

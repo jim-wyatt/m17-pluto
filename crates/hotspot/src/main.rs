@@ -1,8 +1,11 @@
 //! The program. `HELP` lists its options.
 
+#![deny(clippy::print_stdout, clippy::print_stderr)]
+
 use hotspot::{
     config::Config,
     pluto_sink::PlutoSink,
+    print_line,
     run::{LogOutput, run},
     source::Source,
     status::{Fixed, RadioState, Report, Reporter, TxMode},
@@ -12,6 +15,7 @@ use hotspot::{
 };
 use m17_radio::file::Format;
 use std::{
+    io,
     process::ExitCode,
     sync::{
         Arc,
@@ -42,7 +46,7 @@ fn main() -> ExitCode {
     match start() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e}");
+            print_line(io::stderr(), format_args!("error: {e}"));
             ExitCode::FAILURE
         }
     }
@@ -57,11 +61,12 @@ fn start() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if args.iter().any(|a| ["-h", "--help"].contains(a)) {
-        println!("{USAGE}\n\n{HELP}");
+        print_line(io::stdout(), format_args!("{USAGE}\n\n{HELP}"));
         return Ok(());
     }
     if args.contains(&"--version") {
-        println!("hotspot {}", env!("CARGO_PKG_VERSION"));
+        let version = env!("CARGO_PKG_VERSION");
+        print_line(io::stdout(), format_args!("hotspot {version}"));
         return Ok(());
     }
     let (path, rest) = args.split_first().ok_or(USAGE)?;
@@ -126,10 +131,11 @@ fn start() -> Result<(), String> {
         if config.transmit.enabled || transmit {
             Permit::new(&config, true).map_err(|e| format!("{path}: {e}"))?;
         }
-        println!("{path} is fine\n{}", summary(&config, tx));
+        let summary = summary(&config, tx);
+        print_line(io::stdout(), format_args!("{path} is fine\n{summary}"));
         return Ok(());
     }
-    println!("{}", summary(&config, tx));
+    print_line(io::stdout(), summary(&config, tx));
     let (reporter, reports) = match &config.web {
         Some(_) => {
             let (reporter, reports) = Reporter::channel();
@@ -140,7 +146,7 @@ fn start() -> Result<(), String> {
     let mut log = {
         let reporter = reporter.clone();
         move |text: String| {
-            println!("{text}");
+            print_line(io::stdout(), &text);
             reporter.log(&text);
         }
     };

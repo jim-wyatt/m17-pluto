@@ -4,6 +4,7 @@ use crate::{
     air::{Air, Order},
     config::Config,
     playout::{Playout, Step},
+    print_line,
     relay::{Action, Recorder, Refusal, Relay},
     source::{Heard, Source},
     status::{LinkState, RadioState, Report, Reporter},
@@ -17,6 +18,7 @@ use m17_phy::rx::Event;
 use m17_sys::Lsf;
 use std::{
     hash::{BuildHasher, RandomState},
+    io,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
     sync::mpsc::TryRecvError,
     time::{Duration, Instant},
@@ -140,6 +142,8 @@ pub fn run(
     let mut pending = Vec::new();
 
     while !stop.load(Relaxed) {
+        // The page says so if these stop.
+        reports.pass();
         let now = Instant::now();
         let wait = playout
             .next_due()
@@ -407,7 +411,7 @@ impl LogOutput {
     }
 
     fn line(&self, text: String) {
-        println!("{text}");
+        print_line(io::stdout(), &text);
         self.reports.log(&text);
     }
 }

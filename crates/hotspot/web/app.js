@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id);
 
 let timer, busy, data;
-let since = 0, lastOk = 0, failed = '', restarted = 0, boot = 0, seen = 0;
+let since = 0, lastOk = 0, failed = '', stalled = false, restarted = 0, boot = 0, seen = 0;
 const started = Date.now();
 const shown = {};
 
@@ -162,7 +162,7 @@ function air() {
   const rows = [failed ? 'WAS ON THE AIR' : 'ON THE AIR', [
     t.who && 'sending ' + t.who,
     t.since_ms != null && 'since ' + at(t.since_ms),
-    failed ? 'when contact was lost' : t.since_ms != null && span(data.uptime_ms - t.since_ms),
+    stalled ? 'when it stopped responding' : failed ? 'when contact was lost' : t.since_ms != null && span(data.uptime_ms - t.since_ms),
   ].filter(Boolean).join(' · ')];
   put('air', rows, () => [el('b', '', rows[0]), rows[1]]);
 }
@@ -293,6 +293,7 @@ async function poll() {
   if (busy || document.hidden) return;
   busy = true;
   let wait = 1000;
+  stalled = false;
   try {
     const r = await fetch('api/status?since=' + since, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     if (r.status === 401) {
@@ -306,14 +307,19 @@ async function poll() {
       failed = 'The hotspot answered with error ' + r.status + '.';
     } else {
       const d = await r.json();
+      // The page is served apart from the main loop, which does the work.
+      const age = d.loop_age_ms || 0;
       try {
         if (d.v !== 1) throw 0;
-        render(d);
+        // While it stands still, what was shown last stays.
+        stalled = age > 2000;
+        if (!stalled || !data) render(d);
       } catch {
+        stalled = false;
         throw new SyntaxError();
       }
-      lastOk = Date.now();
-      failed = '';
+      lastOk = Date.now() - (stalled ? age : 0);
+      failed = stalled ? 'The hotspot is not responding.' : '';
     }
   } catch (e) {
     failed = e.name === 'TypeError' || e.name === 'TimeoutError'
