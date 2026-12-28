@@ -7,7 +7,7 @@
 //! A program that is killed cannot switch it off again, nor can one whose cable
 //! is pulled. That is up to `device/tx-watchdog.sh`, which runs on the board.
 
-use iio::{Context, Direction, InputStream, OutputStream, Result};
+use iio::{Context, Direction, InputStream, OutputStream, REMOTE_BLOCKS, Result};
 use num_complex::Complex32;
 use std::{
     thread::sleep,
@@ -30,7 +30,7 @@ pub const TX_MAX_GAIN_DB: f64 = -20.0;
 /// 40 ms, one M17 frame.
 const BLOCK: usize = SAMPLE_RATE as usize / 25;
 /// About 0.6 s of slack in the device for scheduling and USB hiccups.
-const KERNEL_BUFFERS: u32 = 16;
+const BUFFERS: usize = 16;
 
 /// The hotspot channels of the SERA band plan, in Hz. See "Frequency" in
 /// CLAUDE.md. Nothing transmits anywhere else.
@@ -50,8 +50,9 @@ pub const CHANNELS_HZ: [u32; 10] = [
 /// 20 ms.
 const TX_BLOCK: usize = SAMPLE_RATE as usize / 50;
 const TX_BUFFERS: usize = 16;
-/// Silence sent ahead, in blocks. It is how late the next samples may be.
-const TX_LEAD: usize = 6;
+/// Silence sent ahead, in blocks. It is how late the next samples may be, less
+/// the first block, which has gone when the caller gets to send any.
+const TX_LEAD: usize = 7;
 /// Room for the overshoot of the FPGA's interpolation filter.
 const TX_AMPLITUDE: f32 = 0.7;
 /// The watchdog has to act within this time to pass `check_watchdog`.
@@ -123,8 +124,14 @@ impl Pluto {
     }
 
     pub fn describe(&self) -> String {
-        let attr = |name| self.context.attr(name).unwrap_or_else(|| "?".into());
-        format!("{}, firmware {}", attr("hw_model"), attr("fw_version"))
+        match (
+            self.context.attr("hw_model"),
+            self.context.attr("fw_version"),
+        ) {
+            (Some(model), Some(version)) => format!("{model}, firmware {version}"),
+            // Only the board's own library knows these when running on it.
+            _ => "AD936x radio".into(),
+        }
     }
 
     /// Power the TX oscillator down and set the largest attenuation.
@@ -193,7 +200,7 @@ impl Pluto {
         let i = dac.channel("voltage0", Direction::Output)?;
         let q = dac.channel("voltage1", Direction::Output)?;
         let mut transmission = Transmission {
-            stream: dac.output_iq(i, q, TX_BLOCK, TX_BUFFERS as u32)?,
+            stream: dac.output_iq(i, q, TX_BLOCK, TX_BUFFERS)?,
             lo: phy.channel("altvoltage1", Direction::Output)?,
             pluto: self,
             block: Vec::with_capacity(TX_BLOCK),
@@ -206,7 +213,8 @@ impl Pluto {
         for _ in 0..TX_LEAD {
             transmission.send_block()?;
         }
-        // Starting may set the flag.
+        // Starting may set the flag, so wait until it has started.
+        transmission.stream.wait(TX_LEAD - 1)?;
         transmission.underflowed()?;
         if !settings.silent {
             tx.write("hardwaregain", settings.gain_db)?;
@@ -274,7 +282,7 @@ impl Pluto {
             }
         }
         let mut receiver = Receiver {
-            stream: adc.stream_iq(i, q, BLOCK, KERNEL_BUFFERS)?,
+            stream: adc.stream_iq(i, q, BLOCK, BUFFERS)?,
             rx,
         };
         // Starting the stream always sets the flag.
@@ -346,11 +354,12 @@ impl Transmission<'_> {
     /// too late, leaving gaps.
     pub fn finish(mut self) -> Result<bool> {
         self.send_block()?;
-        // When the device has taken as many blocks of silence as it can hold,
-        // nothing else is left in it.
-        for _ in 0..TX_BUFFERS {
+        // When the device has taken more blocks of silence than it can hold,
+        // nothing else is left in it. One more keeps it busy until the check.
+        for _ in 0..REMOTE_BLOCKS + 2 {
             self.send_block()?;
         }
+        self.stream.wait(1)?;
         let gaps = self.underflowed()?;
         // The watchdog or another program may have switched it off.
         self.check_power()?;

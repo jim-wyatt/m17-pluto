@@ -1,6 +1,6 @@
 [package]
 name = "iio"
-description = "Small safe wrapper around the parts of libiio 0.x the radio needs"
+description = "Small safe wrapper around the parts of libiio 1.x the radio needs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,5 +8,5 @@ publish.workspace = true
 
 [build-dependencies]
 bindgen = "0.73"
-cc = "1"
+cmake = "0.1"
 pkg-config = "0.3"

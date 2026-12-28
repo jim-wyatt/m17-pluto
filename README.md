@@ -9,7 +9,9 @@ been tested on the air yet.
 On Ubuntu:
 
 ```bash
-sudo apt install build-essential pkg-config clang libclang-dev libiio-dev
+sudo apt install build-essential pkg-config cmake clang libclang-dev
+curl -LO https://github.com/analogdevicesinc/libiio/releases/download/v1.0.0/libiio-1.0.0.g9a92966-Linux-Ubuntu-26.04.deb
+sudo apt install ./libiio-1.0.0.g9a92966-Linux-Ubuntu-26.04.deb
 curl --proto '=https' -sSf https://sh.rustup.rs | sh    # if you do not have Rust
 git clone --recurse-submodules REPOSITORY_URL m17-pluto
 cd m17-pluto
@@ -17,6 +19,7 @@ cargo test
 ```
 
 If you cloned without `--recurse-submodules`, run `git submodule update --init`.
+The libiio package replaces Ubuntu's older `libiio-dev`, which does not work here.
 
 ## Receive
 
@@ -55,8 +58,9 @@ and damage the receiver, so put 30 dB of attenuation in the cable for them.
 
 ## Build for the boards
 
-One program runs on both the Pluto and the PlutoSky R1. It uses the board's own
-libiio, and is linked for the old C library in the R1's firmware:
+One program runs on both the Pluto and the PlutoSky R1. It contains its own
+libiio, because their firmware has an older one, and is linked for the old C
+library in the R1's firmware. On a board, set `uri = "local:"`.
 
 ```bash
 sudo apt install pipx

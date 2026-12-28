@@ -1,4 +1,4 @@
-//! Safe wrapper around the parts of libiio 0.x the radio needs.
+//! Safe wrapper around the parts of libiio 1.x the radio needs.
 //!
 //! Devices and channels are owned by their context, so they borrow it, and a
 //! buffer borrows its device. None of the types are `Send`: libiio contexts
@@ -15,7 +15,7 @@ mod ffi {
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 }
 
-use std::ffi::{CStr, CString};
+use std::ffi::{CStr, CString, c_int};
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::{fmt, io, time::Duration};
@@ -58,6 +58,16 @@ fn missing(what: impl Into<String>) -> Error {
     error(what, io::ErrorKind::NotFound.into())
 }
 
+/// Some libiio functions return a pointer or, on failure, a negative errno in
+/// its place. This is `iio_err` from iio.h, which is not in the library.
+fn check_pointer<T>(ptr: *mut T, what: impl FnOnce() -> String) -> Result<NonNull<T>> {
+    let value = ptr as isize;
+    if (-4095..0).contains(&value) {
+        check(value as i64, what)?;
+    }
+    NonNull::new(ptr).ok_or_else(|| missing("a result from libiio"))
+}
+
 /// libiio returns a negative errno on failure.
 fn check(ret: i64, what: impl FnOnce() -> String) -> Result<usize> {
     usize::try_from(ret).map_err(|_| {
@@ -78,25 +88,27 @@ impl Context {
     /// Connect to a URI such as `ip:192.168.2.1` or `usb:`.
     pub fn open(uri: &str, timeout: Duration) -> Result<Self> {
         let c_uri = c_string(uri)?;
-        // SAFETY: the string is NUL-terminated and outlives the call.
-        let raw = unsafe { ffi::iio_create_context_from_uri(c_uri.as_ptr()) };
-        let ctx = NonNull::new(raw)
-            .map(Context)
-            .ok_or_else(|| error(format!("connecting to {uri}"), io::Error::last_os_error()))?;
-        let ms = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
-        // SAFETY: the context is valid until dropped.
-        let ret = unsafe { ffi::iio_context_set_timeout(ctx.0.as_ptr(), ms) };
-        check(ret.into(), || "setting the timeout".into())?;
-        Ok(ctx)
+        // SAFETY: all zeros is valid, and means the defaults.
+        let mut params: ffi::iio_context_params = unsafe { std::mem::zeroed() };
+        params.timeout_ms = c_int::try_from(timeout.as_millis()).unwrap_or(c_int::MAX);
+        // Errors are returned, and libiio would print them as well.
+        params.log_level = ffi::iio_log_level_LEVEL_NOLOG;
+        // SAFETY: both pointers are valid, and libiio copies what it needs.
+        let raw = unsafe { ffi::iio_create_context(&params, c_uri.as_ptr()) };
+        check_pointer(raw, || format!("connecting to {uri}")).map(Context)
     }
 
     /// Context attribute such as `fw_version`.
     pub fn attr(&self, name: &str) -> Option<String> {
         let name = CString::new(name).ok()?;
-        // SAFETY: valid context and string. The result is NULL or a string
-        // owned by the context, and is copied before returning.
+        // SAFETY: valid context and string. The results are NULL or owned by the
+        // context, and the string is copied before returning.
         unsafe {
-            let p = ffi::iio_context_get_attr_value(self.0.as_ptr(), name.as_ptr());
+            let attr = ffi::iio_context_find_attr(self.0.as_ptr(), name.as_ptr());
+            if attr.is_null() {
+                return None;
+            }
+            let p = ffi::iio_attr_get_static_value(attr);
             (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy().into_owned())
         }
     }
@@ -173,9 +185,13 @@ impl<'a> Device<'a> {
         i: Channel<'a>,
         q: Channel<'a>,
         samples: usize,
-        kernel_buffers: u32,
+        blocks: usize,
     ) -> Result<InputStream<'a>> {
-        IqBuffer::new(self, i, q, samples, kernel_buffers).map(InputStream)
+        let mut buffer = IqBuffer::new(self, i, q, samples, blocks)?;
+        for _ in 0..blocks {
+            buffer.queue()?;
+        }
+        Ok(InputStream(buffer))
     }
 
     /// Start streaming to exactly the `i` and `q` channels. Nothing goes out
@@ -185,9 +201,9 @@ impl<'a> Device<'a> {
         i: Channel<'a>,
         q: Channel<'a>,
         samples: usize,
-        kernel_buffers: u32,
+        blocks: usize,
     ) -> Result<OutputStream<'a>> {
-        IqBuffer::new(self, i, q, samples, kernel_buffers).map(OutputStream)
+        IqBuffer::new(self, i, q, samples, blocks).map(OutputStream)
     }
 }
 
@@ -198,18 +214,20 @@ pub struct Channel<'a> {
 }
 
 impl Channel<'_> {
+    fn attr(&self, name: &str) -> Result<NonNull<ffi::iio_attr>> {
+        let c_name = c_string(name)?;
+        // SAFETY: valid channel and string. The attribute lives as long as the
+        // context.
+        let attr = unsafe { ffi::iio_channel_find_attr(self.raw.as_ptr(), c_name.as_ptr()) };
+        NonNull::new(attr.cast_mut()).ok_or_else(|| missing(format!("{}/{name}", self.name)))
+    }
+
     pub fn read(&self, attr: &str) -> Result<String> {
-        let c_attr = c_string(attr)?;
+        let raw = self.attr(attr)?;
         let mut buf = [0u8; 4096];
-        // SAFETY: valid channel and string; the length matches the buffer.
-        let ret = unsafe {
-            ffi::iio_channel_attr_read(
-                self.raw.as_ptr(),
-                c_attr.as_ptr(),
-                buf.as_mut_ptr().cast(),
-                buf.len(),
-            )
-        };
+        // SAFETY: valid attribute; the length matches the buffer.
+        let ret =
+            unsafe { ffi::iio_attr_read_raw(raw.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
         let n = check(ret as i64, || format!("reading {}/{attr}", self.name))?;
         let text = &buf[..n.min(buf.len())];
         let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
@@ -232,11 +250,9 @@ impl Channel<'_> {
 
     pub fn write(&self, attr: &str, value: impl fmt::Display) -> Result<()> {
         let value = value.to_string();
-        let (c_attr, c_value) = (c_string(attr)?, c_string(&value)?);
-        // SAFETY: valid channel and NUL-terminated strings.
-        let ret = unsafe {
-            ffi::iio_channel_attr_write(self.raw.as_ptr(), c_attr.as_ptr(), c_value.as_ptr())
-        };
+        let (raw, c_value) = (self.attr(attr)?, c_string(&value)?);
+        // SAFETY: valid attribute and NUL-terminated string.
+        let ret = unsafe { ffi::iio_attr_write_string(raw.as_ptr(), c_value.as_ptr()) };
         check(ret as i64, || {
             format!("setting {}/{attr} to {value}", self.name)
         })?;
@@ -264,9 +280,20 @@ impl Channel<'_> {
     }
 }
 
-/// A buffer with one I and one Q channel.
+/// A ring of blocks with one I and one Q channel.
+///
+/// The device works through the queued blocks in order. Over a network, libiio
+/// passes them on one by one, so blocks wait on this side of the connection too.
 struct IqBuffer<'a> {
-    raw: NonNull<ffi::iio_buffer>,
+    raw: NonNull<ffi::iio_buffer_stream>,
+    blocks: Vec<NonNull<ffi::iio_block>>,
+    /// The next block to fill or empty. The oldest one, if all are queued.
+    next: usize,
+    /// How many blocks are queued, ending with the one before `next`.
+    queued: usize,
+    started: bool,
+    /// Bytes from one sample to the next.
+    step: usize,
     device: Device<'a>,
     i: Channel<'a>,
     q: Channel<'a>,
@@ -279,74 +306,131 @@ impl<'a> IqBuffer<'a> {
         i: Channel<'a>,
         q: Channel<'a>,
         samples: usize,
-        kernel_buffers: u32,
+        blocks: usize,
     ) -> Result<Self> {
-        let d = device.raw.as_ptr();
-        // SAFETY: valid device, with every index below the reported count, and
-        // both channels belong to a live context.
-        let raw = unsafe {
-            for n in 0..ffi::iio_device_get_channels_count(d) {
-                ffi::iio_channel_disable(ffi::iio_device_get_channel(d, n));
-            }
-            ffi::iio_channel_enable(i.raw.as_ptr());
-            ffi::iio_channel_enable(q.raw.as_ptr());
-            let ret = ffi::iio_device_set_kernel_buffers_count(d, kernel_buffers);
-            check(ret.into(), || {
-                format!("setting {} buffer count", device.name)
-            })?;
-            ffi::iio_device_create_buffer(d, samples, false)
-        };
-        let raw = NonNull::new(raw).ok_or_else(|| {
-            error(
-                format!("creating a buffer on {}", device.name),
-                io::Error::last_os_error(),
-            )
-        })?;
-        // Constructed first, so that an error below still frees the buffer.
-        let buffer = IqBuffer {
-            raw,
-            device,
-            scale: i.scale()?,
-            i,
-            q,
-        };
-        if buffer.q.scale()? != buffer.scale {
+        let scale = i.scale()?;
+        if q.scale()? != scale {
             return Err(missing("matching I and Q formats"));
         }
+        let d = device.raw.as_ptr();
+        let what = || format!("creating a buffer on {}", device.name);
+        // SAFETY: valid device, and both channels belong to its live context.
+        // The mask is freed after its last use, and opening copies it.
+        let raw = unsafe {
+            let buffer = NonNull::new(ffi::iio_device_get_buffer(d, 0))
+                .ok_or_else(|| missing(format!("buffer of {}", device.name)))?;
+            let mask = ffi::iio_create_channels_mask(ffi::iio_device_get_channels_count(d));
+            let mask = check_pointer(mask, what)?.as_ptr();
+            ffi::iio_channel_enable(i.raw.as_ptr(), mask);
+            ffi::iio_channel_enable(q.raw.as_ptr(), mask);
+            let raw = ffi::iio_buffer_open(buffer.as_ptr(), mask);
+            ffi::iio_channels_mask_destroy(mask);
+            check_pointer(raw, what)?
+        };
+        // Constructed first, so that an error below still closes it.
+        let mut buffer = IqBuffer {
+            raw,
+            blocks: Vec::with_capacity(blocks),
+            next: 0,
+            queued: 0,
+            started: false,
+            step: 0,
+            device,
+            i,
+            q,
+            scale,
+        };
+        let what = || format!("creating a buffer on {}", buffer.device.name);
+        // SAFETY: valid stream and device. The stream owns this mask, which has
+        // any channel the device enabled besides ours.
+        let step = unsafe {
+            let mask = ffi::iio_buffer_stream_get_channels_mask(raw.as_ptr());
+            ffi::iio_device_get_sample_size(d, mask)
+        };
+        let step = check(step as i64, what)?;
+        if step == 0 || samples == 0 || blocks == 0 {
+            return Err(Error::invalid("buffer layout"));
+        }
+        for _ in 0..blocks {
+            // SAFETY: valid stream, which outlives its blocks.
+            let block =
+                unsafe { ffi::iio_buffer_stream_create_block(raw.as_ptr(), samples * step) };
+            buffer.blocks.push(check_pointer(block, what)?);
+        }
+        buffer.step = step;
         Ok(buffer)
     }
 
-    /// Visit the place of each (I, Q) pair. Both pointers are good for two
-    /// bytes, and may be unaligned.
-    fn for_each(&mut self, mut visit: impl FnMut(*mut i16, *mut i16)) -> Result<()> {
-        let raw = self.raw.as_ptr();
-        // SAFETY: valid buffer, exclusively borrowed, and both channels belong
-        // to it. The pointers stay valid until the next refill or push.
-        let (mut i, mut q, end, step) = unsafe {
-            (
-                ffi::iio_buffer_first(raw, self.i.raw.as_ptr()) as *mut u8,
-                ffi::iio_buffer_first(raw, self.q.raw.as_ptr()) as *mut u8,
-                ffi::iio_buffer_end(raw) as usize,
-                ffi::iio_buffer_step(raw),
-            )
-        };
-        let step = usize::try_from(step).unwrap_or(0);
-        if step == 0 {
-            return Err(error("buffer layout", io::ErrorKind::InvalidData.into()));
+    /// Wait until the device is done with the oldest queued block.
+    fn wait(&mut self) -> Result<()> {
+        if self.queued == 0 {
+            return Err(Error::invalid("waiting for a block that is not queued"));
         }
-        while (i as usize).max(q as usize) + 2 <= end {
-            visit(i.cast(), q.cast());
-            i = i.wrapping_add(step);
-            q = q.wrapping_add(step);
+        let oldest = (self.next + self.blocks.len() - self.queued) % self.blocks.len();
+        // SAFETY: valid block of this stream.
+        let ret = unsafe { ffi::iio_block_dequeue(self.blocks[oldest].as_ptr(), false) };
+        check(ret.into(), || {
+            format!("streaming with {}", self.device.name)
+        })?;
+        self.queued -= 1;
+        Ok(())
+    }
+
+    /// Give block `next` to the device.
+    fn queue(&mut self) -> Result<()> {
+        let what = || format!("streaming with {}", self.device.name);
+        // SAFETY: valid block of this stream, and 0 stands for all of it.
+        let ret = unsafe { ffi::iio_block_enqueue(self.blocks[self.next].as_ptr(), 0, false) };
+        check(ret.into(), what)?;
+        self.next = (self.next + 1) % self.blocks.len();
+        self.queued += 1;
+        if !self.started {
+            // SAFETY: valid stream with blocks.
+            let ret = unsafe { ffi::iio_buffer_stream_start(self.raw.as_ptr()) };
+            check(ret.into(), what)?;
+            self.started = true;
         }
         Ok(())
+    }
+
+    /// Visit the place of each (I, Q) pair in block `next`. Both pointers are
+    /// good for two bytes, and may be unaligned.
+    fn for_each(&mut self, mut visit: impl FnMut(*mut i16, *mut i16)) {
+        assert!(self.queued < self.blocks.len());
+        let block = self.blocks[self.next].as_ptr();
+        // SAFETY: valid block, exclusively borrowed and not queued, and both
+        // channels belong to its device. The pointers stay valid until the
+        // block is destroyed.
+        let (mut i, mut q, end) = unsafe {
+            (
+                ffi::iio_block_first(block, self.i.raw.as_ptr()) as *mut u8,
+                ffi::iio_block_first(block, self.q.raw.as_ptr()) as *mut u8,
+                ffi::iio_block_end(block) as usize,
+            )
+        };
+        while (i as usize).max(q as usize) + 2 <= end {
+            visit(i.cast(), q.cast());
+            i = i.wrapping_add(self.step);
+            q = q.wrapping_add(self.step);
+        }
     }
 }
 
 impl Drop for IqBuffer<'_> {
     fn drop(&mut self) {
-        // SAFETY: owned, and its context is still borrowed.
-        unsafe { ffi::iio_buffer_destroy(self.raw.as_ptr()) }
+        // The newest first, which takes them back before their turn comes.
+        self.blocks.rotate_left(self.next);
+        // SAFETY: all owned, not used again, and the context is still borrowed.
+        // The blocks have to go before their stream.
+        unsafe {
+            for block in self.blocks.iter().rev() {
+                ffi::iio_block_destroy(block.as_ptr());
+            }
+            if self.started {
+                ffi::iio_buffer_stream_stop(self.raw.as_ptr());
+            }
+            ffi::iio_buffer_close(self.raw.as_ptr());
+        }
     }
 }
 
@@ -357,13 +441,9 @@ impl<'a> InputStream<'a> {
         &self.0.device
     }
 
-    /// Wait for the next buffer and pass each (I, Q) pair to `sink`.
+    /// Wait for the next block and pass each (I, Q) pair to `sink`.
     pub fn read(&mut self, mut sink: impl FnMut(f32, f32)) -> Result<()> {
-        // SAFETY: valid buffer, exclusively borrowed.
-        let ret = unsafe { ffi::iio_buffer_refill(self.0.raw.as_ptr()) };
-        check(ret as i64, || {
-            format!("receiving from {}", self.0.device.name)
-        })?;
+        self.0.wait()?;
         let scale = self.0.scale;
         self.0.for_each(|i, q| {
             // SAFETY: `for_each` promises two readable bytes at each.
@@ -372,22 +452,32 @@ impl<'a> InputStream<'a> {
                 f32::from(i16::from_le(a)) * scale,
                 f32::from(i16::from_le(b)) * scale,
             );
-        })
+        });
+        self.0.queue()
     }
 }
 
+/// Over a network, a block counts as taken when the device has it, which may
+/// still have up to `REMOTE_BLOCKS` to send. On the device itself it counts as
+/// taken when it has been sent.
 pub struct OutputStream<'a>(IqBuffer<'a>);
+
+/// What the server of libiio 0.x queues on the device. 1.x cannot change it.
+pub const REMOTE_BLOCKS: usize = 4;
 
 impl<'a> OutputStream<'a> {
     pub fn device(&self) -> &Device<'a> {
         &self.0.device
     }
 
-    /// Fill a buffer with (I, Q) pairs from `source`, clipped to full scale
+    /// Fill a block with (I, Q) pairs from `source`, clipped to full scale
     /// 1.0, and queue it. Waits while the queue is full.
     pub fn write(&mut self, mut source: impl FnMut() -> (f32, f32)) -> Result<()> {
         // The converter ignores bits below its own, so use all sixteen.
         let raw = |x: f32| ((x * 32768.0).round() as i16).to_le();
+        if self.0.queued == self.0.blocks.len() {
+            self.0.wait()?;
+        }
         self.0.for_each(|i, q| {
             let (a, b) = source();
             // SAFETY: `for_each` promises two writable bytes at each.
@@ -395,10 +485,15 @@ impl<'a> OutputStream<'a> {
                 i.write_unaligned(raw(a));
                 q.write_unaligned(raw(b));
             }
-        })?;
-        // SAFETY: valid buffer, exclusively borrowed.
-        let ret = unsafe { ffi::iio_buffer_push(self.0.raw.as_ptr()) };
-        check(ret as i64, || format!("sending to {}", self.0.device.name))?;
+        });
+        self.0.queue()
+    }
+
+    /// Wait until the device has taken all but the newest `blocks`.
+    pub fn wait(&mut self, blocks: usize) -> Result<()> {
+        while self.0.queued > blocks {
+            self.0.wait()?;
+        }
         Ok(())
     }
 }
