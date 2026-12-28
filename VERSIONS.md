@@ -74,7 +74,7 @@ libiio is 1.0.0 (22 Sep 2026), the latest, from ADI's own package, as Ubuntu has
 Some versions are also written where they are used: cargo-zigbuild and Zig in
 `ci/zig-requirements.txt`, cargo-deny, cargo-cyclonedx and cargo-fuzz in
 `.github/workflows`, the nightly in `fuzz/run.sh`, and libiio in
-`ci/install-libiio.sh`. Dependabot does not raise these.
+`ci/install-libiio.sh`. Dependabot raises only cargo-zigbuild and Zig.
 
 ## GitHub workflows
 
