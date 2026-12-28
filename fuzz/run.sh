@@ -14,6 +14,10 @@ rustup toolchain list | grep -q "^$nightly-" ||
     rustup toolchain install --profile minimal "$nightly"
 export RUSTUP_TOOLCHAIN=$nightly
 
+# `receiver` rarely finds a whole transmission by itself, so it gets a few.
+seeds=fuzz/target/seeds
+python3 fuzz/seeds.py $seeds
+
 jobs=$(($(nproc) / 10))
 [ "$jobs" -ge 1 ] || jobs=1
 
@@ -27,10 +31,13 @@ fuzz() {
     target=$1 sanitizer=$2
     export CFLAGS="-g -fsanitize=fuzzer-no-link,$traps$3 -fsanitize-trap=$traps"
     shift 3
+    # What else to start from. New finds go to the first folder only.
+    mkdir -p "fuzz/corpus/$target"
     cargo fuzz build --sanitizer "$sanitizer" \
         --target-dir "fuzz/target/$sanitizer" "$target" &&
         cargo fuzz run --sanitizer "$sanitizer" \
-            --target-dir "fuzz/target/$sanitizer" "$target" -- \
+            --target-dir "fuzz/target/$sanitizer" "$target" \
+            "fuzz/corpus/$target" "$@" -- \
             -max_total_time="$seconds" -max_len=4096 -timeout=10 \
             -rss_limit_mb=1024 -fork="$jobs"
 }
@@ -41,7 +48,7 @@ start() {
 }
 start reflector address ,address
 start frames address ,address
-start receiver none ""
+start receiver none "" $seeds
 start relay address ,address
 start http none ""
 

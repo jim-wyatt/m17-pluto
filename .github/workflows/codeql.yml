@@ -1,4 +1,5 @@
-# GitHub's security scanner, for the Rust code and for these workflows.
+# GitHub's security scanner, for the Rust code, the status page's script and these
+# workflows.
 name: CodeQL
 
 on:
@@ -26,13 +27,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [rust, actions]
+        language: [rust, javascript-typescript, actions]
     steps:
       # CodeQL runs the build.rs files, so they need what a build needs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          submodules: true
+          submodules: ${{ matrix.language == 'rust' }}
       - if: matrix.language == 'rust'
         run: ci/install-libiio.sh
       - if: matrix.language == 'rust'

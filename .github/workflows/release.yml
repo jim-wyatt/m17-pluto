@@ -35,6 +35,14 @@ jobs:
         with:
           persist-credentials: false
           submodules: true
+      # A tag must not be a way round the checks of main.
+      - if: github.event_name == 'push'
+        run: |
+          git fetch --quiet --unshallow --no-recurse-submodules origin +main:refs/remotes/origin/main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::the tagged commit is not part of main"
+              exit 1
+          fi
       - run: ci/install-libiio.sh
       - run: pip install --user --break-system-packages --require-hashes -r ci/zig-requirements.txt
       - run: rustup toolchain install

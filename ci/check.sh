@@ -2,9 +2,10 @@
 # The checks that must pass. GitHub (.github/workflows) and the pre-commit hook
 # run them through this script, so each can be repeated here.
 #
-# usage: check.sh lint              formatting, Clippy and the shell scripts
+# usage: check.sh lint              formatting, Clippy, shell scripts and licences
 #        check.sh test              needs no radio
 #        check.sh cross [TARGET]    the programs for the boards, all by default
+#        check.sh arm-test          some tests as armv7, under qemu-user
 #        check.sh deny              known holes and licences of the crates
 #        check.sh fuzz [SECONDS]    see fuzz/README.md
 #        check.sh site [--draft]    the website, into target/site; needs only Python
@@ -16,10 +17,14 @@ case ${1:-} in
 lint)
     cargo fmt --check
     cargo clippy --all-targets --locked -- -D warnings
+    # fuzz/ is a workspace of its own.
+    cargo fmt --check --manifest-path fuzz/Cargo.toml
+    cargo clippy --manifest-path fuzz/Cargo.toml --all-targets --locked -- -D warnings
     scripts=$(git ls-files --cached --others --exclude-standard '*.sh' .githooks)
     # No file name here has a space.
     # shellcheck disable=SC2086
     shellcheck $scripts
+    reuse lint
     ;;
 test)
     cargo test --locked
@@ -31,6 +36,17 @@ cross)
     for target in ${2:-armv7-unknown-linux-gnueabihf.2.25 aarch64-unknown-linux-gnu.2.31}; do
         cargo zigbuild --release --locked -p hotspot -p m17-net --target "$target"
     done
+    ;;
+arm-test)
+    # The DSP and libm17 on the Pluto's kind of processor. It needs qemu-user and
+    # libc6-armhf-cross.
+    : "${CARGO_ZIGBUILD_ZIG_PATH:=$(command -v python-zig)}"
+    : "${QEMU_LD_PREFIX:=/usr/arm-linux-gnueabihf}"
+    export CARGO_ZIGBUILD_ZIG_PATH QEMU_LD_PREFIX
+    export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUNNER=qemu-arm
+    target=armv7-unknown-linux-gnueabihf.2.25
+    cargo-zigbuild test --locked --target "$target" -p m17-sys -p m17-phy
+    cargo-zigbuild test --locked --target "$target" -p m17-radio --test replay
     ;;
 deny)
     cargo deny --locked check
