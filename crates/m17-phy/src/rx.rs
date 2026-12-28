@@ -27,6 +27,11 @@ const SEARCH_THRESHOLD: f32 = 0.85;
 const TRACK_THRESHOLD: f32 = 0.7;
 /// How far the expected position may move per frame, in samples.
 const TRACK_WINDOW: usize = 2;
+/// Baseband samples between looks at what has arrived. A fixed number, so that
+/// the size of the blocks the caller uses never changes the result.
+const STEP: usize = 48;
+/// Share of each frame's measured carrier error that goes into the tuning.
+const TUNING_SHARE: f32 = 0.25;
 /// Stream timeout from M17_spec 2.2.0: six frame periods without a sync word.
 const MAX_MISSED: u32 = 6;
 /// Viterbi metric per corrected bit.
@@ -98,9 +103,14 @@ enum State {
 
 pub struct Receiver {
     channel: ChannelFilter,
+    /// Where the channel filter is centred: the carrier error of the
+    /// transmission being received, or 0 while searching.
+    tuning_hz: f32,
     previous: Complex32,
     matched: Fir<f32>,
     baseband: Vec<f32>,
+    /// Baseband samples since the last look.
+    fresh: usize,
     state: State,
     decoder: Decoder,
     lsf: Option<Lsf>,
@@ -119,9 +129,11 @@ impl Default for Receiver {
         let taps = m17_sys::rrc_taps_48k().iter().map(|h| h * scale).collect();
         Receiver {
             channel: ChannelFilter::default(),
+            tuning_hz: 0.0,
             previous: Complex32::default(),
             matched: Fir::new(taps, 1),
             baseband: Vec::new(),
+            fresh: 0,
             state: State::Search(0),
             decoder: Decoder::default(),
             lsf: None,
@@ -149,10 +161,20 @@ impl Receiver {
                 let units = turn * BASEBAND_RATE / HZ_PER_UNIT;
                 let units = if units.is_finite() { units } else { 0.0 };
                 self.baseband.extend(self.matched.push(units));
+                self.fresh += 1;
+                if self.fresh == STEP {
+                    self.fresh = 0;
+                    while self.step(events) {}
+                }
             }
         }
-        while self.step(events) {}
         self.trim();
+    }
+
+    /// Centre the channel filter on a signal, or on 0 Hz to search.
+    fn tune(&mut self, hz: f32) {
+        self.tuning_hz = hz;
+        self.channel.centre(hz);
     }
 
     /// Advance the state machine. Returns false when it needs more samples.
@@ -180,8 +202,8 @@ impl Receiver {
                 let best = self.peak(at, at + SPS - 1, sync);
                 match sync {
                     Sync::Lsf => {
-                        if let Some(lsf) = self.try_lsf(best) {
-                            self.begin(best, lsf, events);
+                        if let Some((lsf, signal)) = self.try_lsf(best) {
+                            self.begin(best, lsf, signal, events);
                             return true;
                         }
                     }
@@ -236,6 +258,7 @@ impl Receiver {
                     self.lsf = None;
                     self.lich = [None; 6];
                     self.expected = frame.0.frame_number & 0x7FFF;
+                    self.tune((first.1.offset_hz + frame.1.offset_hz) / 2.0);
                     self.deliver(first, true, events);
                     self.advance(best, frame, true, 0, events);
                 }
@@ -269,13 +292,13 @@ impl Receiver {
             }
             if self.fit(at, Sync::Lsf).plausible() {
                 let start = self.peak(at, at + SPS - 1, Sync::Lsf);
-                if let Some(lsf) = self.try_lsf(start) {
+                if let Some((lsf, signal)) = self.try_lsf(start) {
                     if !self.started && self.lsf == Some(lsf) {
                         // Some transmitters send the LSF twice.
                         self.follow(start);
                     } else {
                         events.push(Event::End { timed_out: true });
-                        self.begin(start, lsf, events);
+                        self.begin(start, lsf, signal, events);
                     }
                     return true;
                 }
@@ -285,18 +308,19 @@ impl Receiver {
             self.finish(nominal + SPS, true, events);
             return true;
         }
-        // Keep the old timing, and normalise blind.
+        // Keep the old timing and tuning, and assume the nominal deviation.
         let blind = Fit {
             rho: 0.0,
             gain: 1.0,
-            offset: 0.0,
+            offset: self.tuning_hz / HZ_PER_UNIT,
         };
         let frame = self.decode_stream(nominal, blind);
         self.advance(nominal, frame, false, missed + 1, events);
         true
     }
 
-    fn begin(&mut self, at: usize, lsf: Lsf, events: &mut Vec<Event>) {
+    fn begin(&mut self, at: usize, lsf: Lsf, signal: Signal, events: &mut Vec<Event>) {
+        self.tune(signal.offset_hz);
         self.lsf = Some(lsf);
         self.lich = [None; 6];
         self.expected = 0;
@@ -325,6 +349,10 @@ impl Receiver {
         missed: u32,
         events: &mut Vec<Event>,
     ) {
+        if synced {
+            let error = signal.offset_hz - self.tuning_hz;
+            self.tune(self.tuning_hz + TUNING_SHARE * error);
+        }
         self.deliver((frame, signal), synced, events);
         // In a damaged frame the end flag is as likely as not to be set, so
         // believe it only if the rest of the frame number makes sense.
@@ -347,6 +375,7 @@ impl Receiver {
 
     fn finish(&mut self, resume: usize, timed_out: bool, events: &mut Vec<Event>) {
         events.push(Event::End { timed_out });
+        self.tune(0.0);
         self.lsf = None;
         self.lich = [None; 6];
         self.state = State::Search(resume);
@@ -390,10 +419,10 @@ impl Receiver {
         }
     }
 
-    fn try_lsf(&mut self, at: usize) -> Option<Lsf> {
-        let (symbols, _) = self.symbols(at, self.fit(at, Sync::Lsf));
+    fn try_lsf(&mut self, at: usize) -> Option<(Lsf, Signal)> {
+        let (symbols, signal) = self.symbols(at, self.fit(at, Sync::Lsf));
         let (lsf, metric) = self.decoder.lsf(&symbols);
-        (lsf.crc_ok() && metric <= MAX_LSF_METRIC).then_some(lsf)
+        (lsf.crc_ok() && metric <= MAX_LSF_METRIC).then_some((lsf, signal))
     }
 
     fn decode_stream(&mut self, at: usize, fit: Fit) -> (StreamFrame, Signal) {

@@ -61,6 +61,7 @@ fn clean_channel_is_exact() {
 }
 
 /// The symbols need not fall on samples: at 48 kS/s there are only ten each.
+/// The channel filter alone costs about two corrected bits.
 #[test]
 fn timing_between_samples_costs_nothing() {
     let data = payloads(50, 3);
@@ -70,9 +71,40 @@ fn timing_between_samples_costs_nothing() {
         expect_exact(&events, &data);
         for event in events {
             if let Event::Frame { frame, .. } = event {
-                assert!(frame.metric < 2 * 0xFFFF, "{late}: {}", frame.metric);
+                assert!(frame.metric < 3 * 0xFFFF, "{late}: {}", frame.metric);
             }
         }
+    }
+}
+
+/// The channel filter follows the signal, so a carrier error costs next to
+/// nothing even close to where frames start to fail.
+#[test]
+fn a_carrier_error_costs_little_in_noise() {
+    let data = payloads(100, 4);
+    let iq = transmission(&data);
+    let good = |hz: f64| {
+        let received = |seed| {
+            let channel = Channel {
+                snr_db: Some(6.0),
+                frequency_error_hz: hz,
+                seed,
+                ..CLEAN
+            };
+            let events = receive(&channel.apply(&iq), 4096);
+            let exact = |event: &&Event| match event {
+                Event::Frame { frame, .. } => {
+                    data.get(usize::from(frame.frame_number & 0x7FFF)) == Some(&frame.payload)
+                }
+                _ => false,
+            };
+            events.iter().filter(exact).count()
+        };
+        (1..=10).map(received).sum::<usize>()
+    };
+    for hz in [-1000.0, 0.0, 1000.0] {
+        let good = good(hz);
+        assert!(good > 930, "{hz} Hz: {good} of 1000");
     }
 }
 
