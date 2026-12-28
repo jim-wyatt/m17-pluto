@@ -4,7 +4,6 @@
 use iio::{Direction, Result};
 use std::{
     fmt::Display,
-    sync::atomic::AtomicU32,
     thread,
     time::{Duration, Instant},
 };
@@ -16,9 +15,6 @@ pub trait Hardware {
 
     fn attr(&self, name: &str) -> Option<String>;
     fn device(&self, name: &str) -> Result<Self::Device<'_>>;
-    /// How often this program has begun, and ended, to switch the board's
-    /// transmitter off, through whichever connection.
-    fn switched_off(&self) -> &[AtomicU32; 2];
     fn now(&self) -> Instant;
     fn sleep(&self, time: Duration);
 }
@@ -78,10 +74,6 @@ impl Hardware for iio::Context {
     }
     fn device(&self, name: &str) -> Result<iio::Device<'_>> {
         iio::Context::device(self, name)
-    }
-    fn switched_off(&self) -> &[AtomicU32; 2] {
-        static COUNT: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
-        &COUNT
     }
     fn now(&self) -> Instant {
         Instant::now()

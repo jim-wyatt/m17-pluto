@@ -47,6 +47,26 @@ says so. If it says that it cannot tell, unplug the Pluto. An installed hotspot 
 stopped meanwhile and started again afterwards, but only to receive: for one that
 transmits, restart the Pluto.
 
+## The USB cable is pulled
+
+**`pull.sh` transmits too,** three times for up to 30 s, under your callsign and
+with the same things on the transmit port. The hotspot runs on the PC here, so
+pulling the USB cable cuts it off from a Pluto that is transmitting. The Pluto has
+to notice by itself.
+
+```bash
+device/bench/pull.sh dummy-load YOURCALL hand
+```
+
+It says when to pull the cable and when to plug it in again. **The Pluto needs its
+power from its other USB socket meanwhile.** Without that, pulling the cable
+switches it off, which proves nothing. It takes about three minutes. With `software` in place of `hand` nobody
+has to be there, and the power can stay as it is: the Pluto switches its own USB
+port off for 8 s.
+
+It passes if the transmitter is off within 3 s of the last samples, three times of
+three. The Pluto measures that itself, because nobody can ask it meanwhile.
+
 ## Without a licence
 
 This feeds the converter with the transmitter off, and shows whether samples arrive

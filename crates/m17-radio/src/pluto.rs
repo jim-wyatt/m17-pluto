@@ -12,7 +12,7 @@
 use crate::hardware::{Channel, Device, Hardware, Input, Output};
 use iio::{Context, Direction, REMOTE_BLOCKS, Result};
 use num_complex::Complex32;
-use std::{sync::atomic::Ordering::SeqCst, time::Duration};
+use std::time::Duration;
 
 /// Rate of the AD936x, before the FPGA's decimator.
 const ADC_RATE: u32 = 3_072_000;
@@ -173,15 +173,6 @@ impl<H: Hardware> Pluto<H> {
 
     /// Power the TX oscillator down and set the largest attenuation.
     pub fn silence_transmitter(&self) -> Result<()> {
-        // For `watch_the_watchdog`.
-        let [begun, ended] = self.context.switched_off();
-        begun.fetch_add(1, SeqCst);
-        let result = self.switch_off();
-        ended.fetch_add(1, SeqCst);
-        result
-    }
-
-    fn switch_off(&self) -> Result<()> {
         let phy = self.context.device("ad9361-phy")?;
         let lo = phy.channel("altvoltage1", Direction::Output)?;
         // Try everything even if something fails.
@@ -303,26 +294,31 @@ impl<H: Hardware> Pluto<H> {
     /// wait for the watchdog to switch off. The caller has to do it whatever comes
     /// of this.
     fn watch_the_watchdog(&self, lo: &ChannelOf<H>) -> Result<WatchdogProof> {
-        let [begun, ended] = self.context.switched_off();
-        let before = ended.load(SeqCst);
+        // The watchdog counts here, in thousandths of a degree, each time it has
+        // switched off. Other programs switch off too, as each `Pluto` does when it
+        // connects.
+        let dac = self.context.device("cf-ad9361-dds-core-lpc")?;
+        let mark = dac.channel("altvoltage3", Direction::Output)?;
+        let next = (mark.read_number("phase")? + 1000.0) % 360e3;
         // Otherwise it would seem to have been switched off just now.
         expect("TX LO powerdown", lo.read_number("powerdown")?, 0.0, 0.0)?;
         let deadline = self.context.now() + WATCHDOG;
-        while lo.read_number("powerdown")? != 1.0 {
+        loop {
+            let off = lo.read_number("powerdown")? == 1.0;
+            // The converter rounds it to about 5.
+            if off && (mark.read_number("phase")? - next).abs() < 100.0 {
+                return Ok(WatchdogProof(()));
+            }
             if self.context.now() > deadline {
-                return Err(iio::Error::invalid(
-                    "the transmit watchdog is not running on the board, see device/README.md",
-                ));
+                return Err(iio::Error::invalid(if off {
+                    "the transmitter was switched off, but not by the transmit watchdog, or by \
+                     an old one, see docs/troubleshooting.md"
+                } else {
+                    "the transmit watchdog is not running on the board, see device/README.md"
+                }));
             }
             self.context.sleep(Duration::from_millis(50));
         }
-        // The receiver does that when it connects and when it fails.
-        if begun.load(SeqCst) != before {
-            return Err(iio::Error::invalid(
-                "the receiver switched the transmitter off, and not the watchdog",
-            ));
-        }
-        Ok(WatchdogProof(()))
     }
 
     pub fn receive(&self, settings: &Settings) -> Result<Receiver<'_, H>> {
@@ -559,12 +555,16 @@ mod tests {
             read phy out voltage0 hardwaregain
             write phy out altvoltage1 powerdown 1
             read phy out altvoltage1 powerdown";
+        const MARK: &str = "read dac out altvoltage3 phase\n";
         let tones = (0..4).map(|n| {
             format!("write dac out altvoltage{n} scale 0\nread dac out altvoltage{n} scale\n")
         });
         let tones: String = tones.collect();
         let queue = |n| "queue a block for the dac\n".repeat(n);
         let wait = |n| "wait for the dac\n".repeat(n);
+        // Half a second, then the watchdog's mark.
+        let still_on = "read phy out altvoltage1 powerdown\n".repeat(12);
+        let proof = format!("{MARK}{still_on}{MARK}read phy out altvoltage1 powerdown\n{MARK}");
         let expected = format!(
             "{SILENCE}
             {SILENCE}
@@ -603,8 +603,7 @@ mod tests {
             wait(1),
             queue(3 + REMOTE_BLOCKS + 2),
             wait(TX_LEAD - 1 + 3 + REMOTE_BLOCKS + 2 - 1),
-            // Half a second.
-            "read phy out altvoltage1 powerdown\n".repeat(12),
+            proof,
         );
         let fake = Fake::new(1);
         send_well(&fake);
@@ -657,11 +656,9 @@ mod tests {
                     let mistakes = &board.mistakes;
                     let excused = fault == Fault::Gone;
                     assert!(mistakes.is_empty() || excused, "{what}: {mistakes:?}");
-                    // Another program that switches off during the wait looks the
-                    // same as the watchdog.
+                    // `Cut` is another program, which does not count as the watchdog.
                     let proven = matches!(sent, Ok((_, Ok(_))));
-                    let bitten = board.bites > bites || fault == Fault::Cut;
-                    assert!(!proven || bitten, "{what}");
+                    assert!(!proven || board.bites > bites, "{what}");
                     for (hz, gain) in &board.on_air {
                         assert!((hz - 441_154_412.0).abs() < 10.0, "{what}: {hz}");
                         assert!(*gain < TX_MAX_GAIN_DB, "{what}: {gain}");
@@ -813,6 +810,16 @@ mod tests {
         assert!(fake.board().is_off());
     }
 
+    /// It switches off, but does not count.
+    #[test]
+    fn an_old_watchdog_is_not_enough() {
+        let fake = Fake::new(1);
+        fake.board().old_watchdog = true;
+        let error = check(&fake).unwrap_err().to_string();
+        assert!(error.contains("an old one"), "{error}");
+        assert!(fake.board().bites == 1 && fake.board().is_off());
+    }
+
     /// The transmission went out, but there will not be another.
     #[test]
     fn a_watchdog_that_dies_is_noticed_at_the_end() {
@@ -846,7 +853,7 @@ mod tests {
                     check(&fake)
                 };
                 let error = proof.unwrap_err().to_string();
-                assert!(error.contains("the receiver"), "{error}");
+                assert!(error.contains("not by the transmit watchdog"), "{error}");
                 assert!(fake.board().is_off());
             }
         }
@@ -873,9 +880,7 @@ mod tests {
                 let result = check(&fake);
                 let board = fake.board();
                 let what = format!("{fault:?} at {:?}: {result:?}", board.log[step]);
-                // As in a transmission, another program can look the same.
-                let bitten = board.bites > 0 || fault == Fault::Cut;
-                assert!(result.is_err() || bitten, "{what}");
+                assert!(result.is_err() || board.bites > 0, "{what}");
                 assert!(off(&board, fault), "{what}");
                 assert!(board.on_air.is_empty(), "{what}");
                 assert!(board.mistakes.is_empty() || fault == Fault::Gone, "{what}");

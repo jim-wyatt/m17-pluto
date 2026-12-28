@@ -139,8 +139,7 @@ not at once.</li>
 <li><a href="{{repo}}/device/tx-watchdog.sh">tx-watchdog.sh</a> is a program of its own on the
 Pluto. It switches the transmit oscillator off when no samples have moved for half a second, or when
 it has been on for 185 s. In a test it switched the
-transmitter off about 1 s after the hotspot was killed. What happens when the USB link is lost has not been
-tested. The hotspot tests the watchdog when it starts and after every transmission: with the largest
+transmitter off about 1 s after the hotspot was killed. When the Pluto cut its own USB link, it was off after 0.9 s; nobody has pulled the cable by hand yet. The hotspot tests the watchdog when it starts and after every transmission: with the largest
 attenuation set and no samples sent, it waits for the watchdog to switch the oscillator off. If that
 does not happen, it switches off itself, and transmits no more until the watchdog works
 again.</li>

@@ -159,12 +159,23 @@ watchdog passes. The status page shows `Transmitting refused`. Receiving goes on
 - `the transmit watchdog is not running on the board`: it has ended. Run
   `device/install-watchdog.sh`, which also makes the Pluto start it again whenever it
   ends. That restarts the Pluto.
+- `the transmitter was switched off, but not by the transmit watchdog, or by an old
+  one`: the watchdog is older than the hotspot, and `device/install-watchdog.sh`
+  updates it. Or another program is using the same Pluto, such as a hotspot that is
+  installed on it: stop that one with `sh /mnt/jffs2/hotspot.sh stop`.
 - Anything else is about the radio: see [The radio](#the-radio).
 
 The hotspot checks again every 5 minutes while nobody is heard, and when the radio
 is back after it was away. Then the log says `TX: the watchdog on the Pluto works
 again, transmitting is possible`. If you restart the hotspot before that, it does not
 start with `--transmit`.
+
+### `TX: streaming with cf-ad9361-dds-core-lpc: Connection timed out`
+
+The link to the Pluto was lost during a transmission, or less than half a minute
+ago. The watchdog on the Pluto has switched the transmitter off. Receiving goes on as
+soon as the link is back, and transmitting half a minute after the link was lost. If
+it takes many minutes, the watchdog is an old one: run `device/install-watchdog.sh`.
 
 ### `TX: ... stays off: encrypted` or `stays off: not a plain voice stream`
 
