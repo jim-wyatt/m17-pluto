@@ -64,6 +64,10 @@ The offset is the difference between the two stations. If your only reference is
 handheld, its own error is part of it, often as much as 2 ppm. `ppm` moves your
 own transmissions by the same amount.
 
+With a reference much better than 0.5 ppm, such as a generator locked to GPS,
+[`calibrate`](bench-tests.md#frequency) measures the value and says how certain
+it is.
+
 ### `recording: finished, no M17 heard; ...`
 
 The file was read, but nothing in it could be decoded. Check that the format, the

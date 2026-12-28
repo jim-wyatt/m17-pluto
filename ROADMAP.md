@@ -40,7 +40,8 @@ may start before the stages it waits for are done, but it cannot be called done.
 reference that every FPGA block is compared with, so an error in it would be
 copied into hardware.
 
-Stages 8 to 11, 13, 14 and 17 need hardware. If you have it, a measurement is
+Stages 8 to 11, 13, 14 and 17 need hardware. The steps for 8 to 11 are in
+[bench tests](docs/bench-tests.md). If you have it, a measurement is
 the most useful thing you can send: see
 [Contribute](https://jim-wyatt.github.io/m17-pluto/contribute.html).
 

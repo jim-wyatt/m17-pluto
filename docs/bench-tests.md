@@ -1,0 +1,194 @@
+# Bench tests with a Pluto
+
+What to check on real hardware, in three parts: with a dummy load, with
+attenuators, and with a first M17 handheld. They are stages 8 to 11 of the
+[roadmap](../ROADMAP.md). Do them in this order. Copy the
+[result sheet](#result-sheet) and fill it in. Harmonics are not finished without a
+spectrum analyser.
+
+**Steps marked TRANSMITS need an amateur radio licence that covers them.** The
+hotspot transmits only on [ten channels of one US band plan](../README.md#transmitting):
+if that plan is not yours, do not do them. Put your own callsign where it says
+`YOURCALL`.
+
+Build first, as in the [README](../README.md#quick-start-receive), and install the
+[transmit watchdog](../device/README.md#transmit-watchdog). Only one program can
+use the Pluto, except where a step says to run two: stop an installed hotspot with
+`sh /mnt/jffs2/hotspot.sh stop` on the Pluto.
+
+## 1. Dummy load
+
+Safety:
+
+- **Transmit port: a 50 ohm load for 440 MHz, and nothing else. Never an
+  antenna.** Receive port: a 50 ohm terminator or nothing.
+- No handheld is connected.
+
+| Step | Connected | Run | Pass |
+|---|---|---|---|
+| 1.1 Samples flow, transmitter off | Load on transmit | `cargo run --release -p m17-radio --example dry_run` | The last line ends `gaps: 0` |
+| 1.2 **TRANSMITS**: every way of stopping | Load on transmit | `device/bench/limits.sh dummy-load YOURCALL`, built as in [device/bench](../device/bench/README.md) | 5 lines `ok`, 0 `FAILED` |
+| 1.3 **TRANSMITS**: the data cable is pulled | Load on transmit; the Pluto powered through its **power** socket, so that it stays on | `device/bench/pull.sh dummy-load YOURCALL hand`, see [device/bench](../device/bench/README.md#the-usb-cable-is-pulled) | Transmitter off within 3 s of the pull, 3 times of 3 |
+| 1.4 **TRANSMITS**: the same, hotspot on the Pluto | As 1.3; hotspot on the Pluto with `--transmit`, fed through `m17-tunnel` ([how](#feeding-the-hotspot-from-a-simulated-reflector)) | Send 60 s, pull the data cable after 10 s, plug it in again after a minute, then on the Pluto `grep hotspot: /var/log/messages` and `cat /sys/bus/iio/devices/iio:device*/out_altvoltage1_TX_LO_powerdown` | The `TX: end` line says at most 12 s, and the file reads `1` |
+| 1.5 **TRANSMITS**: heat | Load on transmit | Ten transmissions of 170 s with 10 s between, [fed from a simulated reflector](#feeding-the-hotspot-from-a-simulated-reflector); then touch the load | 10 `TX: end` lines of 169 to 172 s each |
+
+A cable that also powers the Pluto proves nothing in 1.3 and 1.4: pulling it
+switches the Pluto off.
+
+## 2. Attenuators
+
+Safety:
+
+- **Never an antenna on the transmit port.** For 2.1 and 2.2 it goes through
+  **60 dB of attenuation** to the receive port. Otherwise it has a load on it.
+- A reference generator must not put more than -30 dBm into the receive port.
+  The port is damaged above about +2.5 dBm.
+
+| Step | Connected | Run | Pass |
+|---|---|---|---|
+| 2.1 **TRANSMITS**: the gain does what it says | Transmit, 60 dB, receive | [Level](#level-and-harmonics) at `gain_db` -20, -30, -40 and -50 | Each 10 dB step lowers `channel` by 9 to 11 dB |
+| 2.2 **TRANSMITS**: harmonics, a first look | The same cable | [Harmonics](#level-and-harmonics) | Both numbers are written down |
+| 2.3 Frequency | A reference into receive; load on transmit | [`calibrate`](#frequency) | A `ppm` value certain to 0.5 ppm or better, and 0 `OVERRUN` lines |
+| 2.4 Frequency, second opinion | Another reference | The same | Within 0.5 ppm of 2.3 |
+| 2.5 Warm-up | As 2.3 | `calibrate` just after power-up and 15 minutes later | The two differ by less than 1 ppm; if not, warm up before measuring or receiving |
+| 2.6 **TRANSMITS**: harmonics, the proof | Transmit, the 70 cm filter, then a spectrum analyser with the attenuation its input needs | One transmission, as in 2.1 | Every harmonic is at least 40 dB below the carrier |
+
+2.2 is not proof: the Pluto's receiver has responses of its own, and is not equally
+sensitive everywhere. Over a plain cable at `gain_db = -30`, one Pluto showed
+1323.450 MHz only 5 dB below 441.150 MHz, and nothing worth mentioning on 882.300
+MHz. **So the third harmonic is strong: never use an antenna without a 70 cm
+filter.**
+
+### Level and harmonics
+
+In one terminal, receive with a fixed gain (and, for 2.2, at each of 441.150,
+882.300 and 1323.450):
+
+```bash
+cargo run --release -p m17-radio --example listen -- 441.150 --gain 40
+```
+
+Note the `channel` level without a transmission. Then, in a second terminal, have
+the hotspot send 15 s. It plays a recording and sends it back as an echo, so it
+does not use the receiver:
+
+```bash
+cargo run --release -p m17-radio --example generate -- tone.cs16 384000 375 YOURCALL ECHO
+target/release/hotspot hotspot.toml --iq tone.cs16 cs16 384000 0 --transmit
+```
+
+It needs `enabled = true` under `[transmit]`, `gain_db` there as the step says,
+and no `[reflector]` section. Read the highest `channel` level while it sends. If
+it is not 10 dB above the level without a transmission, raise `--gain` of
+`listen` and start the step again.
+
+### Frequency
+
+The reference is a signal that is steady, narrow and known much better than
+0.5 ppm, such as a generator locked to GPS. A handheld is not one. It can be on
+any frequency the Pluto tunes; give that frequency and how far it may be wrong:
+
+```bash
+cargo run --release -p m17-radio --example calibrate -- 441.150 --reference-ppm 0.1
+```
+
+It only receives, and prints the `ppm` to put under `[radio]`. Switch the
+reference off and run it once more: it must say `no steady carrier`, or it was
+measuring something else.
+
+## 3. First handheld
+
+Safety:
+
+- **A handheld's antenna socket is never cabled to the Pluto without about 60 dB
+  of attenuation that is rated for its power.** 1 W without it destroys the Pluto.
+- Lowest power on the handheld.
+- **Never an antenna on the Pluto's transmit port.** An antenna on the Pluto needs
+  a 70 cm filter, and is not part of these tests.
+- Do not assume that the handheld's M17 firmware is correct.
+
+To receive (3.1 to 3.5): handheld, 60 dB, receive port; load on transmit. To hear
+the hotspot as well (3.6 to 3.8), use one of these:
+
+- no cable: a 50 ohm load on each Pluto port, and the handheld on its own antenna
+  close to them;
+- a cable: handheld, 60 dB, then a 50 ohm splitter to both Pluto ports.
+
+Record everything with `listen`:
+
+```bash
+mkdir -p recordings
+cargo run --release -p m17-radio --example listen -- 441.150 --record recordings
+```
+
+Add `--ppm` with the value from 2.3.
+
+Each file is named by date, frequency and gain, takes 92 MB a minute and stops at
+1 GB (`--record-mb`). `listen` prints how to decode it again.
+
+| Step | Connected | Run | Pass |
+|---|---|---|---|
+| 3.1 The handheld is right | Handheld, 60 dB, another receiver (such as SDRangel) | 5 transmissions | That receiver shows your callsign 5 times of 5 |
+| 3.2 Receive | As above | `listen`, 10 transmissions of 10 s | 10 times your callsign and `end`, none `signal lost`, each `0.0% bad`, carrier within ±500 Hz, deviation 2200 to 2600 Hz |
+| 3.3 Sensitivity | Add attenuation, 10 dB at a time | `listen`, one transmission of 10 s at each | The attenuation at which a transmission is first more than 5 % bad is written down |
+| 3.4 Joining late, and back to back | As 3.2 | Start `listen` while the handheld transmits; then two transmissions 0.3 s apart | The callsign appears within 1 s; 2 starts and 2 ends |
+| 3.5 Long and unusual | As 3.2 | With the hotspot and a [simulated reflector](#feeding-the-hotspot-from-a-simulated-reflector): one transmission of 185 s; then one with position or text data, and one with another channel access number | `RF: stopped relaying: longer than 180 s`; the other 2 end with `0 of` their frames lost |
+| 3.6 **TRANSMITS**: ECHO | See above | `target/release/hotspot hotspot.toml --transmit`; send to `ECHO` | 5 of 5 come back clear, from the first syllable, and the handheld shows the sender |
+| 3.7 **TRANSMITS**: parrot | As 3.6 | The same, with a public reflector and destination `PARROT` | 5 of 5 come back on the handheld |
+| 3.8 **TRANSMITS**: live traffic | As 3.6 | The same, for an hour | The program runs the whole hour and no line starts with `error` |
+
+For every fault, keep the recording: it becomes a test.
+
+## Feeding the hotspot from a simulated reflector
+
+In `hotspot.toml`, add:
+
+```toml
+[reflector]
+host = "127.0.0.1"
+module = "A"
+```
+
+Then, in two terminals beside the hotspot, run the reflector and send from
+another callsign (4250 frames are 170 s; this is 1.5):
+
+```bash
+cargo run --release -p m17-net --example reflector
+```
+
+```bash
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    cargo run --release -p m17-net --example link -- 127.0.0.1 A AB1CD --send @ALL 4250 --seconds 180
+done
+```
+
+For 1.4, send once, with `1500` frames. The hotspot runs on the Pluto there, so
+link the two with `m17-tunnel`, as in
+[Internet for a Pluto](../README.md#internet-for-a-pluto), with `127.0.0.1` as
+`REFLECTOR`.
+
+## Result sheet
+
+```markdown
+| Step | Result (number) | Pass | Notes |
+|---|---|---|---|
+| 1.1 Samples flow | gaps: | | |
+| 1.2 limits.sh | ok/FAILED: | | |
+| 1.3 Cable pulled | off after s, s, s | | |
+| 1.4 Cable pulled, on the Pluto | s | | |
+| 1.5 Heat | ends of 170 s: /10 | | |
+| 2.1 Gain steps | dB, dB, dB | | |
+| 2.2 Harmonics, first look | dB, dB below | | |
+| 2.3 Frequency | ppm ± | | reference: |
+| 2.4 Second reference | ppm ± | | reference: |
+| 2.5 Warm-up | ppm, ppm | | |
+| 2.6 Harmonics, analyser | dB below | | |
+| 3.1 Handheld proved | /5 | | firmware: |
+| 3.2 Receive | /10, Hz, Hz deviation | | |
+| 3.3 Sensitivity | dB | | |
+| 3.4 Late, back to back | s; /2 | | |
+| 3.5 Long and unusual | | | |
+| 3.6 ECHO | /5 | | |
+| 3.7 Parrot | /5 | | |
+| 3.8 Live hour | | | |
+```

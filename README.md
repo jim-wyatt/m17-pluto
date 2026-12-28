@@ -399,7 +399,9 @@ Not done or not measured:
 <!-- site:not-done -->
 - No real handheld has been received.
 - Nothing has been transmitted into an antenna.
-- Harmonics and frequency accuracy have not been measured.
+- Frequency accuracy has not been measured, and harmonics not with an instrument. The
+  Pluto's own receiver heard the third harmonic (1323 MHz) only about 5 dB below the
+  signal: use a 70 cm filter before any antenna.
 - Nobody has pulled the USB cable by hand during a transmission.
 - The two tests of 90 minutes are from before the hotspot checked the watchdog after
   every transmission. They have not been repeated.
@@ -445,6 +447,8 @@ Limits:
 - [docs/configuration.md](docs/configuration.md): every setting and command-line
   option.
 - [ROADMAP.md](ROADMAP.md): what comes next, in order.
+- [docs/bench-tests.md](docs/bench-tests.md): what to check on real hardware, with
+  a dummy load, attenuators and a handheld.
 - [docs/features.md](docs/features.md): every feature of M17, and what the hotspot
   does with it.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, testing and sending a change.

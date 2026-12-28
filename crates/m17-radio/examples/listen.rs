@@ -7,9 +7,12 @@
 //!   --uri URI        default ip:192.168.2.1
 //!   --gain DB|auto   default auto
 //!   --ppm PPM        how far this device tunes low; default 0
-//!   --record FILE    also save the IQ as cs16, for `replay`
+//!   --record PATH    also save the IQ as cs16, for `replay` and `calibrate`; in
+//!                    a directory, the file is named by date, frequency and gain
+//!   --record-mb N    stop recording at this size; default 1000, about 11 minutes
 //!   --seconds N      stop by itself
 
+use m17_phy::Complex32;
 use m17_phy::rx::{DOUBTFUL_METRIC, Event, Receiver, Signal};
 use m17_phy::{filter, mixer::Mixer};
 use m17_radio::file;
@@ -17,10 +20,12 @@ use m17_radio::pluto::{Gain, Pluto, SAMPLE_RATE, Settings, tuning};
 use m17_sys::StreamFrame;
 use std::error::Error;
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::SystemTime;
 
 /// The hotspot's default channel: see docs/configuration.md.
 const DEFAULT_MHZ: f64 = 441.150;
@@ -34,6 +39,7 @@ struct Options {
     gain: Gain,
     ppm: f64,
     record: Option<String>,
+    record_mb: u64,
     seconds: Option<u64>,
 }
 
@@ -54,6 +60,7 @@ fn options() -> Result<Options, Box<dyn Error>> {
         gain: Gain::Auto,
         ppm: 0.0,
         record: None,
+        record_mb: 1000,
         seconds: None,
     };
     while let Some(name) = args.next() {
@@ -64,11 +71,83 @@ fn options() -> Result<Options, Box<dyn Error>> {
             "--gain" => options.gain = Gain::ManualDb(value.parse()?),
             "--ppm" => options.ppm = value.parse()?,
             "--record" => options.record = Some(value),
+            "--record-mb" => options.record_mb = value.parse()?,
             "--seconds" => options.seconds = Some(value.parse()?),
             _ => return Err(format!("unknown option {name}").into()),
         }
     }
     Ok(options)
+}
+
+/// UTC, as `2027-01-31_235959Z`, without a crate for it.
+fn timestamp(seconds: u64) -> String {
+    // Howard Hinnant's civil_from_days, for years that begin in March.
+    let days = seconds / 86_400 + 719_468;
+    let (era, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = year + era * 400 + u64::from(month <= 2);
+    let s = seconds % 86_400;
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    format!("{year}-{month:02}-{day:02}_{h:02}{m:02}{s:02}Z")
+}
+
+fn file_name(seconds: u64, signal_hz: f64, gain: Gain) -> String {
+    let gain = match gain {
+        Gain::Auto => "auto".into(),
+        Gain::ManualDb(db) => format!("{db}dB"),
+    };
+    let mhz = signal_hz / 1e6;
+    format!("{}_{mhz:.4}MHz_gain-{gain}.cs16", timestamp(seconds))
+}
+
+/// Writes IQ until the file is as large as allowed, or writing fails.
+struct Recorder<W> {
+    out: Option<W>,
+    bytes: u64,
+    limit: u64,
+}
+
+impl<W: Write> Recorder<W> {
+    fn new(out: W, limit: u64) -> Self {
+        Recorder {
+            out: Some(out),
+            bytes: 0,
+            limit,
+        }
+    }
+
+    /// Why it has stopped, the one time that it does.
+    fn write(&mut self, iq: &[Complex32]) -> Option<String> {
+        let out = self.out.as_mut()?;
+        let size = 4 * iq.len() as u64;
+        let why = if self.bytes + size > self.limit {
+            "it has reached its size limit, see --record-mb".into()
+        } else if let Err(e) = file::write_cs16(out, iq) {
+            // A full disk says "No space left on device".
+            e.to_string()
+        } else {
+            self.bytes += size;
+            return None;
+        };
+        self.out = None;
+        Some(why)
+    }
+}
+
+/// A new file in `path` if that is a directory, and else `path` itself.
+fn create(path: &str, options: &Options) -> io::Result<(PathBuf, File)> {
+    if !Path::new(path).is_dir() {
+        return Ok((path.into(), File::create(path)?));
+    }
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let now = now.map_or(0, |t| t.as_secs());
+    let path = Path::new(path).join(file_name(now, options.signal_hz, options.gain));
+    let file = File::create_new(&path)?;
+    Ok((path, file))
 }
 
 /// Running totals for one transmission.
@@ -134,8 +213,19 @@ fn run() -> Result<(), Box<dyn Error>> {
     })?;
     let mut recording = match &options.record {
         Some(path) => {
+            let (path, file) = create(path, &options).map_err(|e| format!("{path}: {e}"))?;
+            let path = path.display();
             println!("recording; decode with: replay {path} cs16 {SAMPLE_RATE} {shift_hz:.0}");
-            Some(BufWriter::new(File::create(path)?))
+            println!(
+                "or measure ppm with: calibrate {:.4} --reference-ppm PPM --file {path} cs16 \
+                 {SAMPLE_RATE} {:.6}",
+                options.signal_hz / 1e6,
+                tuning.rx_lo_hz as f64 / 1e6
+            );
+            Some(Recorder::new(
+                file,
+                options.record_mb.saturating_mul(1_000_000),
+            ))
         }
         None => None,
     };
@@ -163,8 +253,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             return Err(e.into());
         }
         blocks += 1;
-        if let Some(out) = &mut recording {
-            file::write_cs16(out, &iq)?;
+        if let Some(why) = recording.as_mut().and_then(|r| r.write(&iq)) {
+            println!("RECORDING STOPPED, still listening: {why}");
         }
         mixer.process(&mut iq);
         for z in &iq {
@@ -213,12 +303,54 @@ fn run() -> Result<(), Box<dyn Error>> {
     if let Some(totals) = totals {
         totals.report();
     }
-    if let Some(mut out) = recording {
-        out.flush()?;
+    if let Some(recording) = recording {
+        let cut = if recording.out.is_none() {
+            ", stopped early"
+        } else {
+            ""
+        };
+        println!("recorded {} MB{cut}", recording.bytes / 1_000_000);
     }
     println!(
         "stopped after {:.1} s, {overruns} seconds with overruns",
         blocks as f64 / BLOCKS_PER_SECOND as f64
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_say_date_frequency_and_gain() {
+        assert_eq!(timestamp(0), "1970-01-01_000000Z");
+        assert_eq!(timestamp(951_868_799), "2000-02-29_235959Z");
+        assert_eq!(timestamp(1_800_000_000), "2027-01-15_080000Z");
+        assert_eq!(
+            file_name(1_800_000_000, 441_150_000.0, Gain::Auto),
+            "2027-01-15_080000Z_441.1500MHz_gain-auto.cs16"
+        );
+        assert!(file_name(0, 882_300_000.0, Gain::ManualDb(40.0)).ends_with("_gain-40dB.cs16"));
+    }
+
+    #[test]
+    fn stops_at_the_limit() {
+        let mut recorder = Recorder::new(Vec::new(), 100);
+        let block = [Complex32::default(); 10];
+        assert_eq!(recorder.write(&block), None);
+        assert_eq!(recorder.write(&block), None);
+        assert!(recorder.write(&block).unwrap().contains("size limit"));
+        assert_eq!(recorder.write(&block), None);
+        assert_eq!(recorder.bytes, 80);
+    }
+
+    #[test]
+    fn a_full_disk_stops_it_with_a_message() {
+        let full = File::options().write(true).open("/dev/full").unwrap();
+        let mut recorder = Recorder::new(full, u64::MAX);
+        let why = recorder.write(&[Complex32::default(); 10]).unwrap();
+        assert!(why.contains("No space left"), "{why}");
+        assert_eq!(recorder.write(&[Complex32::default(); 10]), None);
+    }
 }

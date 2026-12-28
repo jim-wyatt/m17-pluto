@@ -48,5 +48,10 @@ not been tried with a real handheld, and has transmitted only through a cable.
   reflector, by name, IPv4 or IPv6 address, through the computer it is plugged
   into (`m17-tunnel`).
 - A simulated reflector, to try the hotspot without the internet.
+- A checklist of [bench tests](docs/bench-tests.md) on real hardware.
+- `listen --record` names the file by date, frequency and gain when given a
+  directory, stops at a size limit, and keeps listening when the disk is full.
+- `calibrate` measures how far a Pluto is off frequency with a known carrier, from
+  the radio or a recording, and prints the `ppm` to set.
 - Optional scripts that build M17 firmware for the Radtel RT-950 Pro. That
   firmware has not been flashed or tried by this project.
