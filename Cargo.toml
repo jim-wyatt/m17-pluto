@@ -20,6 +20,17 @@ num-complex = "0.4"
 [profile.dev]
 opt-level = 2
 
-# Leaves the folder names of whoever builds it out of the programs.
+# Small, to fit the 896 KB that a Pluto has for it. It must not abort on a panic:
+# unwinding switches the transmitter off.
 [profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+# Leaves the folder names of whoever builds it out of the programs.
 trim-paths = "object"
+
+# The signal processing is for speed. It keeps the Pluto's processor busy.
+[profile.release.package]
+m17-phy.opt-level = 3
+m17-sys.opt-level = 3
+num-complex.opt-level = 3

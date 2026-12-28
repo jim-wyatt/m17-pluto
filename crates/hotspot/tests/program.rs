@@ -3,7 +3,8 @@
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpStream, UdpSocket},
+    os::unix::{fs::symlink, process::CommandExt},
     path::Path,
     process::{Command, Stdio},
     thread::sleep,
@@ -47,6 +48,72 @@ fn help_and_version() {
     }
     let version = format!("hotspot {}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(hotspot(&["--version"]), (true, version, String::new()));
+}
+
+/// On a Pluto, `m17-tunnel` is a link to the hotspot.
+#[test]
+fn is_the_boards_end_of_the_tunnel_under_that_name() {
+    let link = Path::new(env!("CARGO_TARGET_TMPDIR")).join("m17-tunnel");
+    let _ = fs::remove_file(&link);
+    symlink(env!("CARGO_BIN_EXE_hotspot"), &link).unwrap();
+
+    let radio = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let limit = Some(Duration::from_secs(10));
+    radio.set_read_timeout(limit).unwrap();
+    let free = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let mut tunnel = Command::new(&link)
+        .args(["--board", &port.to_string()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (mut input, mut output) = (tunnel.stdin.take().unwrap(), tunnel.stdout.take().unwrap());
+    let mut greeting = [0; 13];
+    output.read_exact(&mut greeting).unwrap();
+    assert_eq!(&greeting, b"M17 tunnel 1\n");
+    input.write_all(&greeting).unwrap();
+
+    // Each goes behind its length.
+    radio.send_to(b"CONN", ("127.0.0.1", port)).unwrap();
+    let mut message = [0; 6];
+    output.read_exact(&mut message).unwrap();
+    assert_eq!(&message, b"\x00\x04CONN");
+    input.write_all(b"\x00\x04ACKN").unwrap();
+    let mut answer = [0; 9];
+    let (n, from) = radio.recv_from(&mut answer).unwrap();
+    assert_eq!((&answer[..n], from.port()), (&b"ACKN"[..], port));
+
+    // It goes when the other end does.
+    drop(input);
+    assert!(!tunnel.wait().unwrap().success());
+}
+
+/// Whatever the arguments, that name never starts a hotspot.
+#[test]
+fn under_the_tunnels_name_it_is_no_hotspot() {
+    let config = config("no-hotspot", "callsign = \"N0CALL\"\n");
+    for name in ["m17-tunnel", "/tmp/hotspot.run/m17-tunnel"] {
+        for args in [
+            &[][..],
+            &["--help"],
+            &[&config, "--transmit"],
+            &["--board", "x"],
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_hotspot"))
+                .arg0(name)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(!output.status.success() && output.stdout.is_empty());
+            let said = String::from_utf8(output.stderr).unwrap();
+            assert_eq!(
+                said,
+                "m17-tunnel: usage on this board: m17-tunnel --board [PORT]\n"
+            );
+        }
+    }
 }
 
 #[test]

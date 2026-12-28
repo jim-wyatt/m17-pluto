@@ -8,14 +8,15 @@
 //! brackets: `[ADDRESS]:PORT`.
 //!
 //! COMMAND runs the second form on the board, usually over ssh, and its input
-//! and output carry the traffic. On the board, the reflector is at 127.0.0.1.
+//! and output carry the traffic. There, the hotspot program does the same when it is
+//! called `m17-tunnel`, which saves the room for a second program. On the board, the reflector is at 127.0.0.1.
 
 use m17_net::{
     link::DEFAULT_PORT,
-    tunnel::{Board, Remote, run},
+    tunnel::{Remote, board, run},
 };
 use std::{
-    env, io,
+    env,
     net::Ipv6Addr,
     process::{Command, ExitCode, Stdio},
 };
@@ -27,24 +28,14 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
-        ["--board"] => board(DEFAULT_PORT),
-        ["--board", port] => match port.parse() {
-            Ok(port) => board(port),
-            Err(_) => Err(USAGE.into()),
-        },
         [reflector, "--", command, arguments @ ..] => computer(reflector, command, arguments),
-        _ => Err(USAGE.into()),
+        args => Err(board(args).unwrap_or_else(|| USAGE.into())),
     };
     // Neither form ends unless something is wrong.
     if let Err(e) = result {
         eprintln!("m17-tunnel: {e}");
     }
     ExitCode::FAILURE
-}
-
-fn board(port: u16) -> Result<(), String> {
-    let end = Board::new(port).map_err(|e| format!("port {port}: {e}"))?;
-    Err(run(io::stdin(), io::stdout(), end, || ()).to_string())
 }
 
 fn computer(reflector: &str, command: &str, arguments: &[&str]) -> Result<(), String> {

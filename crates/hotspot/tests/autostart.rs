@@ -31,11 +31,9 @@ impl Board {
             .args(["+x".as_ref(), root.join("bin/logger").as_os_str()])
             .status();
         assert!(ok.unwrap().success());
-        for name in ["hotspot", "m17-tunnel"] {
-            fs::write(store.join(name), PROGRAM).unwrap();
-            let ok = Command::new("xz").arg(store.join(name)).status();
-            assert!(ok.expect("xz is needed").success());
-        }
+        fs::write(store.join("hotspot"), PROGRAM).unwrap();
+        let ok = Command::new("xz").arg(store.join("hotspot")).status();
+        assert!(ok.expect("xz is needed").success());
         fs::write(store.join("hotspot.toml"), config).unwrap();
         Board { store, run }
     }
@@ -77,7 +75,8 @@ fn starts_once_and_again_after_a_crash_until_stopped() {
     board.wait_for_starts(1);
     assert!(board.script(&["start"]));
     assert!(board.script(&["status"]));
-    assert!(board.run.join("m17-tunnel").exists());
+    let tunnel = fs::read_link(board.run.join("m17-tunnel")).unwrap();
+    assert_eq!(tunnel, Path::new("hotspot"));
 
     let pid = fs::read_to_string(board.run.join("hotspot.pid")).unwrap();
     let killed = Command::new("kill").args(["-9", pid.trim()]).status();
@@ -218,23 +217,16 @@ fn installing_says_how_to_build_what_is_missing() {
     fs::write(&config, "uri = \"local:\"\n").unwrap();
     let built = root.join("target/armv7-unknown-linux-gnueabihf/release");
     fs::create_dir_all(&built).unwrap();
-    for (present, missing) in [(None, "hotspot"), (Some("hotspot"), "m17-tunnel")] {
-        if let Some(present) = present {
-            fs::write(built.join(present), PROGRAM).unwrap();
-        }
-        let output = Command::new("sh")
-            .arg(&script)
-            .arg(&config)
-            .env("SSH", "false")
-            .output()
-            .unwrap();
-        let said = String::from_utf8(output.stderr).unwrap();
-        assert!(!output.status.success());
-        assert!(
-            said.contains(&format!(
-                "/{missing} is missing. Build it first: ci/check.sh"
-            )),
-            "{said}"
-        );
-    }
+    let output = Command::new("sh")
+        .arg(&script)
+        .arg(&config)
+        .env("SSH", "false")
+        .output()
+        .unwrap();
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert!(!output.status.success());
+    assert!(
+        said.contains("/hotspot is missing. Build it first: ci/check.sh"),
+        "{said}"
+    );
 }

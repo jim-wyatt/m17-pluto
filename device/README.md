@@ -22,9 +22,8 @@ armv7 archive of a release, which has it already. In the configuration, set
 device/install-hotspot.sh hotspot.toml
 ```
 
-Run it again to update the program or the configuration. The programs are stored
-compressed and unpacked into memory at every start. The hotspot is started again
-if it ends. If `--check` refuses the configuration, it is not started, and the log
+Run it again to update the program or the configuration. The program is stored
+compressed and unpacked into memory at every start, and started again if it ends. If `--check` refuses the configuration, it is not started, and the log
 says `not started:` with the reason. That includes an enabled transmitter on a
 frequency that is not one of the allowed channels, even to receive only.
 
@@ -43,7 +42,7 @@ grep hotspot: /var/log/messages     # what it did, since power-up
 ```
 
 To remove it, stop it, delete its line in `/mnt/jffs2/autorun.sh`, and delete
-`hotspot.sh`, `hotspot.toml`, `hotspot.xz` and `m17-tunnel.xz` beside it.
+`hotspot.sh`, `hotspot.toml` and `hotspot.xz` beside it.
 
 ## Web page on the Pluto
 

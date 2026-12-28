@@ -27,7 +27,7 @@ cd "$(dirname "$0")/../.."
 target=${CARGO_TARGET_DIR:-target}
 here=$target/release board=$target/armv7-unknown-linux-gnueabihf/release
 for program in "$here/m17-tunnel" "$here/examples/link" "$here/examples/reflector" \
-    "$board/hotspot" "$board/m17-tunnel"; do
+    "$board/hotspot"; do
     [ -x "$program" ] || { echo "$program is missing, see device/bench/README.md" >&2; exit 1; }
 done
 reflector=127.0.0.1:17555
@@ -91,7 +91,8 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
 on_board 'sh /mnt/jffs2/hotspot.sh status >/dev/null 2>&1 && touch /tmp/bench/installed
     [ ! -e /mnt/jffs2/hotspot.sh ] || sh /mnt/jffs2/hotspot.sh stop'
-tar -C "$board" -cf - hotspot m17-tunnel | on_board 'tar -C /tmp/bench -xf -'
+tar -C "$board" -cf - hotspot | on_board 'tar -C /tmp/bench -xf - &&
+    ln -s hotspot /tmp/bench/m17-tunnel'
 on_board 'cat >/tmp/bench/hotspot.toml' <<END
 callsign = "$callsign"
 [radio]

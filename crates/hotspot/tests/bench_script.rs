@@ -46,7 +46,6 @@ impl Board {
         board.put(&format!("{armv7}/hotspot"), HOTSPOT);
         board.put("target/release/hotspot", HOTSPOT);
         for idle in [
-            &format!("{armv7}/m17-tunnel"),
             "target/release/m17-tunnel",
             "target/release/examples/link",
             "target/release/examples/reflector",
