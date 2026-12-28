@@ -51,7 +51,7 @@ while :; do
     if [ "$down" = 1 ]; then
         on=
     else
-        read -r now _ </proc/uptime
+        read -r now _ <"$root/proc/uptime"
         now=${now%.*}${now#*.}
         transfers
         if [ -z "$on" ]; then

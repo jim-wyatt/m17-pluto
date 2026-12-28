@@ -111,6 +111,9 @@ To remove the watchdog, delete its line there and the script, and reboot.
 
 What it did is in the Pluto's log: `grep tx-watchdog /var/log/messages`.
 
+[bench](bench/README.md) has a script that checks, on a real Pluto, that the
+transmitter always stops. It transmits.
+
 ## Optional settings
 
 The Pluto also shows up as a small USB drive. Windows may ask to encrypt that at

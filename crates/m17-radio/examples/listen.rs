@@ -13,7 +13,7 @@
 use m17_phy::rx::{DOUBTFUL_METRIC, Event, Receiver, Signal};
 use m17_phy::{filter, mixer::Mixer};
 use m17_radio::file;
-use m17_radio::pluto::{Gain, Pluto, SAMPLE_RATE, Settings};
+use m17_radio::pluto::{Gain, Pluto, SAMPLE_RATE, Settings, tuning};
 use m17_sys::StreamFrame;
 use std::error::Error;
 use std::fs::File;
@@ -24,8 +24,6 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// The hotspot's default channel: see docs/configuration.md.
 const DEFAULT_MHZ: f64 = 441.150;
-/// Tune this far below the signal, to keep it away from the DC spike.
-const LO_OFFSET_HZ: f64 = 100_000.0;
 const BLOCKS_PER_SECOND: u64 = 25;
 /// Seconds between status lines.
 const STATUS_PERIOD: u64 = 5;
@@ -128,11 +126,10 @@ fn run() -> Result<(), Box<dyn Error>> {
     let pluto = Pluto::connect(&options.uri)?;
     println!("{}", pluto.describe());
     println!("transmitter is off");
-    let lo_hz = (options.signal_hz - LO_OFFSET_HZ).round() as u64;
-    // If the device tunes low, signals appear high by the same amount.
-    let shift_hz = options.signal_hz * (1.0 + options.ppm * 1e-6) - lo_hz as f64;
+    let tuning = tuning(options.signal_hz, options.ppm);
+    let shift_hz = tuning.rx_shift_hz;
     let mut radio = pluto.receive(&Settings {
-        lo_hz,
+        lo_hz: tuning.rx_lo_hz,
         gain: options.gain,
     })?;
     let mut recording = match &options.record {
