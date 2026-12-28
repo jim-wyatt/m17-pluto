@@ -49,6 +49,8 @@ pub enum Order {
     Unkey,
     /// Something for the log.
     Note(String),
+    /// See whether transmitting is possible again. Only `run` asks for that.
+    Check,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -95,6 +97,8 @@ pub struct Air {
     deaf_until: Option<Instant>,
     /// From `Key` until `finished`.
     on_air: bool,
+    /// The transmitter would refuse to start.
+    refused: bool,
     /// The transmission was cut off at the time limit.
     cut: bool,
     /// What was sent last, to know it when we hear it.
@@ -115,6 +119,7 @@ impl Air {
             clear_at: None,
             deaf_until: None,
             on_air: false,
+            refused: false,
             cut: false,
             sent: None,
             sending: None,
@@ -133,7 +138,16 @@ impl Air {
         !self.on_air && self.echo.is_none()
     }
 
-    /// Whether a reflector stream that starts now would not go on the air.
+    /// Whether the transmitter refuses to start. What was to be sent meanwhile is
+    /// not kept, but for the rest of a stream that still goes on afterwards.
+    pub fn set_refused(&mut self, refused: bool) {
+        self.refused = refused;
+        if refused {
+            self.echo = None;
+        }
+    }
+
+    /// Whether a reflector stream that starts now would have to wait.
     pub fn busy(&self, now: Instant) -> bool {
         self.echo.is_some() || !self.clear(now)
     }
@@ -210,6 +224,7 @@ impl Air {
             }
             Step::Frame(packet) => {
                 if self.sending.is_none()
+                    && !self.refused
                     && let Some(packet) = packet
                     && let Some(Net {
                         lsf: Some(lsf),
@@ -241,7 +256,7 @@ impl Air {
     /// Send somebody's own transmission back to them. `None` for frames that
     /// were not received.
     pub fn echo(&mut self, now: Instant, heard: &Lsf, payloads: Vec<Option<[u8; 16]>>) {
-        if payloads.is_empty() || unfit(heard).is_some() {
+        if self.refused || payloads.is_empty() || unfit(heard).is_some() {
             return;
         }
         let from = heard.0[6..12].try_into().unwrap();

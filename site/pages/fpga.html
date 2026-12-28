@@ -267,8 +267,8 @@ published.</p>
 
 <h3 id="watchdog">The transmit watchdog</h3>
 <p>Today <a href="{{repo}}/device/tx-watchdog.sh">tx-watchdog.sh</a> watches the counter of blocks of
-samples sent to the converter. No new block for half a second means that the hotspot is gone, and the
-transmitter goes off. The FPGA would change two things:</p>
+samples sent to the converter. No new block for half a second means that the hotspot is gone, or that it
+tests the watchdog after a transmission, and the transmitter goes off. The FPGA would change two things:</p>
 <ul>
 <li>Blocks would carry symbols and not samples. They must still come often enough, and be counted where
 the watchdog looks.</li>

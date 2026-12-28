@@ -5,15 +5,14 @@
 //! switches it on, and only on `CHANNELS_HZ`.
 //!
 //! A program that is killed cannot switch it off again, nor can one whose cable
-//! is pulled. That is up to `device/tx-watchdog.sh`, which runs on the board.
+//! is pulled. That is up to `device/tx-watchdog.sh`, which runs on the board. So
+//! `transmit` needs a proof that it works, and the end of each transmission gives
+//! the one for the next.
 
 use crate::hardware::{Channel, Device, Hardware, Input, Output};
 use iio::{Context, Direction, REMOTE_BLOCKS, Result};
 use num_complex::Complex32;
-use std::{
-    thread::sleep,
-    time::{Duration, Instant},
-};
+use std::{sync::atomic::Ordering::SeqCst, time::Duration};
 
 /// Rate of the AD936x, before the FPGA's decimator.
 const ADC_RATE: u32 = 3_072_000;
@@ -59,8 +58,14 @@ const TX_BUFFERS: usize = 16;
 const TX_LEAD: usize = 7;
 /// Room for the overshoot of the FPGA's interpolation filter.
 const TX_AMPLITUDE: f32 = 0.7;
-/// The watchdog has to act within this time to pass `check_watchdog`.
+/// The watchdog has to act within this time. It needs 0.5 to 0.8 s.
 const WATCHDOG: Duration = Duration::from_secs(2);
+
+/// Shows that the watchdog on the board has just worked. Only seeing it work
+/// makes one, and a transmission uses it up.
+#[derive(Debug)]
+#[must_use]
+pub struct WatchdogProof(());
 
 /// Status register of the DAC core, cleared by writing it.
 const DAC_STATUS: u32 = 0x8000_0088;
@@ -113,8 +118,6 @@ pub struct TxSettings {
     pub ppm: f64,
     /// From -89.75 to `TX_MAX_GAIN_DB`. 0 would be about 9 dBm.
     pub gain_db: f64,
-    /// Do everything except switch the transmitter on, for tests.
-    pub silent: bool,
 }
 
 impl TxSettings {
@@ -170,26 +173,38 @@ impl<H: Hardware> Pluto<H> {
 
     /// Power the TX oscillator down and set the largest attenuation.
     pub fn silence_transmitter(&self) -> Result<()> {
+        // For `watch_the_watchdog`.
+        let [begun, ended] = self.context.switched_off();
+        begun.fetch_add(1, SeqCst);
+        let result = self.switch_off();
+        ended.fetch_add(1, SeqCst);
+        result
+    }
+
+    fn switch_off(&self) -> Result<()> {
         let phy = self.context.device("ad9361-phy")?;
         let lo = phy.channel("altvoltage1", Direction::Output)?;
-        let tx = phy.channel("voltage0", Direction::Output)?;
         // Try everything even if something fails.
-        let gain = tx.write("hardwaregain", TX_OFF_GAIN_DB);
-        // The second transmitter of a 2R2T board, which nothing here uses.
-        let second = match phy.channel("voltage1", Direction::Output) {
-            Ok(tx2) => tx2.write("hardwaregain", TX_OFF_GAIN_DB),
-            Err(_) => Ok(()),
-        };
+        let gain = self.attenuate();
         lo.write("powerdown", 1)?;
         gain?;
-        second?;
-        expect("TX LO powerdown", lo.read_number("powerdown")?, 1.0, 0.0)?;
-        expect(
-            "TX gain",
-            tx.read_number("hardwaregain")?,
-            TX_OFF_GAIN_DB,
-            0.01,
-        )
+        expect("TX LO powerdown", lo.read_number("powerdown")?, 1.0, 0.0)
+    }
+
+    /// Set the largest attenuation.
+    fn attenuate(&self) -> Result<()> {
+        let phy = self.context.device("ad9361-phy")?;
+        let set = |tx: ChannelOf<H>| {
+            tx.write("hardwaregain", TX_OFF_GAIN_DB)?;
+            let gain = tx.read_number("hardwaregain")?;
+            expect("TX gain", gain, TX_OFF_GAIN_DB, 0.01)
+        };
+        let first = phy.channel("voltage0", Direction::Output).and_then(set);
+        // The second transmitter of a 2R2T board, which nothing here uses.
+        let second = phy
+            .channel("voltage1", Direction::Output)
+            .map_or(Ok(()), set);
+        first.and(second)
     }
 
     /// Tune and set up everything for transmitting, with the transmitter off.
@@ -226,7 +241,20 @@ impl<H: Hardware> Pluto<H> {
     }
 
     /// Switch the transmitter on. It is off again when the result is dropped.
-    pub fn transmit(&self, settings: &TxSettings) -> Result<Transmission<'_, H>> {
+    pub fn transmit(
+        &self,
+        settings: &TxSettings,
+        _proof: WatchdogProof,
+    ) -> Result<Transmission<'_, H>> {
+        self.start(settings, false)
+    }
+
+    /// The same without ever switching the transmitter on, for tests.
+    pub fn dry_run(&self, settings: &TxSettings) -> Result<Transmission<'_, H>> {
+        self.start(settings, true)
+    }
+
+    fn start(&self, settings: &TxSettings, silent: bool) -> Result<Transmission<'_, H>> {
         self.prepare(settings.lo_hz()?)?;
         let phy = self.context.device("ad9361-phy")?;
         let tx = phy.channel("voltage0", Direction::Output)?;
@@ -238,9 +266,9 @@ impl<H: Hardware> Pluto<H> {
             lo: phy.channel("altvoltage1", Direction::Output)?,
             pluto: self,
             block: Vec::with_capacity(TX_BLOCK),
-            silent: settings.silent,
+            silent,
         };
-        if !settings.silent {
+        if !silent {
             transmission.lo.write("powerdown", 0)?;
             transmission.check_power()?;
         }
@@ -250,7 +278,7 @@ impl<H: Hardware> Pluto<H> {
         // Starting may set the flag, so wait until it has started.
         transmission.stream.wait(TX_LEAD - 1)?;
         transmission.underflowed()?;
-        if !settings.silent {
+        if !silent {
             tx.write("hardwaregain", settings.gain_db)?;
             let gain = tx.read_number("hardwaregain")?;
             expect("TX gain", gain, settings.gain_db, 0.25)?;
@@ -261,26 +289,40 @@ impl<H: Hardware> Pluto<H> {
     /// See whether the watchdog on the board works: switch the oscillator on,
     /// with the largest attenuation and no samples, and leave it to the watchdog
     /// to switch it off.
-    pub fn check_watchdog(&self, settings: &TxSettings) -> Result<()> {
+    pub fn check_watchdog(&self, settings: &TxSettings) -> Result<WatchdogProof> {
         self.prepare(settings.lo_hz()?)?;
         let phy = self.context.device("ad9361-phy")?;
         let lo = phy.channel("altvoltage1", Direction::Output)?;
-        let deadline = Instant::now() + WATCHDOG;
-        let mut result = lo.write("powerdown", 0);
-        while result.is_ok() {
-            match lo.read_number("powerdown") {
-                Ok(1.0) => break,
-                Ok(_) if Instant::now() > deadline => {
-                    result = Err(iio::Error::invalid(
-                        "the transmit watchdog is not running on the board, see device/README.md",
-                    ));
-                }
-                Ok(_) => sleep(Duration::from_millis(50)),
-                Err(e) => result = Err(e),
-            }
-        }
+        let on = lo.write("powerdown", 0);
+        let proof = on.and_then(|()| self.watch_the_watchdog(&lo));
         let silenced = self.silence_transmitter();
-        result.and(silenced)
+        proof.and_then(|proof| silenced.map(|()| proof))
+    }
+
+    /// With the oscillator on, the largest attenuation and no more samples coming,
+    /// wait for the watchdog to switch off. The caller has to do it whatever comes
+    /// of this.
+    fn watch_the_watchdog(&self, lo: &ChannelOf<H>) -> Result<WatchdogProof> {
+        let [begun, ended] = self.context.switched_off();
+        let before = ended.load(SeqCst);
+        // Otherwise it would seem to have been switched off just now.
+        expect("TX LO powerdown", lo.read_number("powerdown")?, 0.0, 0.0)?;
+        let deadline = self.context.now() + WATCHDOG;
+        while lo.read_number("powerdown")? != 1.0 {
+            if self.context.now() > deadline {
+                return Err(iio::Error::invalid(
+                    "the transmit watchdog is not running on the board, see device/README.md",
+                ));
+            }
+            self.context.sleep(Duration::from_millis(50));
+        }
+        // The receiver does that when it connects and when it fails.
+        if begun.load(SeqCst) != before {
+            return Err(iio::Error::invalid(
+                "the receiver switched the transmitter off, and not the watchdog",
+            ));
+        }
+        Ok(WatchdogProof(()))
     }
 
     pub fn receive(&self, settings: &Settings) -> Result<Receiver<'_, H>> {
@@ -384,9 +426,10 @@ impl<H: Hardware> Transmission<'_, H> {
         Ok(())
     }
 
-    /// Wait until everything has gone out, and switch off. Whether samples came
-    /// too late, leaving gaps.
-    pub fn finish(mut self) -> Result<bool> {
+    /// Wait until everything has gone out, and let the watchdog switch off. If it
+    /// does not, do so here. Whether samples came too late, leaving gaps, and the
+    /// proof for the next transmission.
+    pub fn finish(mut self) -> Result<(bool, Result<WatchdogProof>)> {
         self.send_block()?;
         // When the device has taken more blocks of silence than it can hold,
         // nothing else is left in it. One more keeps it busy until the check.
@@ -397,8 +440,14 @@ impl<H: Hardware> Transmission<'_, H> {
         let gaps = self.underflowed()?;
         // The watchdog or another program may have switched it off.
         self.check_power()?;
+        let proof = if self.silent {
+            Err(iio::Error::invalid("a dry run shows nothing"))
+        } else {
+            let quiet = self.pluto.attenuate();
+            quiet.and_then(|()| self.pluto.watch_the_watchdog(&self.lo))
+        };
         self.pluto.silence_transmitter()?;
-        Ok(gaps)
+        Ok((gaps, proof))
     }
 
     /// Send what there is, filled up with silence.
@@ -459,7 +508,6 @@ mod tests {
         channel_hz: 441_150_000,
         ppm: 10.0,
         gain_db: -40.0,
-        silent: false,
     };
 
     /// Two and a half blocks at full amplitude, no two samples alike.
@@ -480,11 +528,17 @@ mod tests {
         }
     }
 
-    fn send(fake: &Fake) -> Result<bool> {
+    /// With whatever is left of a watchdog that passed the check before.
+    fn send(fake: &Fake) -> Result<(bool, Result<WatchdogProof>)> {
         let pluto = Pluto::new(fake.clone())?;
-        let mut transmission = pluto.transmit(&SETTINGS)?;
+        let mut transmission = pluto.transmit(&SETTINGS, WatchdogProof(()))?;
         transmission.write(&signal())?;
         transmission.finish()
+    }
+
+    /// Nothing is wrong with this one.
+    fn send_well(fake: &Fake) {
+        assert!(matches!(send(fake), Ok((false, Ok(_)))));
     }
 
     /// Whether the whole signal went out, with room for the overshoot of the
@@ -502,9 +556,9 @@ mod tests {
     #[test]
     fn one_step_after_the_other() {
         const SILENCE: &str = "write phy out voltage0 hardwaregain -89.75
+            read phy out voltage0 hardwaregain
             write phy out altvoltage1 powerdown 1
-            read phy out altvoltage1 powerdown
-            read phy out voltage0 hardwaregain";
+            read phy out altvoltage1 powerdown";
         let tones = (0..4).map(|n| {
             format!("write dac out altvoltage{n} scale 0\nread dac out altvoltage{n} scale\n")
         });
@@ -538,6 +592,9 @@ mod tests {
             {}{}
             read dac register 0x80000088
             read phy out altvoltage1 powerdown
+            write phy out voltage0 hardwaregain -89.75
+            read phy out voltage0 hardwaregain
+            {}
             {SILENCE}
             {SILENCE}
             close the dac
@@ -546,19 +603,28 @@ mod tests {
             wait(1),
             queue(3 + REMOTE_BLOCKS + 2),
             wait(TX_LEAD - 1 + 3 + REMOTE_BLOCKS + 2 - 1),
+            // Half a second.
+            "read phy out altvoltage1 powerdown\n".repeat(12),
         );
         let fake = Fake::new(1);
-        assert!(!send(&fake).unwrap());
+        send_well(&fake);
         let expected = expected.lines().map(str::trim).filter(|l| !l.is_empty());
         assert_eq!(fake.board().log, expected.collect::<Vec<_>>());
         assert!(complete(&fake));
     }
 
     /// Each fault at each step, on a board that was just powered up and on one
-    /// that was used before, with one and with two transmitters.
+    /// that was used before, with one and with two transmitters, with a watchdog
+    /// and without.
     #[test]
     fn whatever_goes_wrong_it_ends_switched_off() {
-        for (transmitters, used) in [(1, false), (1, true), (2, false)] {
+        for (transmitters, used, watched) in [
+            (1, false, true),
+            (1, true, true),
+            (2, false, true),
+            (1, false, false),
+            (2, true, false),
+        ] {
             for fault in [
                 Fault::Refused,
                 Fault::Late,
@@ -566,30 +632,36 @@ mod tests {
                 Fault::Altered,
                 Fault::Cut,
                 Fault::Starved,
+                Fault::Unwatched,
                 Fault::Gone,
             ] {
                 let (mut step, mut steps) = (0, 1);
                 while step < steps {
                     let fake = Fake::new(transmitters);
                     if used {
-                        assert!(!send(&fake).unwrap());
+                        send_well(&fake);
                         fake.board().aired.clear();
                     }
+                    if !watched {
+                        fake.board().watchdog = None;
+                    }
                     let start = fake.board().log.len();
+                    let bites = fake.board().bites;
                     fake.board().fault = Some((start + step, fault));
                     let sent = send(&fake);
                     let whole = complete(&fake);
                     let board = fake.board();
                     let what = format!("{fault:?} at {:?}: {sent:?}", board.log[start + step]);
-                    assert!(matches!(sent, Ok(true) | Err(_)) || whole, "{what}");
+                    assert!(matches!(sent, Ok((true, _)) | Err(_)) || whole, "{what}");
                     assert!(off(&board, fault), "{what}");
                     let mistakes = &board.mistakes;
-                    // The gain of a second transmitter is written, but not read
-                    // back, so a write that lies about it is not noticed.
-                    let excused = fault == Fault::Gone
-                        || matches!(fault, Fault::Ignored | Fault::Altered)
-                            && board.log[start + step].contains("out voltage1 hardwaregain");
+                    let excused = fault == Fault::Gone;
                     assert!(mistakes.is_empty() || excused, "{what}: {mistakes:?}");
+                    // Another program that switches off during the wait looks the
+                    // same as the watchdog.
+                    let proven = matches!(sent, Ok((_, Ok(_))));
+                    let bitten = board.bites > bites || fault == Fault::Cut;
+                    assert!(!proven || bitten, "{what}");
                     for (hz, gain) in &board.on_air {
                         assert!((hz - 441_154_412.0).abs() < 10.0, "{what}: {hz}");
                         assert!(*gain < TX_MAX_GAIN_DB, "{what}: {gain}");
@@ -604,7 +676,7 @@ mod tests {
     /// The step before which each fault comes, in a transmission without one.
     fn find(entry: &str, nth: usize) -> usize {
         let fake = Fake::new(1);
-        send(&fake).unwrap();
+        send_well(&fake);
         let board = fake.board();
         let mut found = board.log.iter().enumerate().filter(|(_, e)| *e == entry);
         found.nth(nth).unwrap().0
@@ -628,7 +700,7 @@ mod tests {
         for step in [start, end] {
             let fake = Fake::new(1);
             fake.board().fault = Some((step, Fault::Starved));
-            assert_eq!(send(&fake).unwrap(), step == end);
+            assert_eq!(send(&fake).unwrap().0, step == end);
         }
     }
 
@@ -675,7 +747,7 @@ mod tests {
             let fake = Fake::new(1);
             let pluto = Pluto::new(fake.clone()).unwrap();
             let _ = catch_unwind(AssertUnwindSafe(|| {
-                let mut transmission = pluto.transmit(&SETTINGS).unwrap();
+                let mut transmission = pluto.transmit(&SETTINGS, WatchdogProof(())).unwrap();
                 transmission.write(&signal()).unwrap();
                 assert!(!fake.board().on_air.is_empty());
                 assert!(!panics, "on purpose");
@@ -691,16 +763,13 @@ mod tests {
     }
 
     #[test]
-    fn a_silent_transmission_stays_silent() {
+    fn a_dry_run_stays_silent() {
         let fake = Fake::new(1);
         let pluto = Pluto::new(fake.clone()).unwrap();
-        let settings = TxSettings {
-            silent: true,
-            ..SETTINGS
-        };
-        let mut transmission = pluto.transmit(&settings).unwrap();
+        let mut transmission = pluto.dry_run(&SETTINGS).unwrap();
         transmission.write(&signal()).unwrap();
-        assert!(!transmission.finish().unwrap());
+        // It proves nothing about the watchdog.
+        assert!(matches!(transmission.finish(), Ok((false, Err(_)))));
         let on = |e: &String| e.ends_with("powerdown 0") || e.ends_with("hardwaregain -40");
         assert!(!fake.board().log.iter().any(on));
     }
@@ -724,57 +793,92 @@ mod tests {
                 ..SETTINGS
             },
         ] {
-            assert!(pluto.transmit(&settings).is_err());
+            assert!(pluto.transmit(&settings, WatchdogProof(())).is_err());
             assert!(pluto.check_watchdog(&settings).is_err());
         }
         assert_eq!(fake.board().log.len(), before);
     }
 
-    fn check(fake: &Fake) -> Result<()> {
+    fn check(fake: &Fake) -> Result<WatchdogProof> {
         Pluto::new(fake.clone())?.check_watchdog(&SETTINGS)
     }
 
     #[test]
     fn the_check_needs_a_watchdog() {
         let fake = Fake::new(1);
-        // Half a second.
-        fake.board().watchdog = Some(10);
-        check(&fake).unwrap();
+        let _ = check(&fake).unwrap();
         fake.board().watchdog = None;
         let error = check(&fake).unwrap_err().to_string();
         assert!(error.contains("not running"), "{error}");
         assert!(fake.board().is_off());
     }
 
+    /// The transmission went out, but there will not be another.
+    #[test]
+    fn a_watchdog_that_dies_is_noticed_at_the_end() {
+        let fake = Fake::new(1);
+        let pluto = Pluto::new(fake.clone()).unwrap();
+        let proof = pluto.check_watchdog(&SETTINGS).unwrap();
+        let mut transmission = pluto.transmit(&SETTINGS, proof).unwrap();
+        transmission.write(&signal()).unwrap();
+        fake.board().watchdog = None;
+        let began = fake.board().now();
+        let (gaps, proof) = transmission.finish().unwrap();
+        assert!(!gaps && complete(&fake));
+        assert!(proof.unwrap_err().to_string().contains("not running"));
+        let took = fake.board().now() - began;
+        assert!(took < Duration::from_millis(2100), "{took:?}");
+        assert!(fake.board().is_off() && fake.board().mistakes.is_empty());
+    }
+
+    /// The receiver has a connection of its own, and switches off when it opens or
+    /// closes it. That does not count, whether there is a watchdog or not.
+    #[test]
+    fn the_receiver_is_not_taken_for_the_watchdog() {
+        for watchdog in [None, Some(Duration::from_millis(500))] {
+            for after_sending in [false, true] {
+                let fake = Fake::new(1);
+                fake.board().watchdog = watchdog;
+                fake.board().visitor = true;
+                let proof = if after_sending {
+                    send(&fake).unwrap().1
+                } else {
+                    check(&fake)
+                };
+                let error = proof.unwrap_err().to_string();
+                assert!(error.contains("the receiver"), "{error}");
+                assert!(fake.board().is_off());
+            }
+        }
+    }
+
     /// The oscillator comes on in the check, but never with any power.
     #[test]
     fn whatever_goes_wrong_in_the_check_nothing_goes_out() {
-        const ON: &str = "write phy out altvoltage1 powerdown 0";
         for fault in [
             Fault::Refused,
             Fault::Late,
             Fault::Ignored,
             Fault::Altered,
             Fault::Cut,
+            Fault::Unwatched,
             Fault::Gone,
         ] {
             let (mut step, mut steps) = (0, 1);
             while step < steps {
-                let fake = Fake::new(1);
+                let fake = Fake::new(2);
                 fake.board().fault = Some((step, fault));
-                fake.board().watchdog = Some(0);
                 // The one that a boot had left on.
                 fake.board().switch_off();
                 let result = check(&fake);
                 let board = fake.board();
                 let what = format!("{fault:?} at {:?}: {result:?}", board.log[step]);
-                // An oscillator that never came on looks like a watchdog that
-                // was quick. `transmit` finds that out.
-                let never_on =
-                    board.log[step] == ON && matches!(fault, Fault::Ignored | Fault::Altered);
-                assert!(result.is_err() || board.bites > 0 || never_on, "{what}");
+                // As in a transmission, another program can look the same.
+                let bitten = board.bites > 0 || fault == Fault::Cut;
+                assert!(result.is_err() || bitten, "{what}");
                 assert!(off(&board, fault), "{what}");
                 assert!(board.on_air.is_empty(), "{what}");
+                assert!(board.mistakes.is_empty() || fault == Fault::Gone, "{what}");
                 (step, steps) = (step + 1, board.log.len());
             }
         }
@@ -802,7 +906,6 @@ mod tests {
             channel_hz: 441_150_000,
             ppm: 10.0,
             gain_db: -30.0,
-            silent: false,
         };
         assert_eq!(ok.lo_hz().unwrap(), 441_154_412);
         for channel_hz in CHANNELS_HZ {

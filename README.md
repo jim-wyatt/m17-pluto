@@ -231,7 +231,9 @@ Transmitting needs all of these:
 
 `target/release/hotspot hotspot.toml --check` refuses an enabled transmitter on
 another frequency. It cannot check the watchdog; the hotspot does that when it
-starts.
+starts and after every transmission. If the watchdog fails, the hotspot
+[refuses to transmit](docs/troubleshooting.md#tx-transmitting-is-refused-until-the-watchdog-on-the-pluto-passes-a-check-)
+until it works again.
 
 Limits in the software: no transmission longer than 180 s, then a pause of 10 s,
 and a gain of at most -20 dB, which is about -11 dBm on a Pluto. The default is
@@ -375,8 +377,12 @@ transmitter cabled to its own receiver at -40 dB:
 - The hotspot used about 43 % of the Pluto's processor and 3 MB of memory. An
   open status page added under 1 %.
 - With the program killed while transmitting, the watchdog switched the
-  transmitter off in about 1 s. A transmission of 196 s was cut off at 180 s, and
-  one whose sender vanished ended after 1.3 s.
+  transmitter off in about 1 s. A transmission of 196 s was cut off at 180 s. When
+  a sender vanished, the transmitter was off after 2.6 s.
+- In 100 transmissions of 0.2 to 2.6 s with the hotspot on the Pluto, and 20 with
+  it on the PC, none was cut short, and the watchdog passed the check after each.
+  When it was ended during a transmission, the hotspot refused the next one, until
+  a check found it working again.
 - An earlier version on the Pluto reached a public reflector through the PC.
 
 Decoding signals made by other M17 programs (jancona/m17 and OpenRTX) is tested
@@ -392,6 +398,8 @@ Not done or not measured:
 - Nothing has been transmitted into an antenna.
 - Harmonics and frequency accuracy have not been measured.
 - What happens to a transmission when the USB link is lost has not been tested.
+- The two tests of 90 minutes are from before the hotspot checked the watchdog after
+  every transmission. They have not been repeated.
 - Only the ADALM-Pluto has been tried. The same program is meant for the
   PlutoSky R1, but has not run on one.
 <!-- /site:not-done -->
@@ -402,7 +410,17 @@ Limits:
 - Voice only, no packet mode.
 - Traffic from the reflector falls at most 2 s behind while the channel is busy.
   After that, beginnings are lost.
-- The transmitter needs about 0.8 s between two transmissions.
+- There are about 1.4 s between two transmissions, because the hotspot first waits
+  for the watchdog to switch the transmitter off, to see that it still works. It
+  hears nothing meanwhile. If transmissions from the reflector follow each other
+  faster than that, the later ones lose their beginning.
+- A watchdog that ends while nothing is being sent is noticed only after the next
+  transmission.
+- The hotspot cannot tell the watchdog from another program that switches the same
+  Pluto's transmitter off. So run one hotspot at a time: stop one that is installed
+  on the Pluto before you start one on the computer.
+- If the hotspot runs on a computer and that computer fails, only the watchdog on the
+  Pluto is left to switch the transmitter off.
 - A transmission ends when nothing has arrived from the reflector for 1 s. If the
   stream goes on, so does the hotspot, up to three times.
 - After a transmission cut off at 180 s, the transmitter rests for 10 s.

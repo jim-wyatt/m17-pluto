@@ -149,6 +149,12 @@ function txRows(t) {
       : 'Set to write to a file instead of the radio.'], ...from];
   }
   if (t.on_air) return [['On the air' + who, 'big on'], ...from];
+  if (t.refused) {
+    return [['Transmitting refused', 'big warn'],
+      ['The transmit watchdog on the Pluto did not pass its last check.'],
+      ['Is the Pluto connected, and does tx-watchdog.sh run on it? The log below says more. ' +
+        'The hotspot checks again every 5 minutes, and transmits once the watchdog passes.']];
+  }
   if (t.mode === 'off') return [['Transmitter off', 'big off'], ['The hotspot only receives.']];
   return [['Not on the air', 'big'], ['Transmitter enabled, waiting.']];
 }
@@ -268,7 +274,7 @@ function announce() {
     d.rf ? d.rf.src + ' talking on the radio' : '',
     d.net ? d.net.src + ' talking from the reflector' : '',
     'Radio ' + d.radio.state,
-    onAir(d.tx) ? 'Transmitter on the air' : 'Transmitter off the air',
+    onAir(d.tx) ? 'Transmitter on the air' : d.tx.refused ? 'Transmitting refused' : 'Transmitter off the air',
   ].filter(Boolean).join('. ');
   if ($('say').textContent !== text) $('say').textContent = text;
 }

@@ -28,6 +28,14 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - Transmitting is off unless switched on in the configuration and on the command
   line. It is limited to ten channels, 180 seconds and about -11 dBm, with a
   watchdog on the Pluto that switches the transmitter off if the hotspot cannot.
+- After every transmission the hotspot sees whether the watchdog still works. If it
+  does not, nothing is transmitted until it does, and the log and the status page
+  say so. This leaves about 1.4 s between two transmissions.
+- `device/install-watchdog.sh` installs and updates the watchdog. The Pluto starts it
+  again if it ends.
+- A transmission that is cut off fades out like any other.
+- If a part that works with the radio hangs, the hotspot ends, so that the Pluto can
+  start it again.
 - A script that checks on a real Pluto that its transmitter always stops:
   `device/bench/limits.sh`. It transmits, into a cable or a dummy load.
 - IQ recordings can be used in place of the radio, and the transmit signal can be

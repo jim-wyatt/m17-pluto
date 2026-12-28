@@ -29,6 +29,9 @@ use std::{
 const RECONNECT: Duration = Duration::from_secs(5);
 /// Many seconds' worth.
 const QUEUE: usize = 1024;
+/// While the radio works there is a sign of life every second. After this long
+/// without one, the thread hangs.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Heard {
@@ -37,6 +40,8 @@ pub enum Heard {
     Connected(String),
     /// The radio does not work, and why. Sent after every attempt.
     Failed(String),
+    /// Samples keep coming.
+    Alive,
     /// Samples were lost.
     Overrun,
     /// Something for the log.
@@ -47,18 +52,20 @@ pub enum Heard {
 
 pub struct Source {
     pub events: Channel<Heard>,
+    /// How long a radio that works may be silent before it hangs.
+    pub(crate) patience: Duration,
     thread: Option<JoinHandle<()>>,
     switches: Arc<Switches>,
 }
 
 #[derive(Default)]
-struct Switches {
-    stop: AtomicBool,
+pub(crate) struct Switches {
+    pub(crate) stop: AtomicBool,
     deaf: AtomicBool,
 }
 
 impl Source {
-    fn spawn(work: impl FnOnce(&SyncSender<Heard>, &Switches) + Send + 'static) -> Self {
+    pub(crate) fn spawn(work: impl FnOnce(&SyncSender<Heard>, &Switches) + Send + 'static) -> Self {
         let (send, events) = sync_channel(QUEUE);
         let switches = Arc::new(Switches::default());
         let thread = thread::spawn({
@@ -67,6 +74,7 @@ impl Source {
         });
         Source {
             events,
+            patience: PATIENCE,
             thread: Some(thread),
             switches,
         }
@@ -83,11 +91,9 @@ impl Source {
         Self::spawn(move |send, switches| {
             while !switches.stop.load(Relaxed) {
                 let pluto = Pluto::connect(&radio.uri);
-                let error = match pluto.and_then(|p| listen(&p, &radio, send, switches)) {
-                    Ok(()) => return,
-                    Err(e) => e.to_string(),
-                };
-                deliver(send, Heard::Failed(error));
+                if let Err(e) = pluto.and_then(|p| listen(&p, &radio, send, switches)) {
+                    deliver(send, Heard::Failed(e.to_string()));
+                }
                 let until = Instant::now() + RECONNECT;
                 while Instant::now() < until && !switches.stop.load(Relaxed) {
                     thread::sleep(Duration::from_millis(50));
@@ -144,6 +150,7 @@ impl Drop for Source {
     }
 }
 
+/// Until it is told to stop, or the radio fails. Fails itself if it cannot begin.
 fn listen<H: Hardware>(
     pluto: &Pluto<H>,
     radio: &Radio,
@@ -164,10 +171,23 @@ fn listen<H: Hardware>(
             break;
         }
         iq.clear();
-        input.read(&mut iq)?;
+        let second = block.is_multiple_of(25);
+        let read = input.read(&mut iq);
+        let overrun = match read.and_then(|()| Ok(second && input.overflowed()?)) {
+            Ok(overrun) => overrun,
+            Err(e) => {
+                // Now, as closing a lost connection can take long.
+                listener.end();
+                deliver(send, Heard::Failed(e.to_string()));
+                break;
+            }
+        };
         mixer.process(&mut iq);
         listener.process(&iq);
-        if block.is_multiple_of(25) && input.overflowed()? {
+        if second {
+            deliver(send, Heard::Alive);
+        }
+        if overrun {
             deliver(send, Heard::Overrun);
         }
     }
@@ -280,11 +300,13 @@ mod tests {
             let (send, heard) = sync_channel(QUEUE);
             let pluto = Pluto::new(fake.clone()).unwrap();
             // Until there are no more samples.
-            assert!(listen(&pluto, &radio, &send, &Switches::default()).is_err());
+            listen(&pluto, &radio, &send, &Switches::default()).unwrap();
             let got_hz = fake.board().number("phy out altvoltage0 frequency");
             assert!((got_hz - set_hz).abs() < 10.0);
             let mut frames = 0;
-            for event in heard.try_iter() {
+            let heard: Vec<_> = heard.try_iter().collect();
+            assert!(matches!(heard.last(), Some(Heard::Failed(_))));
+            for event in heard {
                 if let Heard::Radio(Event::Frame { signal, .. }) = event {
                     assert!(signal.offset_hz.abs() < 100.0, "{ppm} ppm: {signal:?}");
                     frames += 1;

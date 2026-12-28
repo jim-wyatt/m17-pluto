@@ -184,6 +184,7 @@ impl Server {
         } = self;
         let response = answer(guard, now, local, peer, &received, |since, out| {
             status.set_on_air(now, reporter.on_air());
+            status.set_refused(reporter.refused());
             status.write_json(now, since, meter.read(now), reporter.dropped(), out);
         });
         self.send(&mut stream, &response)?;

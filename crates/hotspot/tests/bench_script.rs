@@ -24,7 +24,10 @@ echo -40 >\"$BOARD/sys/bus/iio/devices/iio:device0/out_voltage0_hardwaregain\"
 echo linked to it
 while :; do sleep 0.1; done
 ";
-const INSTALLED: &str = "[ $1 = status ] || echo \"$@\" >>\"${0%/*}/orders\"\n";
+/// Takes a while to start, as the real one does.
+const INSTALLED: &str = "[ $1 = status ] || echo \"$@\" >>\"${0%/*}/orders\"
+[ $1 != start ] || sleep 1
+";
 const IDLE: &str = "#!/bin/sh\nexec sleep 20\n";
 
 struct Board(PathBuf);
@@ -127,8 +130,7 @@ fn switches_off_whatever_ends_it() {
         let alive = Path::new("/proc").join(board.get("pid")).join("cmdline");
         let alive = fs::read_to_string(alive).unwrap_or_default();
         assert!(!alive.contains("hotspot"), "{alive}");
-        // The installed one is back, without --transmit.
-        assert!(board.get("store/orders").starts_with("stop\nstart"));
-        assert!(!board.get("store/orders").contains("transmit"));
+        // The installed one is back, once, and without --transmit.
+        assert_eq!(board.get("store/orders"), "stop\nstart");
     }
 }

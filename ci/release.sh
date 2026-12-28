@@ -195,7 +195,7 @@ for target in $targets; do
     if [ "$arch" = x86_64 ]; then
         # It uses the libiio that is installed.
         cargo build --release --locked -p hotspot -p m17-net --target "$triple"
-        cp --parents device/tx-watchdog.sh device/README.md "$folder"
+        cp --parents device/tx-watchdog.sh device/install-watchdog.sh device/README.md "$folder"
     else
         ci/check.sh cross "$target"
         cp crates/iio/libiio/COPYING.txt "$folder/licences/libiio.txt"

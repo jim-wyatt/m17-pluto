@@ -38,8 +38,9 @@ tar -C "$pack" -cf - . | ${SSH:-ssh} "$host" '
     set -e
     new=/tmp/hotspot.new store=/mnt/jffs2
     rm -rf $new; mkdir $new; tar -C $new -xf -; cd $new; md5sum -c sums >/dev/null
-    grep -q tx-watchdog.sh $store/autorun.sh ||
-        echo "note: the transmit watchdog is not installed, see device/README.md"
+    grep -q "^while .*tx-watchdog.sh" $store/autorun.sh ||
+        echo "note: run device/install-watchdog.sh too. The transmit watchdog is missing, or" \
+            "nothing starts it again if it ends"
     [ ! -f $store/hotspot.sh ] || sh $store/hotspot.sh stop
     cd $store
     rm -f hotspot.xz m17-tunnel.xz
