@@ -38,7 +38,7 @@ with a real radio.
 | Broadcast destination (`@ALL`) | Received; used for everything from the reflector | Done |
 | Hash addresses (`#...`) | Encoded and decoded as the vectors say. Refused as a source, like every address that is no callsign: not relayed, and not put on the air | Done |
 | `ECHO` destination | The hotspot records the transmission and sends it back | Done. With a radio: 11 |
-| Channel access number (CAN) | Set on what is transmitted. Not checked on receive: every number is received, and shown if it is not 0 | 15: an optional filter |
+| Channel access number (CAN) | Set on what is transmitted. On receive every number is shown if it is not 0, and `radio.can` limits what is relayed and echoed to one | Done |
 | Reserved TYPE bits and values | Bits are ignored. A stream of a reserved kind is not relayed | Done |
 
 ## Stream mode
@@ -47,7 +47,7 @@ with a real radio.
 |---|---|---|
 | Voice at 3200 bit/s | To the reflector, on the air, and echo | Done. With a radio: 10, 11 |
 | Voice at 1600 bit/s with data | To the reflector, unchanged. Not put on the air | 15 |
-| Data-only streams | Not relayed in either direction | 15 |
+| Data-only streams | To the reflector, unchanged. A lost frame stays a gap, and nothing is made up in its place. Not put on the air | 15: on the air |
 | Frame numbers, last-frame flag, end after 240 ms of silence | Followed | Done |
 | Lost frames | Never passed on as received. On the air, replaced by silence | Done |
 | Metadata changing during a stream, also from text to position | Passed to the reflector as it changes | Done |
@@ -102,7 +102,7 @@ with a real radio.
 | Voice datagram (`M17 `) with its CRC | Sent and received. A damaged one is dropped | Done |
 | Packet datagram (`M17P`) with both of its CRCs | Sent and received. A damaged one is dropped | Done. Reflectors need mrefd 1.0 or later for packets |
 | A reflector's parrot | Tested with the simulated reflector only, for voice and packets | 11 |
-| Destinations that older reflectors expect | The destination goes to the reflector as the radio sent it | 15: decide whether to rewrite it |
+| Destinations that older reflectors expect | The destination goes to the reflector as the radio sent it, or as the reflector's own name with `legacy_destination = true`. Tested with the simulated reflector only | Done |
 | Links between reflectors (37-byte `CONN`, the appended byte) | Not applicable to a hotspot | Not planned |
 | Finding reflectors by name (host files, Ham-DHT) | None: host and port are typed in | Undecided |
 | No authentication on the link | Known limit, see the README | Not planned: the protocol has none |

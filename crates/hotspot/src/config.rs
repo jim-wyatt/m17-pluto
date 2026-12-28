@@ -36,6 +36,8 @@ pub struct Radio {
     pub gain_db: Option<f64>,
     /// How far this device tunes low, in parts per million.
     pub ppm: f64,
+    /// Relay and echo only this channel access number. Any if left out.
+    pub can: Option<u8>,
 }
 
 impl Default for Radio {
@@ -46,6 +48,7 @@ impl Default for Radio {
             frequency_mhz: 441.150,
             gain_db: None,
             ppm: 0.0,
+            can: None,
         }
     }
 }
@@ -115,6 +118,9 @@ pub struct Reflector {
     /// Whose transmissions to relay. Only the hotspot's own callsign if left
     /// out.
     pub relay_from: Option<Vec<String>>,
+    /// Address streams to the reflector, as those before mrefd 1.0 want it.
+    #[serde(default)]
+    pub legacy_destination: bool,
     /// How long to hold frames from the reflector, to even out the network.
     #[serde(default = "default_buffer")]
     pub buffer_ms: u64,
@@ -123,6 +129,14 @@ pub struct Reflector {
 impl Reflector {
     pub fn buffer(&self) -> Duration {
         Duration::from_millis(self.buffer_ms)
+    }
+
+    /// Where streams go, if not where they were sent to: the module's letter is in the
+    /// ninth place after the reflector's name. `None` without a name, too.
+    pub fn destination(&self) -> Option<[u8; 6]> {
+        let name = self.name.as_deref().filter(|_| self.legacy_destination)?;
+        let name = name.split(' ').next()?;
+        m17_sys::address(&format!("{name:8}{}", self.module)).ok()
     }
 }
 
@@ -305,6 +319,9 @@ impl Config {
         if (self.radio.gain_db).is_some_and(|g| !(-10.0..=73.0).contains(&g)) {
             return Err("radio.gain_db must be -10 to 73".into());
         }
+        if self.radio.can.is_some_and(|can| can > 15) {
+            return Err("radio.can must be 0 to 15".into());
+        }
         if self.transmit.can > 15 {
             return Err("transmit.can must be 0 to 15".into());
         }
@@ -336,6 +353,12 @@ impl Config {
             let address = m17_sys::address(&self.callsign);
             if reflector.listen_only && !address.is_ok_and(|a| may_listen(&a)) {
                 return Err(format!("callsign: {}", ConfigError::ListenCallsign));
+            }
+            if reflector.legacy_destination && reflector.destination().is_none() {
+                return Err(
+                    "reflector.legacy_destination needs reflector.name, such as \"M17-ABC A\""
+                        .into(),
+                );
             }
             if reflector.host.is_empty() {
                 return Err("reflector.host is empty".into());

@@ -12,7 +12,9 @@ pub fn summary(config: &Config, tx: TxMode) -> String {
             } else if config.relay_from().is_empty() {
                 "relaying nobody, relay_from is empty".into()
             } else {
-                format!("relaying {}", config.relay_from().join(", "))
+                let can = config.radio.can;
+                let can = can.map_or(String::new(), |can| format!(" on CAN {can} only"));
+                format!("relaying {}{can}", config.relay_from().join(", "))
             };
             format!("{}:{} module {}, {from}", r.host, r.port, r.module)
         }

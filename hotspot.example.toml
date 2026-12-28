@@ -16,6 +16,7 @@ uri = "ip:192.168.2.1"   # "local:" when the hotspot runs on the Pluto itself
 frequency_mhz = 441.150
 # gain_db = 40           # receive gain, automatic if left out
 ppm = 0.0                # how far your Pluto tunes low
+# can = 0                # relay and echo only this channel access number, any if left out
 
 [transmit]
 enabled = false          # true allows it; --transmit is needed too
@@ -33,6 +34,7 @@ can = 0                  # channel access number
 # listen_only = false                # true: relay nothing from the radio
 # relay_from = ["W1AW", "N0CALL"]    # whose radio traffic goes to the reflector
 #                                    # and is echoed; only you if left out
+# legacy_destination = false         # true for urfd, and mrefd before 1.0; needs name
 # buffer_ms = 200                    # evens out the network
 
 # A read-only status page, not encrypted. Without this section there is none.

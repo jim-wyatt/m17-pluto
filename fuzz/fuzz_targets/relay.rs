@@ -39,9 +39,13 @@ enum Op {
     },
 }
 
-fuzz_target!(|input: (u16, Vec<Op>)| {
-    let (first_id, ops) = input;
-    let mut relay = Relay::new(&["W1AW".into()], first_id);
+fuzz_target!(|input: (u16, Option<u8>, bool, Vec<Op>)| {
+    let (first_id, can, legacy, ops) = input;
+    let can = can.map(|can| can & 0xF);
+    let to = m17_sys::address("M17-ABC A").unwrap();
+    let mut relay = Relay::new(&["W1AW".into()], first_id)
+        .only_can(can)
+        .to(legacy.then_some(to));
     let mut recorder = Recorder::default();
     let mut air = Air::new("W1AW", None, 0).unwrap();
     let mut now = Instant::now();
@@ -56,7 +60,7 @@ fuzz_target!(|input: (u16, Vec<Op>)| {
         let events = match op {
             Op::Allowed { echo, packet, kind } => {
                 let to = if echo { "ECHO" } else { "@ALL" };
-                let kind = if packet { kind & !1 } else { kind | 5 };
+                let kind = if packet { kind & !1 } else { kind | 1 };
                 vec![Event::Lsf(Lsf::new("W1AW", to, kind).unwrap())]
             }
             Op::Lsf(lsd) => vec![Event::Lsf(Lsf::from_lsd(&lsd))],
@@ -121,6 +125,12 @@ fuzz_target!(|input: (u16, Vec<Op>)| {
                     continue;
                 };
                 assert!(!packet.lsf.from_gateway() && packet.lsf.source_is_station());
+                assert!(can.is_none_or(|can| can == packet.lsf.can()));
+                assert!(
+                    !legacy
+                        || packet.lsf.0[..6] == to
+                        || ["ECHO", "PARROT", "#PARROT"].contains(&&*packet.lsf.dst())
+                );
                 // The reflector takes one stream at a time, and not number 0.
                 assert_ne!(packet.stream_id, 0);
                 assert!(open.is_none_or(|id| id == packet.stream_id), "two at once");

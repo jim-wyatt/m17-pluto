@@ -1,6 +1,7 @@
 //! A reflector for tests, without I/O. It copies what mrefd 1.1.6 does for
 //! simple clients: linking, keep-alives, one stream per module, packets, and the
-//! parrot. It has no interlinks, or black and white lists.
+//! parrot. It has no interlinks, or black and white lists. It can also behave like those
+//! before mrefd 1.0, and urfd.
 
 use crate::{
     client::may_listen,
@@ -27,6 +28,7 @@ struct Station {
     module: u8,
     listen_only: bool,
     last_heard: Instant,
+    address: [u8; 6],
     parrot: Option<Parrot>,
     /// A packet for the parrot, and when it goes back.
     packet: Option<(Instant, Vec<u8>)>,
@@ -48,6 +50,7 @@ struct Stream {
 pub struct Reflector {
     address: [u8; 6],
     modules: Vec<u8>,
+    legacy: bool,
     stations: Vec<Station>,
     streams: Vec<Stream>,
     next_ping: Instant,
@@ -61,12 +64,22 @@ impl Reflector {
         Ok(Reflector {
             address: m17_sys::address(name)?,
             modules: modules.bytes().collect(),
+            legacy: false,
             stations: Vec::new(),
             streams: Vec::new(),
             next_ping: now + PING_PERIOD,
             next_stream_id: 1,
             out: VecDeque::new(),
         })
+    }
+
+    /// Passes on only streams, and of these only what is addressed to the module, such as
+    /// "M17-TST A". Whoever gets one finds their own callsign as its destination.
+    pub fn legacy(self) -> Self {
+        Reflector {
+            legacy: true,
+            ..self
+        }
     }
 
     pub fn transmit(&mut self) -> Option<(SocketAddr, Vec<u8>)> {
@@ -103,6 +116,7 @@ impl Reflector {
                     module,
                     listen_only: magic == b"LSTN",
                     last_heard: now,
+                    address,
                     parrot: None,
                     packet: None,
                 });
@@ -170,10 +184,15 @@ impl Reflector {
             self.record(now, i, frame);
             return;
         }
-        if destination.starts_with("M17-") {
+        let (from, module) = (self.stations[i].from, self.stations[i].module);
+        if self.legacy {
+            let wanted = format!("{:8}{}", callsign(&self.address), char::from(module));
+            if destination != wanted {
+                return;
+            }
+        } else if destination.starts_with("M17-") {
             frame.lsf.0[..6].fill(0xFF);
         }
-        let (from, module) = (self.stations[i].from, self.stations[i].module);
         match self.streams.iter_mut().find(|s| s.module == module) {
             Some(s) if s.stream_id != frame.stream_id => return,
             None if frame.stream_id == 0 => return,
@@ -184,14 +203,18 @@ impl Reflector {
                 last_heard: now,
             }),
         }
-        let bytes = frame.to_bytes();
         let others: Vec<_> = self
             .stations
             .iter()
             .filter(|s| s.module == module && s.from != from && s.parrot.is_none())
-            .map(|s| s.from)
+            .map(|s| (s.from, s.address))
             .collect();
-        others.into_iter().for_each(|to| self.send(to, &bytes));
+        for (to, address) in others {
+            if self.legacy {
+                frame.lsf = frame.lsf.with_dst(&address);
+            }
+            self.send(to, &frame.to_bytes());
+        }
         if frame.is_last() {
             self.streams.retain(|s| s.module != module);
         }
@@ -199,7 +222,7 @@ impl Reflector {
 
     /// It goes to the others as it came, damaged, encrypted or not.
     fn packet(&mut self, now: Instant, i: usize, mut datagram: Vec<u8>) {
-        if self.stations[i].listen_only {
+        if self.stations[i].listen_only || self.legacy {
             return;
         }
         self.stations[i].last_heard = now;

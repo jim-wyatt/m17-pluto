@@ -76,8 +76,10 @@ pub fn percent(before: Ticks, now: Ticks) -> Option<(f32, f32)> {
     let share = |ticks: u64| (ticks as f32 * 100.0 / total as f32).min(100.0);
     // The kernel's idle time may step back a little.
     let idle = now.idle.saturating_sub(before.idle).min(total);
-    let own = now.own.saturating_sub(before.own);
-    Some((share(own), share(total - idle)))
+    let own = share(now.own.saturating_sub(before.own));
+    // The kernel measures a program exactly, but only looks what the processor does 100
+    // times a second, and may miss much of what runs in step with that.
+    Some((own, share(total - idle).max(own)))
 }
 
 pub fn load1(loadavg: &str) -> Option<f32> {
