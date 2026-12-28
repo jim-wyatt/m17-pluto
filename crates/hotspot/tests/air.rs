@@ -100,7 +100,7 @@ impl Bench {
                     Receiver::default().process(&iq, &mut events);
                     all.push(events);
                 }
-                Order::Note(_) => {}
+                Order::Note(_) | Order::Check => {}
             }
         }
         assert!(!keyed, "left on the air");
@@ -362,4 +362,31 @@ fn a_computer_that_is_too_slow_gives_up() {
     }
     let keyed = b.orders.iter().filter(|o| **o == Order::Key).count();
     assert_eq!(keyed, 4);
+}
+
+#[test]
+fn a_transmitter_that_refuses_is_left_alone() {
+    let mut b = Bench::new();
+    let lsf = Lsf::new("W1AW", "ECHO", TYPE_VOICE_STREAM).unwrap();
+    // One echo waits already, and one comes later. Neither is made up for.
+    b.air.echo(b.at(0), &lsf, vec![Some([7; 16]); 5]);
+    b.air.set_refused(true);
+    b.air.echo(b.at(10), &lsf, vec![Some([7; 16]); 5]);
+    b.step(20, Step::Start(talker(TYPE_VOICE_STREAM)));
+    for n in 0..100 {
+        b.step(20 + 40 * n, frame(n as u16));
+        b.poll(20 + 40 * n);
+    }
+    assert!(b.air.idle() && !b.air.busy(b.at(4000)));
+    assert_eq!(b.orders, []);
+    // Whoever still talks then is picked up.
+    b.air.set_refused(false);
+    for n in 100..110 {
+        b.step(20 + 40 * n, frame(n as u16));
+        b.poll(20 + 40 * n);
+    }
+    b.step(4500, Step::End);
+    let sent = b.received();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(frames(&sent[0])[0].0, 100);
 }

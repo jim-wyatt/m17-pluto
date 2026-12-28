@@ -37,7 +37,13 @@ impl Error {
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.what, self.source)
+        f.write_str(&self.what)?;
+        // From `invalid`, where the text says it all.
+        if self.source.kind() == io::ErrorKind::InvalidData && self.source.raw_os_error().is_none()
+        {
+            return Ok(());
+        }
+        write!(f, ": {}", self.source)
     }
 }
 
@@ -500,6 +506,13 @@ impl<'a> OutputStream<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_error_says_only_what_is_known() {
+        assert_eq!(Error::invalid("no such thing").to_string(), "no such thing");
+        let refused = error("gain", io::ErrorKind::PermissionDenied.into());
+        assert_eq!(refused.to_string(), "gain: permission denied");
+    }
 
     #[test]
     fn bad_uris_are_errors() {

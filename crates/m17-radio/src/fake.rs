@@ -8,11 +8,12 @@
 #![allow(dead_code)]
 
 use iio::{Direction, Error, REMOTE_BLOCKS, Result, number};
-use m17_radio::hardware;
+use m17_radio::{hardware, pluto::Pluto};
 use std::{
     collections::{BTreeMap, VecDeque},
     fmt::Display,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, atomic::AtomicU32},
+    time::{Duration, Instant},
 };
 
 const TX_POWERDOWN: &str = "phy out altvoltage1 powerdown";
@@ -39,6 +40,8 @@ pub enum Fault {
     Cut,
     /// The converter runs out of samples just before.
     Starved,
+    /// The watchdog ends just before.
+    Unwatched,
     /// Nothing works any more, from here on.
     Gone,
 }
@@ -55,11 +58,16 @@ pub struct Board {
     pub stalled: bool,
     /// Setting the frequency also powers the oscillator up.
     pub tuning_wakes: bool,
-    /// The watchdog acts after this many accesses without samples.
-    pub watchdog: Option<u32>,
+    /// The watchdog acts after this long without samples.
+    pub watchdog: Option<Duration>,
     /// How often it has.
     pub bites: u32,
-    idle: u32,
+    /// The receiver connects during the next wait.
+    pub visitor: bool,
+    /// How long the oscillator has been on without samples. Time passes only
+    /// while somebody sleeps.
+    idle: Duration,
+    now: Instant,
     /// It has been off since it started.
     settled: bool,
     /// Frequency and gain each time a signal began to go out.
@@ -80,7 +88,7 @@ pub struct Board {
 
 /// A connection. Its clones are more connections to the same board.
 #[derive(Clone)]
-pub struct Fake(Arc<Mutex<Board>>);
+pub struct Fake(Arc<Mutex<Board>>, Arc<[AtomicU32; 2]>);
 
 impl Fake {
     /// Just powered up, with one or two transmitters.
@@ -105,16 +113,18 @@ impl Fake {
         for n in 0..4 * transmitters {
             put(&format!("dac out altvoltage{n} scale"), "0.250000");
         }
-        Fake(Arc::new(Mutex::new(Board {
+        let board = Board {
             attrs,
             log: Vec::new(),
             fault: None,
             broken: None,
             stalled: false,
             tuning_wakes: false,
-            watchdog: Some(20),
+            watchdog: Some(Duration::from_millis(500)),
             bites: 0,
-            idle: 0,
+            visitor: false,
+            idle: Duration::ZERO,
+            now: Instant::now(),
             settled: false,
             on_air: Vec::new(),
             aired: Vec::new(),
@@ -126,7 +136,8 @@ impl Fake {
             held: VecDeque::new(),
             streaming: false,
             started: false,
-        })))
+        };
+        Fake(Arc::new(Mutex::new(board)), Arc::default())
     }
 
     pub fn board(&self) -> MutexGuard<'_, Board> {
@@ -143,6 +154,10 @@ impl Board {
     fn gain(&self) -> f64 {
         let gains = TX_GAINS.iter().filter(|g| self.attrs.contains_key(**g));
         gains.map(|g| self.number(g)).fold(OFF_DB, f64::max)
+    }
+
+    pub fn now(&self) -> Instant {
+        self.now
     }
 
     pub fn radiates(&self) -> bool {
@@ -180,14 +195,8 @@ impl Board {
             (here == at || here > at && fault == Fault::Gone).then_some(fault)
         });
         self.log.push(entry.clone());
-        if self.number(TX_POWERDOWN) == 0.0 {
-            if self.watchdog.is_some_and(|after| self.idle >= after) {
-                self.switch_off();
-                self.bites += 1;
-            }
-            self.idle += 1;
-        } else {
-            self.idle = 0;
+        if self.number(TX_POWERDOWN) == 1.0 {
+            self.idle = Duration::ZERO;
         }
         let was = self.radiates();
         self.settled |= !was;
@@ -195,6 +204,7 @@ impl Board {
             Some(Fault::Refused | Fault::Gone) => return Err(Error::invalid(entry)),
             Some(Fault::Cut) => self.switch_off(),
             Some(Fault::Starved) => self.dac_status |= 1,
+            Some(Fault::Unwatched) => self.watchdog = None,
             _ => {}
         }
         let result = work(self, fault);
@@ -208,6 +218,21 @@ impl Board {
         match fault {
             Some(Fault::Late) => result.and(Err(Error::invalid(entry))),
             _ => result,
+        }
+    }
+
+    fn pass(&mut self, time: Duration) {
+        self.now += time;
+        // Whoever waits sends nothing, so nothing may be on the air.
+        if self.radiates() {
+            self.mistakes.push("a wait on the air".into());
+        }
+        if self.number(TX_POWERDOWN) == 0.0 {
+            self.idle += time;
+            if self.watchdog.is_some_and(|after| self.idle >= after) {
+                self.switch_off();
+                self.bites += 1;
+            }
         }
     }
 
@@ -387,6 +412,21 @@ impl hardware::Hardware for Fake {
             name,
         })
     }
+
+    fn switched_off(&self) -> &[AtomicU32; 2] {
+        &self.1
+    }
+
+    fn now(&self) -> Instant {
+        self.board().now
+    }
+
+    fn sleep(&self, time: Duration) {
+        self.board().pass(time);
+        if std::mem::take(&mut self.board().visitor) {
+            let _ = Pluto::new(self.clone());
+        }
+    }
 }
 
 pub struct Device {
@@ -538,7 +578,7 @@ impl hardware::Output for Output {
         let block: Vec<_> = (0..self.samples).map(|_| source()).collect();
         let entry = "queue a block for the dac";
         board.access(entry.into(), |board, fault| {
-            board.idle = 0;
+            board.idle = Duration::ZERO;
             if fault == Some(Fault::Ignored) {
                 // A hole, which the converter notices.
                 board.queued.push_back(Vec::new());

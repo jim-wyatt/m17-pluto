@@ -35,6 +35,9 @@ ci/check.sh cross armv7-unknown-linux-gnueabihf.2.25
 device/bench/limits.sh cable YOURCALL
 ```
 
+The times are those of the transmit oscillator. After each transmission it stays on
+for up to 2 s, without a signal, until the watchdog has switched it off.
+
 It takes about five minutes, asks for the Pluto's password once, and ends with a
 line for each check. It runs from the Pluto's memory, with a simulated reflector on
 the PC, on 441.150 MHz. Nothing goes to the internet.

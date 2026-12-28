@@ -14,6 +14,8 @@ use m17_sys::{Lsf, TYPE_VOICE_STREAM};
 use std::time::{Duration, Instant};
 
 const MS: Duration = Duration::from_millis(1);
+/// What a Pluto needs to stop, with the proof that its watchdog works.
+const TAIL: Duration = Duration::from_millis(1100);
 const SIGNED: u16 = 1 << 11;
 
 struct World {
@@ -94,7 +96,7 @@ impl World {
                 Order::Key => self.on_air.push((ms, None)),
                 Order::Unkey => self.stops = Some(self.now + self.tail),
                 Order::Note(text) => self.notes.push(text),
-                Order::Symbols(_) => {}
+                Order::Symbols(_) | Order::Check => {}
             }
         }
         if self.stops.is_some_and(|t| self.now >= t) {
@@ -179,7 +181,7 @@ fn goes_on_after_a_gap() {
 
 #[test]
 fn rests_after_the_time_limit() {
-    let mut world = World::new(400 * MS);
+    let mut world = World::new(TAIL);
     for id in 1..3 {
         // The first one ends soon after it was cut off.
         for n in 0..4600 {
@@ -199,7 +201,7 @@ fn rests_after_the_time_limit() {
 #[test]
 fn nobody_shortens_the_rest() {
     for echo in [false, true] {
-        let mut world = World::new(400 * MS);
+        let mut world = World::new(TAIL);
         for n in 0..4600 {
             world.send(1, 0, n | if n == 4599 { LAST_FRAME } else { 0 });
             world.wait(40);
@@ -230,7 +232,7 @@ fn nobody_shortens_the_rest() {
 /// at most 2 s behind, and does not play in a hurry.
 #[test]
 fn hollow_streams_do_not_delay_the_next_for_long() {
-    let mut world = World::new(400 * MS);
+    let mut world = World::new(TAIL);
     for id in 1..=3 {
         world.send(id, 0, 0);
         world.wait(5);
@@ -245,7 +247,11 @@ fn hollow_streams_do_not_delay_the_next_for_long() {
     world.wait(30_000);
     let last = world.on_air.last().unwrap();
     let (start, end) = (last.0, last.1.unwrap());
-    assert!(end < arrived + 3000, "{:?}, {arrived}", world.on_air);
+    assert!(
+        end < arrived + 2600 + TAIL.as_millis(),
+        "{:?}, {arrived}",
+        world.on_air
+    );
     assert!(end - start > 10_000, "{:?}, {arrived}", world.on_air);
     assert_eq!(world.burst, 1);
     assert!(world.notes.last().unwrap().contains(" 0 frames replaced"));
@@ -255,7 +261,7 @@ fn hollow_streams_do_not_delay_the_next_for_long() {
 /// behind, but not without limit, and what is sent has no holes.
 #[test]
 fn overs_without_a_pause() {
-    let mut world = World::new(400 * MS);
+    let mut world = World::new(TAIL);
     let mut arrived = 0;
     for id in 1..=16 {
         for n in 0..250 {
@@ -269,13 +275,13 @@ fn overs_without_a_pause() {
     assert_eq!(lengths.len(), 16);
     // The first ones are whole. Later the beginning goes, for as long as the
     // transmitter needs between two.
-    assert_eq!(lengths[..4], [10_360; 4], "{lengths:?}");
+    assert_eq!(lengths[..2], [11_060; 2], "{lengths:?}");
     assert!(lengths.iter().all(|ms| *ms >= 9_760), "{lengths:?}");
     let silence = world.notes.iter().filter(|n| n.contains("TX: end"));
     assert!(silence.clone().all(|n| n.contains(" 0 frames replaced")));
     assert_eq!((silence.count(), world.playout.refused()), (16, 0));
     let behind = world.on_air[15].1.unwrap() - arrived;
-    assert!(behind < 3_000, "{behind}");
+    assert!(behind < 2600 + TAIL.as_millis(), "{behind}");
 }
 
 /// Nobody says that a stream is over: it does not block the next one for ever.

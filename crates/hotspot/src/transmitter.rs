@@ -22,6 +22,10 @@ const STARVED: Duration = Duration::from_millis(200);
 /// A sink that takes longer to start has made us lose frames, the end perhaps.
 /// What still waits, a second at most, is old.
 const SLOW_START: Duration = Duration::from_millis(900);
+/// After the limit there is time for the sink to stop. If it takes longer, the
+/// thread hangs. A lost link takes many accesses that each run into their timeout,
+/// and the watchdog does not wait for any of this.
+const STOPPING: Duration = Duration::from_secs(40);
 /// Rise and fall of the signal. Hard edges would splatter over the band.
 const RAMP: usize = (IQ_RATE * 0.002) as usize;
 
@@ -66,6 +70,12 @@ pub trait Sink: Send {
     /// Return when nothing is on the air any more. It is called after every
     /// `start`, even one that failed. An error says what went wrong since then.
     fn stop(&mut self) -> io::Result<()>;
+    /// Why `start` would refuse now, if it would.
+    fn refusal(&self) -> Option<String> {
+        None
+    }
+    /// See whether it still has to refuse. This may take a few seconds.
+    fn check(&mut self) {}
 }
 
 /// Writes transmissions to a file, at the speed of a radio.
@@ -112,9 +122,19 @@ impl Sink for FileSink {
 pub struct Transmitter {
     orders: Option<SyncSender<Order>>,
     notes: Receiver<String>,
-    on_air: Arc<AtomicBool>,
-    starved: Arc<AtomicBool>,
+    flags: Arc<Flags>,
+    /// Who is on the air for longer than this hangs.
+    pub(crate) patience: Duration,
     thread: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct Flags {
+    on_air: AtomicBool,
+    starved: AtomicBool,
+    refused: AtomicBool,
+    /// The program ends.
+    ending: AtomicBool,
 }
 
 impl Transmitter {
@@ -123,34 +143,27 @@ impl Transmitter {
         Self::with_limit(sink, LIMIT)
     }
 
-    fn with_limit(sink: Box<dyn Sink>, limit: Duration) -> Self {
+    pub(crate) fn with_limit(sink: Box<dyn Sink>, limit: Duration) -> Self {
         // A second of frames: far more than ever wait.
         let (orders, inbox) = sync_channel(25);
         let (outbox, notes) = channel();
-        let on_air = Arc::new(AtomicBool::new(false));
-        let starved = Arc::new(AtomicBool::new(false));
+        let flags = Arc::new(Flags::default());
         let thread = thread::spawn({
-            let (on_air, starved) = (on_air.clone(), starved.clone());
+            let flags = flags.clone();
             move || {
                 let inbox = Inbox {
                     orders: Some(inbox),
-                    on_air: &on_air,
+                    flags: &flags,
                     notes: &outbox,
                 };
-                work(
-                    inbox.orders.as_ref().unwrap(),
-                    sink,
-                    limit,
-                    (&on_air, &starved),
-                    &outbox,
-                );
+                work(inbox.orders.as_ref().unwrap(), sink, limit, &flags, &outbox);
             }
         });
         Transmitter {
             orders: Some(orders),
             notes,
-            on_air,
-            starved,
+            flags,
+            patience: limit + STOPPING,
             thread: Some(thread),
         }
     }
@@ -161,27 +174,33 @@ impl Transmitter {
         let key = order == Order::Key;
         if key {
             // Not left over from the one before, even if this one gets nowhere.
-            self.starved.store(false, SeqCst);
-            self.on_air.store(true, SeqCst);
+            self.flags.starved.store(false, SeqCst);
+            self.flags.on_air.store(true, SeqCst);
         }
         let sent = self
             .orders
             .as_ref()
             .is_some_and(|o| o.try_send(order).is_ok());
         if key && !sent {
-            self.on_air.store(false, SeqCst);
+            self.flags.on_air.store(false, SeqCst);
         }
     }
 
     /// From `Key` until the sink has stopped.
     pub fn on_air(&self) -> bool {
-        self.on_air.load(SeqCst)
+        self.flags.on_air.load(SeqCst)
     }
 
     /// Whether the last transmission stopped because the next frame did not
     /// come, and not for a fault.
     pub fn starved(&self) -> bool {
-        self.starved.load(SeqCst)
+        self.flags.starved.load(SeqCst)
+    }
+
+    /// Whether nothing can be transmitted until a `Check` has passed. It is known
+    /// when `on_air` ends.
+    pub fn refused(&self) -> bool {
+        self.flags.refused.load(SeqCst)
     }
 
     /// What went wrong, for the log.
@@ -192,6 +211,7 @@ impl Transmitter {
 
 impl Drop for Transmitter {
     fn drop(&mut self) {
+        self.flags.ending.store(true, SeqCst);
         // The thread stops when nobody can send it anything any more.
         self.orders = None;
         if let Some(thread) = self.thread.take() {
@@ -204,7 +224,7 @@ impl Drop for Transmitter {
 /// before must not look like a transmission that never ends.
 struct Inbox<'a> {
     orders: Option<Receiver<Order>>,
-    on_air: &'a AtomicBool,
+    flags: &'a Flags,
     notes: &'a Sender<String>,
 }
 
@@ -212,7 +232,7 @@ impl Drop for Inbox<'_> {
     fn drop(&mut self) {
         // In this order: from here on `send` notices by itself.
         self.orders = None;
-        self.on_air.store(false, SeqCst);
+        self.flags.on_air.store(false, SeqCst);
         if thread::panicking() {
             let _ = self.notes.send("TX: crashed, and stays off".into());
         }
@@ -222,16 +242,41 @@ impl Drop for Inbox<'_> {
 /// Stops the sink however the transmission ends, a panic included.
 struct Keyed<'a> {
     sink: &'a mut dyn Sink,
-    on_air: &'a AtomicBool,
+    flags: &'a Flags,
     notes: &'a Sender<String>,
+    refusal: &'a mut Option<String>,
 }
 
 impl Drop for Keyed<'_> {
     fn drop(&mut self) {
-        if let Err(e) = self.sink.stop() {
-            let _ = self.notes.send(format!("TX: {e}"));
+        let failed = self.sink.stop().err().map(|e| e.to_string());
+        // Perhaps only a passing fault. The check also switches off once more.
+        let ending = self.flags.ending.load(SeqCst) || thread::panicking();
+        if self.sink.refusal().is_some() && !ending {
+            self.sink.check();
         }
-        self.on_air.store(false, SeqCst);
+        // If the check failed for the same reason, `tell` says so.
+        if let Some(why) = failed.filter(|why| Some(why) != self.sink.refusal().as_ref()) {
+            let _ = self.notes.send(format!("TX: {why}"));
+        }
+        tell(self.sink, self.refusal, self.flags, self.notes);
+        self.flags.on_air.store(false, SeqCst);
+    }
+}
+
+/// Passes on whether the sink refuses to start, and what is new about it.
+fn tell(sink: &dyn Sink, told: &mut Option<String>, flags: &Flags, notes: &Sender<String>) {
+    let refusal = sink.refusal();
+    flags.refused.store(refusal.is_some(), SeqCst);
+    if refusal != *told {
+        let _ = notes.send(match &refusal {
+            Some(why) => format!(
+                "TX: transmitting is refused until the watchdog on the Pluto passes a check, \
+                 see docs/troubleshooting.md: {why}"
+            ),
+            None => "TX: the watchdog on the Pluto works again, transmitting is possible".into(),
+        });
+        *told = refusal;
     }
 }
 
@@ -239,20 +284,29 @@ fn work(
     orders: &Receiver<Order>,
     mut sink: Box<dyn Sink>,
     limit: Duration,
-    (on_air, starved): (&AtomicBool, &AtomicBool),
+    flags: &Flags,
     notes: &Sender<String>,
 ) {
+    let mut refusal = None;
     while let Ok(order) = orders.recv() {
-        // The rest of a transmission that failed is skipped.
-        if order == Order::Key {
-            let keyed = Keyed {
-                sink: &mut *sink,
-                on_air,
-                notes,
-            };
-            if let Err(e) = transmission(orders, &mut *keyed.sink, limit, starved) {
-                let _ = notes.send(format!("TX: stopped: {e}"));
+        match order {
+            Order::Key => {
+                let keyed = Keyed {
+                    sink: &mut *sink,
+                    flags,
+                    notes,
+                    refusal: &mut refusal,
+                };
+                if let Err(e) = transmission(orders, &mut *keyed.sink, limit, &flags.starved) {
+                    let _ = notes.send(format!("TX: stopped: {e}"));
+                }
             }
+            Order::Check => {
+                sink.check();
+                tell(&*sink, &mut refusal, flags, notes);
+            }
+            // The rest of a transmission that failed is skipped.
+            _ => {}
         }
     }
 }
@@ -267,11 +321,13 @@ fn transmission(
     let max_samples = (limit.as_secs_f64() * f64::from(IQ_RATE)) as usize;
     let (mut modulator, mut samples) = (Modulator::default(), 0);
     let mut iq = Vec::new();
+    // What was sent last.
+    let mut end = Complex32::default();
     sink.start()?;
     if started.elapsed() > SLOW_START {
         return Err(io::Error::other("the radio took too long to start"));
     }
-    loop {
+    let why = loop {
         iq.clear();
         let last = match orders.recv_timeout(STARVED) {
             Ok(Order::Symbols(symbols)) => {
@@ -282,15 +338,20 @@ fn transmission(
                 modulator.flush(&mut iq);
                 true
             }
-            Ok(Order::Note(_)) => continue,
-            Ok(Order::Key) => return Err(io::Error::other("a new one started")),
+            // Not for a transmission, but the limit below still counts.
+            Ok(Order::Note(_) | Order::Check) => false,
+            Ok(Order::Key) => break "a new one started",
             Err(e) => {
                 starved.store(e == RecvTimeoutError::Timeout, SeqCst);
-                return Err(io::Error::other("the next frame did not come"));
+                break "the next frame did not come";
             }
         };
-        if samples + iq.len() > max_samples || started.elapsed() > limit {
-            return Err(io::Error::other("the time limit was reached"));
+        // The ramp below has to fit, too.
+        if samples + iq.len() + RAMP > max_samples || started.elapsed() > limit {
+            break "the time limit was reached";
+        }
+        if iq.is_empty() {
+            continue;
         }
         if samples == 0 {
             for (i, z) in iq.iter_mut().take(RAMP).enumerate() {
@@ -303,11 +364,19 @@ fn transmission(
             }
         }
         samples += iq.len();
+        end = iq.last().copied().unwrap_or(end);
+        // If the radio fails, there is nothing to ramp down.
         sink.write(&iq)?;
         if last {
             return Ok(());
         }
+    };
+    if samples > 0 {
+        let fall: Vec<_> = (0..RAMP).rev().map(|i| end * ramp(i)).collect();
+        // `stop` says what went wrong.
+        let _ = sink.write(&fall);
     }
+    Err(io::Error::other(why))
 }
 
 /// Raised cosine from 0 to 1.
@@ -386,6 +455,39 @@ mod tests {
         }
     }
 
+    /// Refuses after a transmission, until it is checked. Takes its time to stop.
+    struct Refusing(Memory, Arc<Mutex<(bool, u32)>>);
+
+    impl Sink for Refusing {
+        fn start(&mut self) -> io::Result<()> {
+            self.0.start()
+        }
+        fn write(&mut self, iq: &[Complex32]) -> io::Result<()> {
+            self.0.write(iq)
+        }
+        fn stop(&mut self) -> io::Result<()> {
+            self.0.stop()?;
+            thread::sleep(Duration::from_millis(100));
+            self.1.lock().unwrap().0 = true;
+            Err(io::Error::other("no proof"))
+        }
+        fn refusal(&self) -> Option<String> {
+            self.1.lock().unwrap().0.then(|| "no proof".into())
+        }
+        fn check(&mut self) {
+            let mut state = self.1.lock().unwrap();
+            *state = (state.1 == 0, state.1 + 1);
+        }
+    }
+
+    /// No hard edge anywhere, also not at the beginning and the end.
+    fn assert_smooth(iq: &[Complex32]) {
+        assert!(iq[0].norm() < 1e-3 && iq.last().unwrap().norm() < 1e-3);
+        for w in iq.windows(2) {
+            assert!((w[1].norm() - w[0].norm()).abs() < 0.003);
+        }
+    }
+
     fn wait(t: &Transmitter) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while t.on_air() {
@@ -409,10 +511,7 @@ mod tests {
         let (iq, starts, stops) = memory.0.lock().unwrap().clone();
         assert_eq!((starts, stops, t.note()), (1, 1, None));
         assert_eq!(iq.len(), (192 + 12) * 80);
-        assert!(iq[0].norm() < 1e-3 && iq.last().unwrap().norm() < 1e-3);
-        for w in iq.windows(2) {
-            assert!((w[1].norm() - w[0].norm()).abs() < 0.003);
-        }
+        assert_smooth(&iq);
         assert!((iq[iq.len() / 2].norm() - 1.0).abs() < 1e-3);
     }
 
@@ -429,7 +528,8 @@ mod tests {
         wait(&t);
         assert!(t.note().unwrap().contains("limit"));
         assert!(!t.starved());
-        assert_eq!(memory.0.lock().unwrap().0.len(), 10 * 192 * 80);
+        // Ten frames are as long as the limit, which leaves no room to fall.
+        assert_eq!(memory.0.lock().unwrap().0.len(), 9 * 192 * 80 + RAMP);
 
         t.send(Order::Key);
         t.send(Order::Symbols(m17_sys::preamble()));
@@ -438,9 +538,107 @@ mod tests {
         assert!(t.starved());
 
         t.send(Order::Key);
+        t.send(Order::Symbols(m17_sys::preamble()));
+        t.send(Order::Key);
+        wait(&t);
+        assert!(t.note().unwrap().contains("a new one"));
+
+        t.send(Order::Key);
+        t.send(Order::Symbols(m17_sys::preamble()));
         drop(t);
-        let (_, starts, stops) = *memory.0.lock().unwrap();
-        assert_eq!((starts, stops), (3, 3));
+        let (iq, starts, stops) = memory.0.lock().unwrap().clone();
+        assert_eq!((starts, stops), (4, 4));
+        assert_eq!(iq.len(), 12 * 192 * 80 + 4 * RAMP);
+        assert_smooth(&iq);
+    }
+
+    #[test]
+    fn the_limit_counts_whatever_the_orders_are() {
+        let limit = Duration::from_millis(300);
+        let memory = Memory::default();
+        let t = Transmitter::with_limit(Box::new(memory.clone()), limit);
+        t.send(Order::Key);
+        t.send(Order::Symbols(m17_sys::preamble()));
+        let started = Instant::now();
+        while t.on_air() {
+            assert!(started.elapsed() < Duration::from_secs(2), "no limit");
+            t.send(Order::Check);
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(t.note().unwrap().contains("limit"));
+        assert_eq!(memory.0.lock().unwrap().0.len(), 192 * 80 + RAMP);
+    }
+
+    #[test]
+    fn a_radio_that_failed_is_not_waited_for() {
+        struct Failing(Memory);
+        impl Sink for Failing {
+            fn start(&mut self) -> io::Result<()> {
+                self.0.start()
+            }
+            fn write(&mut self, iq: &[Complex32]) -> io::Result<()> {
+                self.0.write(iq)?;
+                Err(io::Error::other("gone"))
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                self.0.stop()
+            }
+        }
+        let memory = Memory::default();
+        let t = Transmitter::with_limit(Box::new(Failing(memory.clone())), LIMIT);
+        t.send(Order::Key);
+        t.send(Order::Symbols(m17_sys::preamble()));
+        wait(&t);
+        assert!(t.note().unwrap().contains("gone"));
+        let (iq, _, stops) = memory.0.lock().unwrap().clone();
+        assert_eq!((iq.len(), stops), (192 * 80, 1));
+    }
+
+    #[test]
+    fn says_once_that_it_refuses_and_when_that_is_over() {
+        let state = Arc::default();
+        let sink = Refusing(Memory::default(), Arc::clone(&state));
+        let t = Transmitter::with_limit(Box::new(sink), LIMIT);
+        let transmit = || {
+            t.send(Order::Key);
+            t.send(Order::Symbols(m17_sys::preamble()));
+            t.send(Order::Unkey);
+            wait(&t);
+        };
+        transmit();
+        // It has been checked at once, and in vain.
+        assert!(t.refused());
+        assert_eq!(state.lock().unwrap().1, 1);
+        let said = t.note().unwrap();
+        assert!(said.contains("is refused") && said.ends_with(": no proof"));
+        t.send(Order::Check);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while t.refused() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+        thread::sleep(Duration::from_millis(20));
+        assert!(t.note().unwrap().contains("works again"));
+        // Now the check after it passes at once.
+        transmit();
+        assert!(!t.refused());
+        assert_eq!(t.note().unwrap(), "TX: no proof");
+        assert_eq!(t.note(), None);
+    }
+
+    #[test]
+    fn the_end_of_the_program_waits_for_no_further_check() {
+        let (memory, state) = (Memory::default(), Arc::default());
+        let sink = Refusing(memory.clone(), Arc::clone(&state));
+        let t = Transmitter::with_limit(Box::new(sink), LIMIT);
+        t.send(Order::Key);
+        t.send(Order::Symbols(m17_sys::preamble()));
+        t.send(Order::Unkey);
+        while memory.0.lock().unwrap().2 == 0 {
+            thread::sleep(Duration::from_millis(1));
+        }
+        drop(t);
+        assert_eq!(state.lock().unwrap().1, 0);
     }
 
     #[test]
@@ -456,6 +654,7 @@ mod tests {
         assert!(t.note().unwrap().contains("limit"));
         let (iq, _, stops) = memory.0.lock().unwrap().clone();
         assert!((iq.len() as f64) < limit.as_secs_f64() * f64::from(IQ_RATE));
+        assert_smooth(&iq);
         assert_eq!(stops, 1);
     }
 

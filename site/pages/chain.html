@@ -134,13 +134,16 @@ line.</li>
 <li><a href="{{repo}}/crates/m17-radio/src/pluto.rs">pluto.rs</a> tunes the transmitter only to ten
 fixed channels, and caps its gain at -20 dB.</li>
 <li><a href="{{repo}}/crates/hotspot/src/transmitter.rs">transmitter.rs</a> stops by itself after
-180 s, or when the next frame does not come within 0.2 s.</li>
+180 s, or when the next frame does not come within 0.2 s. Then, too, the signal falls smoothly and
+not at once.</li>
 <li><a href="{{repo}}/device/tx-watchdog.sh">tx-watchdog.sh</a> is a program of its own on the
 Pluto. It switches the transmit oscillator off when no samples have moved for half a second, or when
 it has been on for 185 s. In a test it switched the
 transmitter off about 1 s after the hotspot was killed. What happens when the USB link is lost has not been
-tested. The hotspot tests the watchdog at every
-start, and does not transmit without it.</li>
+tested. The hotspot tests the watchdog when it starts and after every transmission: with the largest
+attenuation set and no samples sent, it waits for the watchdog to switch the oscillator off. If that
+does not happen, it switches off itself, and transmits no more until the watchdog works
+again.</li>
 </ul>
 
 <h2 id="load">What it costs</h2>

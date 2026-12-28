@@ -18,8 +18,9 @@ use std::time::{Duration, Instant};
 
 /// The transmitter stops by itself after this long without a frame.
 const STARVED: Duration = Duration::from_millis(200);
-/// How long it needs to stop, and how often the main loop looks at the clock.
-const TAIL: Duration = Duration::from_millis(400);
+/// How long it needs to stop, with the proof that the watchdog works, and how often
+/// the main loop looks at the clock.
+const TAIL: Duration = Duration::from_millis(1100);
 const TICK: Duration = Duration::from_millis(20);
 
 #[derive(Arbitrary, Debug)]
@@ -43,6 +44,8 @@ enum Op {
     TransmitterStopped,
     /// It stopped for want of frames.
     TransmitterStarved,
+    /// The watchdog has gone, or is back.
+    Refused(bool),
 }
 
 struct World {
@@ -51,6 +54,7 @@ struct World {
     playout: Playout,
     air: Air,
     keyed: bool,
+    refused: bool,
     unkeyed: bool,
     symbols: u32,
     last_order: Instant,
@@ -99,7 +103,7 @@ impl World {
             }
             match order {
                 Order::Key => {
-                    assert!(!self.keyed);
+                    assert!(!self.keyed && !self.refused);
                     (self.keyed, self.unkeyed, self.symbols) = (true, false, 0);
                 }
                 Order::Symbols(symbols) => {
@@ -112,6 +116,7 @@ impl World {
                     assert!(self.keyed && !self.unkeyed);
                     self.unkeyed = true;
                 }
+                Order::Check => unreachable!("only `run` asks for that"),
                 Order::Note(text) => assert!(text.len() < 200 && !text.contains('\n')),
             }
         }
@@ -155,6 +160,7 @@ fuzz_target!(|ops: Vec<Op>| {
         playout: Playout::new(Duration::from_millis(200)),
         air: Air::new("W1AW", Some("M17-ABC A"), 0).unwrap(),
         keyed: false,
+        refused: false,
         unkeyed: false,
         symbols: 0,
         last_order: now,
@@ -225,6 +231,13 @@ fuzz_target!(|ops: Vec<Op>| {
                 if world.keyed {
                     world.keyed = false;
                     world.air.interrupted(world.now);
+                }
+            }
+            // It turns out at the end of a transmission, or between two.
+            Op::Refused(refused) => {
+                if !world.keyed {
+                    world.refused = refused;
+                    world.air.set_refused(refused);
                 }
             }
         }

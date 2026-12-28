@@ -7,7 +7,7 @@ use crate::{
 use m17_phy::Complex32;
 use m17_radio::{
     hardware::Hardware,
-    pluto::{Pluto, TxSettings},
+    pluto::{Pluto, TxSettings, WatchdogProof},
 };
 use std::{
     io,
@@ -24,11 +24,15 @@ use std::{
 pub struct PlutoSink<H: Hardware = iio::Context> {
     connect: Connect<H>,
     settings: TxSettings,
+    /// For the next transmission, or why there can be none.
+    proof: Result<WatchdogProof, String>,
     running: Option<Running>,
 }
 
 type Connect<H> = Arc<dyn Fn() -> Result<Pluto<H>, iio::Error> + Send + Sync>;
-type Running = (SyncSender<Vec<Complex32>>, JoinHandle<io::Result<()>>);
+type Running = (SyncSender<Vec<Complex32>>, JoinHandle<Finished>);
+/// See `Transmission::finish`.
+type Finished = Result<(bool, Result<WatchdogProof, iio::Error>), iio::Error>;
 
 impl PlutoSink {
     /// Refuses a board that would go on transmitting without us.
@@ -40,36 +44,42 @@ impl PlutoSink {
 
 impl<H: Hardware + 'static> PlutoSink<H> {
     fn with(permit: &Permit, config: &Config, connect: Connect<H>) -> Result<Self, String> {
-        let sink = PlutoSink {
-            connect,
-            settings: TxSettings {
-                channel_hz: permit.frequency_hz(),
-                ppm: config.radio.ppm,
-                gain_db: config.transmit.gain_db,
-                silent: false,
-            },
-            running: None,
+        let settings = TxSettings {
+            channel_hz: permit.frequency_hz(),
+            ppm: config.radio.ppm,
+            gain_db: config.transmit.gain_db,
         };
-        (sink.connect)()
+        let proof = connect()
             .map_err(|e| format!("{e}; {}", config.radio.advice()))?
-            .check_watchdog(&sink.settings)
+            .check_watchdog(&settings)
             .map_err(|e| e.to_string())?;
-        Ok(sink)
+        Ok(PlutoSink {
+            connect,
+            settings,
+            proof: Ok(proof),
+            running: None,
+        })
     }
 }
 
 impl<H: Hardware + 'static> Sink for PlutoSink<H> {
     fn start(&mut self) -> io::Result<()> {
+        if let Some(why) = self.refusal() {
+            return Err(io::Error::other(why));
+        }
+        // The end of this transmission gives the next one.
+        let used = Err("the last transmission failed".into());
+        let proof = std::mem::replace(&mut self.proof, used).map_err(io::Error::other)?;
         // One block waits here, and the rest in the device.
         let (send, blocks) = sync_channel(1);
         let (ready, started) = sync_channel(1);
         let (connect, settings) = (self.connect.clone(), self.settings);
         let thread = thread::spawn(move || {
-            let result = transmit(&connect, &settings, &ready, &blocks);
+            let result = transmit(&connect, &settings, proof, &ready, &blocks);
             // Before `ready`, so that after a failed `start` no block is taken.
             drop(blocks);
             drop(ready);
-            result.map_err(io::Error::other)
+            result
         });
         self.running = Some((send, thread));
         // If it fails, `stop` says why.
@@ -87,9 +97,28 @@ impl<H: Hardware + 'static> Sink for PlutoSink<H> {
         };
         // It finishes when there can be no more blocks.
         drop(blocks);
-        thread
+        let (gaps, proof) = thread
             .join()
-            .unwrap_or_else(|_| Err(io::Error::other("the radio's thread crashed")))
+            .map_err(|_| io::Error::other("the radio's thread crashed"))?
+            .map_err(io::Error::other)?;
+        self.proof = proof.map_err(|e| e.to_string());
+        if let Err(why) = &self.proof {
+            return Err(io::Error::other(why.clone()));
+        }
+        if gaps {
+            return Err(io::Error::other("samples came too late, leaving gaps"));
+        }
+        Ok(())
+    }
+
+    fn refusal(&self) -> Option<String> {
+        self.proof.as_ref().err().cloned()
+    }
+
+    /// With a connection of its own, which also switches off once more.
+    fn check(&mut self) {
+        let proof = (self.connect)().and_then(|pluto| pluto.check_watchdog(&self.settings));
+        self.proof = proof.map_err(|e| e.to_string());
     }
 }
 
@@ -100,25 +129,28 @@ fn failed() -> io::Error {
 fn transmit<H: Hardware>(
     connect: &Connect<H>,
     settings: &TxSettings,
+    proof: WatchdogProof,
     ready: &SyncSender<()>,
     blocks: &Receiver<Vec<Complex32>>,
-) -> Result<(), iio::Error> {
+) -> Finished {
     let pluto = connect()?;
-    let mut transmission = pluto.transmit(settings)?;
+    let mut transmission = pluto.transmit(settings, proof)?;
     let _ = ready.send(());
     for iq in blocks {
         transmission.write(&iq)?;
     }
-    if transmission.finish()? {
-        return Err(iio::Error::invalid("samples came too late, leaving gaps"));
-    }
-    Ok(())
+    transmission.finish()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fake::Fake;
+    use crate::{
+        air::Order,
+        fake::{Fake, Fault},
+        transmitter::Transmitter,
+    };
+    use std::time::{Duration, Instant};
 
     fn sink(fake: &Fake) -> Result<PlutoSink<Fake>, String> {
         let text = "callsign = \"W1AW\"\n[transmit]\nenabled = true\ngain_db = -40.0";
@@ -158,6 +190,114 @@ mod tests {
         }
     }
 
+    fn transmit_once(t: &Transmitter) {
+        for order in [
+            Order::Key,
+            Order::Symbols(m17_sys::preamble()),
+            Order::Unkey,
+        ] {
+            t.send(order);
+        }
+        wait(|| !t.on_air());
+    }
+
+    fn wait(done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn without_a_watchdog_one_transmission_is_the_last() {
+        let fake = Fake::new(1);
+        let sink = Box::new(sink(&fake).unwrap());
+        let t = Transmitter::with_limit(sink, Duration::from_secs(180));
+        transmit_once(&t);
+        assert!(!t.refused());
+        assert_eq!((t.note(), fake.board().on_air.len()), (None, 1));
+
+        fake.board().watchdog = None;
+        transmit_once(&t);
+        assert!(t.refused());
+        let said = t.note().unwrap();
+        assert!(
+            said.contains("transmitting is refused") && said.contains("watchdog is not running")
+        );
+        assert_eq!((t.note(), fake.board().on_air.len()), (None, 2));
+
+        transmit_once(&t);
+        assert!(t.note().unwrap().contains("watchdog is not running"));
+        assert_eq!((t.note(), fake.board().on_air.len()), (None, 2));
+
+        fake.board().watchdog = Some(Duration::from_millis(500));
+        t.send(Order::Check);
+        wait(|| !t.refused());
+        transmit_once(&t);
+        assert!(t.note().unwrap().contains("works again"));
+        assert_eq!((t.note(), fake.board().on_air.len()), (None, 3));
+        assert!(fake.board().is_off() && fake.board().mistakes.is_empty());
+    }
+
+    /// Two transmissions and a check, with each fault at each step. The next one is
+    /// possible only if the watchdog has acted since the last.
+    #[test]
+    fn whatever_goes_wrong_the_next_one_needs_a_watchdog() {
+        let iq = vec![Complex32::new(0.0, 1.0); 5000];
+        for watchdog in [None, Some(Duration::from_millis(500))] {
+            for fault in [
+                Fault::Refused,
+                Fault::Late,
+                Fault::Ignored,
+                Fault::Altered,
+                Fault::Starved,
+                Fault::Unwatched,
+                Fault::Gone,
+            ] {
+                let (mut step, mut steps) = (0, 1);
+                while step < steps {
+                    let fake = Fake::new(2);
+                    let mut sink = sink(&fake).unwrap();
+                    let start = fake.board().log.len();
+                    fake.board().watchdog = watchdog;
+                    fake.board().fault = Some((start + step, fault));
+                    let what = |fake: &Fake| {
+                        let entry = fake.board().log.get(start + step).cloned();
+                        format!("{watchdog:?}, {fault:?} at {entry:?}")
+                    };
+                    for _ in 0..2 {
+                        let before = {
+                            let board = fake.board();
+                            (board.bites, board.on_air.len())
+                        };
+                        let refused = sink.refusal().is_some();
+                        if sink.start().is_ok() {
+                            let _ = sink.write(&iq);
+                        }
+                        let _ = sink.stop();
+                        let sent = fake.board().on_air.len() > before.1;
+                        assert!(!(refused && sent), "{}", what(&fake));
+                        if sink.refusal().is_some() {
+                            sink.check();
+                        }
+                        let proven = fake.board().bites > before.0;
+                        let allowed = refused || proven || sink.refusal().is_some();
+                        assert!(allowed, "{}", what(&fake));
+                    }
+                    let board = fake.board();
+                    // A last write that lies is not noticed, nor is one that sets
+                    // a little less attenuation just before the oscillator goes off.
+                    let lied = matches!(fault, Fault::Gone | Fault::Altered);
+                    let fine = board.is_off() && board.mistakes.is_empty();
+                    assert!(fine || lied, "{fault:?} at {step}: {:?}", board.mistakes);
+                    (step, steps) = (step + 1, board.log.len() - start);
+                }
+                assert!(step > 60);
+            }
+        }
+    }
+
     #[test]
     fn a_start_without_the_device_says_what_to_try() {
         let text = "callsign = \"W1AW\"\n[transmit]\nenabled = true";
@@ -170,21 +310,25 @@ mod tests {
 
     #[test]
     fn a_missing_device_is_an_error_with_a_reason() {
+        let settings = TxSettings {
+            channel_hz: 441_150_000,
+            ppm: 0.0,
+            gain_db: -89.75,
+        };
+        let pluto = Pluto::new(Fake::new(1)).unwrap();
         let mut sink = PlutoSink {
             connect: Arc::new(|| Pluto::connect("nonsense:")),
-            settings: TxSettings {
-                channel_hz: 441_150_000,
-                ppm: 0.0,
-                gain_db: -89.75,
-                silent: true,
-            },
+            settings,
+            proof: Ok(pluto.check_watchdog(&settings).unwrap()),
             running: None,
         };
-        for _ in 0..2 {
-            assert!(sink.start().is_err());
-            assert!(sink.write(&[Complex32::default()]).is_err());
-            assert!(sink.stop().unwrap_err().to_string().contains("nonsense:"));
-            assert!(sink.stop().is_ok());
-        }
+        assert!(sink.start().is_err());
+        assert!(sink.write(&[Complex32::default()]).is_err());
+        assert!(sink.stop().unwrap_err().to_string().contains("nonsense:"));
+        assert!(sink.stop().is_ok());
+        // There is no proof any more, and none to be had.
+        sink.check();
+        assert!(sink.refusal().unwrap().contains("nonsense:"));
+        assert!(sink.start().unwrap_err().to_string().contains("nonsense:"));
     }
 }

@@ -175,6 +175,28 @@ fn a_transmission_right_after_a_stop_gets_the_full_time_to_start() {
     assert!((70..100).contains(&fake.starve()));
 }
 
+/// The hotspot does that after each transmission. A line in the log for each would
+/// hide the ones that matter.
+#[test]
+fn a_proof_leaves_no_line_in_the_log() {
+    let mut fake = Fake::new("proof");
+    fake.starve();
+    let lines = |fake: &Fake| fake.log().lines().count();
+    assert_eq!(lines(&fake), 1);
+    // One transmitter is left with power, then none.
+    for (left, more) in [(Some(0), 1), (Some(1), 1), (None, 0)] {
+        let before = lines(&fake);
+        for n in 0..2 {
+            let db = if left == Some(n) { "-30" } else { "-89.75" };
+            let gain = format!("{PHY}/out_voltage{n}_hardwaregain");
+            put(&fake.root, &gain, &format!("{db}0000 dB\n"));
+        }
+        put(&fake.root, &format!("{PHY}/{POWERDOWN}"), "0\n");
+        assert!((50..100).contains(&fake.starve()));
+        assert_eq!(lines(&fake), before + more, "{left:?}");
+    }
+}
+
 /// The hotspot stops after 180 s, and is not to be cut short.
 #[test]
 fn stops_a_transmission_that_is_too_long() {

@@ -22,12 +22,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         channel_hz: 441_150_000,
         ppm: 0.0,
         gain_db: -89.75,
-        silent: true,
     };
     let start = Instant::now();
     let pluto = Pluto::connect(uri)?;
     let connected = start.elapsed();
-    let mut transmission = pluto.transmit(&settings)?;
+    let mut transmission = pluto.dry_run(&settings)?;
     println!(
         "connected in {connected:?}, ready after {:?}",
         start.elapsed()
@@ -48,7 +47,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         due += Duration::from_millis(40);
     }
     let sent = Instant::now();
-    let gaps = transmission.finish()?;
+    let (gaps, _) = transmission.finish()?;
     println!(
         "sent {seconds} s in {:?}, slowest frame {slowest:?}, finished {:?} later, gaps: {gaps}",
         sent - start,

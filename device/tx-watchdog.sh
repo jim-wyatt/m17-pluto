@@ -7,6 +7,10 @@
 #   - it has been on for longer than the hotspot's limit of 180 s.
 # It also catches the oscillator being on after every boot.
 #
+# After each transmission the hotspot sets the largest attenuation and leaves the
+# oscillator to this script, to see that it still works. That is not worth a line
+# in the log, so a line there means that something else was the matter.
+#
 # Programs that repeat one buffer for ever make no progress that is visible here,
 # so their transmissions are cut as well.
 #
@@ -28,10 +32,15 @@ power=$phy/out_altvoltage1_TX_LO_powerdown
 
 off() {
     echo 1 >"$power"
+    quiet=1
     for gain in "$phy"/out_voltage[01]_hardwaregain; do
-        [ -e "$gain" ] && echo -89.75 >"$gain"
+        [ -e "$gain" ] || continue
+        db=
+        read -r db <"$gain"
+        case $db in -89.75*) ;; *) quiet= ;; esac
+        echo -89.75 >"$gain"
     done
-    logger -t tx-watchdog "transmitter switched off: $1" 2>/dev/null
+    [ -n "$quiet" ] || logger -t tx-watchdog "transmitter switched off: $1" 2>/dev/null
     on= # whatever is on the next time is a new transmission
 }
 

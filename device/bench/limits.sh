@@ -44,7 +44,8 @@ phy='for n in /sys/bus/iio/devices/*/name; do
     done
     lo=$phy/out_altvoltage1_TX_LO_powerdown'
 # Ends the hotspot, and then switches off whatever it says. The installed one
-# starts again, to receive only.
+# starts again, to receive only. Two of these can run at once: only the one that
+# removes the file starts it.
 # shellcheck disable=SC2016
 off="$phy"'
     read -r pid </tmp/bench/pid && kill "$pid" 2>/dev/null
@@ -54,7 +55,7 @@ off="$phy"'
     for gain in "$phy"/out_voltage[01]_hardwaregain; do
         [ -e "$gain" ] && echo -89.75 >"$gain"
     done
-    [ -e /tmp/bench/installed ] && sh /mnt/jffs2/hotspot.sh start
+    rm /tmp/bench/installed 2>/dev/null && sh /mnt/jffs2/hotspot.sh start
     rm -rf /tmp/bench
     read -r down <"$lo" && [ "$down" = 1 ]'
 
@@ -199,6 +200,8 @@ awk -v heard="$(grep -c ' -> ' "$work/heard")" '
         check(after["killed"] > 0 && after["killed"] < 3,
             "hotspot killed: off after " after["killed"] " s, at most 3")
         cut = longest["limit"]
-        check(cut > 179 && cut < 182, "196 s transmission: cut off after " cut " s, at 180")
+        # The signal ends at 180 s. The oscillator stays on for up to 2 s more, until
+        # the watchdog has shown that it works.
+        check(cut > 179 && cut < 183, "196 s transmission: off after " cut " s, at most 183")
         exit bad > 0
     }' "$work/times"

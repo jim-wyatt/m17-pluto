@@ -146,8 +146,25 @@ also not to receive: the log says `not started: ...` with the reason.
 
 ### `error: TX: the transmit watchdog is not running on the board, see device/README.md...`
 
-Install the [watchdog](../device/README.md#transmit-watchdog), and check the
-Pluto's log with `grep tx-watchdog /var/log/messages`.
+Install the [watchdog](../device/README.md#transmit-watchdog). On the Pluto,
+`ps | grep tx-watchdog` shows whether it runs.
+
+### `TX: transmitting is refused until the watchdog on the Pluto passes a check, ...`
+
+After every transmission the hotspot lets the watchdog switch the transmitter off,
+to see that it still works. This time it did not, or the radio failed, and the end
+of the line says which. The transmitter is off, and nothing is transmitted until the
+watchdog passes. The status page shows `Transmitting refused`. Receiving goes on.
+
+- `the transmit watchdog is not running on the board`: it has ended. Run
+  `device/install-watchdog.sh`, which also makes the Pluto start it again whenever it
+  ends. That restarts the Pluto.
+- Anything else is about the radio: see [The radio](#the-radio).
+
+The hotspot checks again every 5 minutes while nobody is heard, and when the radio
+is back after it was away. Then the log says `TX: the watchdog on the Pluto works
+again, transmitting is possible`. If you restart the hotspot before that, it does not
+start with `--transmit`.
 
 ### `TX: ... stays off: encrypted` or `stays off: not a plain voice stream`
 
@@ -170,6 +187,16 @@ the next one is tried again.
 ### `TX: samples came too late, leaving gaps...`
 
 The computer or the USB link did not keep up with the transmission.
+
+## The program ends by itself
+
+### `hotspot: ..., so the program ends here`
+
+A part of the hotspot that works with the radio has hung: a transmission did not
+come to an end within 220 s, or the radio's thread sent no sign of life for 30 s.
+Only a new start helps. On a Pluto the hotspot is started again after 10 s. On a PC,
+start it again yourself. If it happens more than once, report it in an issue with
+the log.
 
 ## On the Pluto
 

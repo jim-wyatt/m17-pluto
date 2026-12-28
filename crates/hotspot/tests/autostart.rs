@@ -109,6 +109,99 @@ fn does_not_start_with_a_bad_configuration() {
     assert!(board.starts().is_empty());
 }
 
+/// Runs device/install-watchdog.sh with `store` in place of the Pluto's.
+fn install_watchdog(root: &Path) -> bool {
+    const SSH: &str = "#!/bin/sh
+PATH=\"$ROOT/bin:$PATH\" exec sh -c \"$(printf %s \"$2\" | sed \"s#/mnt/jffs2#$ROOT/store#g\")\"
+";
+    fs::create_dir_all(root.join("bin")).unwrap();
+    fs::write(root.join("bin/ssh"), SSH).unwrap();
+    fs::write(
+        root.join("bin/reboot"),
+        "#!/bin/sh\necho >>\"$ROOT/reboots\"\n",
+    )
+    .unwrap();
+    let ok = Command::new("chmod")
+        .args(["-R".as_ref(), "+x".as_ref(), root.join("bin").as_os_str()])
+        .status();
+    assert!(ok.unwrap().success());
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../device/install-watchdog.sh"
+    );
+    let mut command = Command::new("sh");
+    command.arg(script).env("ROOT", root);
+    let status = command.env("SSH", root.join("bin/ssh")).status();
+    status.unwrap().success()
+}
+
+#[test]
+fn installing_the_watchdog_leaves_the_rest_of_the_startup_alone() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("install-watchdog");
+    let store = root.join("store");
+    let script = format!("{}/tx-watchdog.sh", store.display());
+    let old = format!("{script} </dev/null >/dev/null 2>&1 &\n");
+    let new = format!("while :; do {script}; sleep 1; done </dev/null >/dev/null 2>&1 &\n");
+    let first = "echo 'a \\ b' >  /tmp/c # not tx-watchdog.sh\n";
+    let last = "sh /mnt/jffs2/hotspot.sh start --transmit";
+    for (before, after) in [
+        (None, new.clone()),
+        (Some(old.clone()), new.clone()),
+        (
+            Some(format!("{first}{old}{last}\n")),
+            format!("{first}{new}{last}\n"),
+        ),
+        (
+            Some(format!("{first}{last}")),
+            format!("{first}{last}\n{new}"),
+        ),
+        // Somebody's own way to start it.
+        (
+            Some(format!("sh {script} &\n")),
+            format!("sh {script} &\n{new}"),
+        ),
+    ] {
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&store).unwrap();
+        let autorun = store.join("autorun.sh");
+        if let Some(before) = &before {
+            fs::write(&autorun, before).unwrap();
+        }
+        for reboots in 1..=2 {
+            assert!(install_watchdog(&root));
+            assert_eq!(fs::read_to_string(&autorun).unwrap(), after);
+            let count = fs::read_to_string(root.join("reboots")).unwrap();
+            assert_eq!(count.lines().count(), reboots);
+        }
+        let installed = fs::read(&script).unwrap();
+        let original = concat!(env!("CARGO_MANIFEST_DIR"), "/../../device/tx-watchdog.sh");
+        assert_eq!(installed, fs::read(original).unwrap());
+        assert_eq!(fs::read_dir(&store).unwrap().count(), 2);
+    }
+
+    // It comes back after it has ended. The second time, it ends the loop.
+    let starts = root.join("starts");
+    let text = format!(
+        "#!/bin/sh\necho >>{0}\n[ $(wc -l <{0}) = 1 ] || kill $PPID\n",
+        starts.display()
+    );
+    fs::write(&script, text).unwrap();
+    let autorun = store.join("autorun.sh");
+    fs::write(&autorun, &new).unwrap();
+    let ran = Command::new("sh").arg(&autorun).status();
+    assert!(ran.unwrap().success());
+    let began = Instant::now();
+    while fs::read_to_string(&starts)
+        .unwrap_or_default()
+        .lines()
+        .count()
+        < 2
+    {
+        assert!(began.elapsed() < Duration::from_secs(10), "not restarted");
+        sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn installing_says_how_to_build_what_is_missing() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("install");
