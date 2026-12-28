@@ -32,6 +32,10 @@ not been tried with a real handheld, and has transmitted only through a cable.
   does not, nothing is transmitted until it does, and the log and the status page
   say so. This leaves about 1.4 s between two transmissions. The watchdog leaves a
   mark, so that no other program passes for it. It has to be as new as the hotspot.
+- The receiver, the transmitter and the coding are tested with the M17 Project's
+  [test vectors](docs/conformance.md).
+- When the hotspot starts to hear a transmission in the middle, it knows who is talking
+  after six frames (0.24 s). It took up to eleven.
 - When the USB link is lost during a transmission, the Pluto switches its transmitter
   off by itself, and can transmit again about half a minute later.
 - `device/install-watchdog.sh` installs and updates the watchdog. The Pluto starts it

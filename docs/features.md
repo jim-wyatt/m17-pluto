@@ -22,7 +22,7 @@ with a real radio.
 | Preamble, LSF and stream sync bursts, end-of-transmission marker | Sent and received | Done |
 | Packet sync burst | Not recognised | 16 |
 | BERT preamble and sync burst | Not recognised | 16 |
-| Randomizer, interleaver, puncturing, convolutional code, Golay, CRC | libm17's, sent and received | Done. Independent vectors: 7 |
+| Randomizer, interleaver, puncturing, convolutional code, Golay, CRC | libm17's, sent and received | Done. Agrees with [independent vectors](conformance.md) |
 | Fixed polarity | A signal of inverted polarity is rejected | Done |
 | Tolerances (carrier 1 kHz, symbol rate 100 ppm, deviation 5 %) | The receiver is tested with carrier and clock errors in simulation. Our transmitter is not measured | 9 |
 | Carrier sense before transmitting (CSMA) | Reflector traffic waits up to 2 s for a quiet channel. Not the specification's random method | 16, for packets |
@@ -32,11 +32,11 @@ with a real radio.
 | Feature | Today | Stage |
 |---|---|---|
 | Link setup frame (LSF) | Sent and received | Done |
-| Link setup in every six frames (LICH), late entry | Received and rebuilt; sent | Done |
-| Callsign encoding | libm17's | Done. Independent vectors: 7 |
+| Link setup in every six frames (LICH), late entry | Received, and rebuilt from any six frames in a row; sent | Done |
+| Callsign encoding | libm17's | Done. Agrees with [independent vectors](conformance.md) |
 | Source is the transmitting station | The hotspot transmits under its own callsign | Done. Identification rule: 13 |
 | Broadcast destination (`@ALL`) | Received; used for everything from the reflector | Done |
-| Hash addresses (`#...`) | Decoded by libm17, not tested here | 15: tested, and refused as a source |
+| Hash addresses (`#...`) | Encoded and decoded as the vectors say | 15: refused as a source |
 | `ECHO` destination | The hotspot records the transmission and sends it back | Done. With a radio: 11 |
 | Channel access number (CAN) | Set on what is transmitted. Not checked on receive: every number is received | 15: shown, and an optional filter |
 | Reserved TYPE bits and values | Bits are ignored. A stream of a reserved kind is not relayed | Done |

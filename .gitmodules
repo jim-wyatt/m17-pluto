@@ -10,3 +10,7 @@
 [submodule "crates/iio/libiio"]
 	path = crates/iio/libiio
 	url = https://github.com/analogdevicesinc/libiio
+[submodule "crates/m17-radio/tests/data/m17-conformance"]
+	path = crates/m17-radio/tests/data/m17-conformance
+	url = https://github.com/M17-Project/m17-conformance
+	shallow = true

@@ -60,6 +60,7 @@ libiio is 1.0.0 (22 Sep 2026), the latest, from ADI's own package, as Ubuntu has
 | rustup | 1.29.4 | 1.29.4 |
 | ctrlc | 3.5.4 | 3.5.4 |
 | serde | 1.0.230 | 1.0.230 |
+| serde_json (tests) | 1.0.157 | 1.0.157 |
 | toml | 1.2.3 | 1.2.3 |
 | cmake crate | 0.1.58 | 0.1.58 |
 | cargo-zigbuild (ARM builds) | 0.25.1 | 0.25.1 |
@@ -120,13 +121,14 @@ To check the workflows and scripts on the PC, from their makers' releases:
 
 ## Source code we include
 
-libm17 and the radio firmware have no numbered releases for what we use, so they
-are pinned to a commit.
+libm17, the test vectors and the radio firmware have no numbered releases for what we
+use, so they are pinned to a commit.
 
 | Component | In use | Latest |
 |---|---|---|
 | libiio, for the boards | v1.0.0 | v1.0.0 |
 | libm17 | `c749bb4` (9 Dec 2026) | same |
+| M17 test vectors | `f11283b` (9 Dec 2026) | same |
 | OpenRTX for the RT-950 Pro, branch `rt950pro-next` | `79a0d53b` (24 Nov 2026) | same |
 
 The radio firmware brings its own tools. The fork chooses Zephyr, and the SDK has
@@ -146,6 +148,7 @@ rustup check
 cargo update --dry-run --verbose
 git submodule status
 git ls-remote https://github.com/M17-Project/libm17 HEAD
+git ls-remote https://github.com/M17-Project/m17-conformance HEAD
 git ls-remote https://github.com/sp5wwp/OpenRTX rt950pro-next
 ssh root@192.168.2.1 cat /opt/VERSIONS
 wsl.exe --version
