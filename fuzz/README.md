@@ -22,8 +22,8 @@ cargo install --locked cargo-fuzz
 fuzz/run.sh 60      # seconds; the first run also has to build
 ```
 
-GitHub does this for a minute when a pull request changes the code, and for 15
-minutes every week. It starts from nothing each time, and keeps the logs and what
+GitHub does this for a minute for every pull request, and for 15 minutes every
+week. It starts from nothing each time, and keeps the logs and what
 it found with the failed run.
 
 What it learned stays in `corpus`, so each run continues from the last. When it

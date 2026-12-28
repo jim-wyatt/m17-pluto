@@ -32,8 +32,9 @@ git config core.hooksPath .githooks
 
 The hook runs `lint`, `test` and, if `cargo-zigbuild` is installed, `cross` of
 [ci/check.sh](ci/check.sh). GitHub runs the same for every pull request, and also
-`deny`, which checks the crates for known holes and licences, the fuzzers for a
-minute each, and CodeQL, a security scanner.
+`deny`, which checks the crates for known holes and licences, `site`, which builds
+the website and checks its links, the fuzzers for a minute each, and CodeQL, a
+security scanner.
 
 ## Tools for working on it
 
@@ -71,7 +72,8 @@ python3 -m http.server -b 127.0.0.1 -d target/site
   `<!-- site:NAME -->` and `<!-- /site:NAME -->`. Change the text there. Only
   paragraphs, flat lists, bold, code and links can be shown.
 - `<!-- diagram: NAME -->` puts `site/diagrams/NAME.svg` into the page. Drawings
-  take their colours from the `d-` classes in `style.css`.
+  take their colours from the `d-` classes in `style.css`. `eye.svg` is made by
+  `cargo run --release -p m17-phy --example eye`.
 - `{{repo}}/PATH#ANCHOR` links to a file on GitHub, and the build checks that the
   file and heading exist.
 - No scripts, no style attributes, and nothing loaded from another host.
@@ -98,6 +100,9 @@ ci/check.sh test
 ## Rules for changes
 
 - New behaviour needs tests.
+- The documentation changes in the same pull request as what it describes: the
+  README, `docs/`, the [website](#the-website), `CHANGELOG.md` for what users
+  notice, and `VERSIONS.md` for tools and actions.
 - Every bug seen on the air gets an IQ recording and a regression test.
 - A loopback test alone proves nothing: an encoder and a decoder can share the
   same mistake. Check against libm17, the M17 specification or a recording made
