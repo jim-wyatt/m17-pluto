@@ -4,7 +4,7 @@
 <p class="lead">Bug reports, ideas and pull requests are welcome. One maintainer decides what goes in, and reviews may be slow.</p>
 
 <h2 id="measure">Measure something</h2>
-<p>These have not been done, and need hardware more than code:</p>
+<p>These have not been done, and need hardware more than code. The <a href="roadmap.html">roadmap</a> says in what order they matter:</p>
 <ul>
 <li>receive a real M17 handheld, and say which radio and firmware;</li>
 <li>receive the transmitter with a radio that is not ours: so far only the receiver of OpenRTX has decoded it, in software;</li>
@@ -18,7 +18,7 @@
 <p><code>cargo test</code> needs no radio. Start with <a href="{{repo}}/CONTRIBUTING.md#build-and-test">build and test</a>, then <a href="{{repo}}/CONTRIBUTING.md#pull-requests">send a pull request</a>. The <a href="{{repo}}/fuzz/README.md">fuzzers</a> feed hostile input to everything that reads from the network or the air.</p>
 
 <h2 id="fpga">FPGA</h2>
-<p><span class="state planned">◇ Planned</span> No FPGA work has started, and the software hotspot must work fully first. What can usefully be done now is the groundwork: measuring what each processing block costs on the board, and writing fixed-point Rust models of the blocks that may move. See the <a href="fpga.html">FPGA roadmap</a>.</p>
+<p><span class="state planned">◇ Planned</span> No FPGA work has started, and the software hotspot must work fully first. What can usefully be done now is the groundwork: measuring what each processing block costs on the board, and writing fixed-point Rust models of the blocks that may move. See the <a href="fpga.html">FPGA plan</a>.</p>
 
 <h2 id="rules">Rules that matter</h2>
 <ul>

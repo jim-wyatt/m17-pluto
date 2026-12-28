@@ -16,6 +16,8 @@ The status page, shown with made-up example data.
 The website, with how it works and the plan for the FPGA:
 <https://jim-wyatt.github.io/m17-pluto/>
 
+What comes next, and in what order: the [roadmap](ROADMAP.md).
+
 <!-- site:experimental -->
 **It is experimental and has no release yet. It has not yet received a real
 handheld, and has transmitted only through a cable.**
@@ -420,6 +422,9 @@ Limits:
 
 - [docs/configuration.md](docs/configuration.md): every setting and command-line
   option.
+- [ROADMAP.md](ROADMAP.md): what comes next, in order.
+- [docs/features.md](docs/features.md): every feature of M17, and what the hotspot
+  does with it.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, testing and sending a change.
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 - [firmware/rt950pro](firmware/rt950pro/README.md): optional M17 firmware for the
