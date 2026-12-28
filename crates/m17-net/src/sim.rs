@@ -2,7 +2,10 @@
 //! simple clients: linking, keep-alives, one stream per module, and PARROT.
 //! It has no interlinks, packet mode, or black and white lists.
 
-use crate::packet::{LAST_FRAME, StreamPacket, with_address};
+use crate::{
+    client::may_listen,
+    packet::{LAST_FRAME, StreamPacket, with_address},
+};
 use m17_sys::callsign;
 use std::{
     collections::VecDeque,
@@ -81,6 +84,10 @@ impl Reflector {
         let known = self.stations.iter().position(|s| s.from == from);
         match (datagram.get(..4), datagram.len()) {
             (Some(magic @ (b"CONN" | b"LSTN")), 11) => {
+                let address = datagram[4..10].try_into().unwrap_or_default();
+                if magic == b"LSTN" && !may_listen(&address) {
+                    return;
+                }
                 let module = datagram[10];
                 if known.is_some() || !self.modules.contains(&module) {
                     self.send(from, b"NACK");

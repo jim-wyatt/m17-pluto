@@ -20,6 +20,8 @@ pub const STREAM_TIMEOUT: Duration = Duration::from_millis(1600);
 /// After this much silence another stream may take over: the reflector allows
 /// one at a time, so we missed the end of the old one.
 pub const TAKEOVER: Duration = Duration::from_millis(240);
+/// Say so when this many CONNs in a row got no answer.
+pub const UNANSWERED: u32 = 2;
 /// After a refusal, before the one other attempt.
 const NACK_RETRY: Duration = Duration::from_secs(1);
 /// How far a frame number may run ahead of, or lag behind, the newest one.
@@ -41,6 +43,8 @@ pub struct Config {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConfigError {
     Callsign,
+    /// Good enough for a normal link, but not to listen only.
+    ListenCallsign,
     Module,
 }
 
@@ -48,6 +52,10 @@ impl std::fmt::Display for ConfigError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             ConfigError::Callsign => "callsign cannot be encoded",
+            ConfigError::ListenCallsign => {
+                "a listen-only link needs a plain callsign: 3 to 9 letters and digits, \
+                 without spaces or a suffix. Reflectors ignore others"
+            }
             ConfigError::Module => "module must be a letter from A to Z",
         })
     }
@@ -58,6 +66,10 @@ impl std::error::Error for ConfigError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
     Linked,
+    /// Nothing came back for a while. The client keeps trying, and says this
+    /// once until it has been linked again. Reflectors do not answer when they
+    /// dislike a callsign, so that looks the same as no reflector at all.
+    Unanswered,
     /// The link went down. The client keeps trying to restore it.
     Lost(Lost),
     /// The reflector refuses us. The client has given up.
@@ -123,6 +135,19 @@ pub struct Dropped {
     pub overflow: u64,
 }
 
+/// Whether mrefd takes this callsign for a listen-only link. It silently ignores
+/// the others.
+pub fn may_listen(address: &[u8; 6]) -> bool {
+    let callsign = m17_sys::callsign(address);
+    let rest = callsign.strip_prefix(|c: char| c.is_ascii_digit());
+    let rest = rest.unwrap_or(&callsign);
+    rest.starts_with(|c: char| c.is_ascii_uppercase())
+        && (3..=9).contains(&rest.len())
+        && rest
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
 pub struct Client {
     address: [u8; 6],
     module: u8,
@@ -142,8 +167,12 @@ impl Client {
         if !config.module.is_ascii_uppercase() {
             return Err(ConfigError::Module);
         }
+        let address = m17_sys::address(&config.callsign).map_err(|_| ConfigError::Callsign)?;
+        if config.listen_only && !may_listen(&address) {
+            return Err(ConfigError::ListenCallsign);
+        }
         Ok(Client {
-            address: m17_sys::address(&config.callsign).map_err(|_| ConfigError::Callsign)?,
+            address,
             module: config.module as u8,
             listen_only: config.listen_only,
             state: State::Linking {
@@ -205,6 +234,9 @@ impl Client {
                 gap,
                 refused,
             } if now >= next_conn => {
+                if self.attempts == UNANSWERED {
+                    self.push(Event::Unanswered);
+                }
                 self.send(&packet::conn(&self.address, self.module, self.listen_only));
                 self.attempts = self.attempts.saturating_add(1);
                 self.state = State::Linking {
@@ -244,6 +276,7 @@ impl Client {
             // when its ACKN got lost. Leave and ask again, once.
             (FromReflector::Nack, State::Linking { refused: false, .. }) if self.attempts > 0 => {
                 self.send(&packet::disc(&self.address));
+                self.attempts = 0;
                 self.state = State::Linking {
                     next_conn: now + NACK_RETRY,
                     gap: FIRST_RETRY,

@@ -38,6 +38,12 @@ impl Link {
         &self.client
     }
 
+    /// Whether there is an address to send to: the host name could be looked up
+    /// and the network is there.
+    pub fn has_address(&self) -> bool {
+        self.socket.is_some()
+    }
+
     /// Wait up to `max_wait` for something to happen. Call it all the time: it
     /// also answers the reflector's keep-alives. Looking up the host name can
     /// take longer than `max_wait`, but only while there is no link.

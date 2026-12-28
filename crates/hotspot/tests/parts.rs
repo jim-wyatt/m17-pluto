@@ -318,6 +318,7 @@ fn configuration_is_checked() {
         "callsign = \"W1AW\"\n[radio]\nfrequency_mhz = 44.1",
         "callsign = \"W1AW\"\n[radio]\nppm = nan",
         "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"a\"",
+        "callsign = \"W1AW L\"\n[reflector]\nhost = \"h\"\nmodule = \"A\"\nlisten_only = true",
         "callsign = \"W1AW\"\n[reflector]\nhost = \"\"\nmodule = \"A\"",
         "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"A\"\nbuffer_ms = 5000",
         "callsign = \"W1AW\"\n[reflector]\nhost = \"h\"\nmodule = \"A\"\nrelay_from = [\"?\"]",

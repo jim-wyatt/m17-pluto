@@ -1,6 +1,9 @@
 //! The configuration file.
 
-use m17_net::link::DEFAULT_PORT;
+use m17_net::{
+    client::{ConfigError, may_listen},
+    link::DEFAULT_PORT,
+};
 use m17_radio::pluto::{Gain, TX_MAX_GAIN_DB};
 use serde::Deserialize;
 use std::time::Duration;
@@ -148,6 +151,10 @@ impl Config {
             }
             if !reflector.module.is_ascii_uppercase() {
                 return Err("reflector.module must be a letter from A to Z".into());
+            }
+            let address = m17_sys::address(&self.callsign);
+            if reflector.listen_only && !address.is_ok_and(|a| may_listen(&a)) {
+                return Err(format!("callsign: {}", ConfigError::ListenCallsign));
             }
             if reflector.host.is_empty() {
                 return Err("reflector.host is empty".into());

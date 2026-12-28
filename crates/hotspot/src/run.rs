@@ -87,6 +87,17 @@ pub fn run(
         let now = Instant::now();
         match event {
             Some(client::Event::Linked) => log(format!("reflector: linked to {target}")),
+            Some(client::Event::Unanswered) => {
+                let why = if link.as_ref().is_some_and(Link::has_address) {
+                    "check the host and port, that UDP gets out of your network, and that \
+                     your callsign is written plainly: reflectors ignore ones they dislike"
+                } else {
+                    "it cannot be looked up or reached: check the host name and your network"
+                };
+                log(format!(
+                    "reflector: no answer from {target}, still trying; {why}"
+                ));
+            }
             Some(client::Event::Lost(why)) => {
                 log(format!("reflector: link lost ({why:?}), trying again"));
             }

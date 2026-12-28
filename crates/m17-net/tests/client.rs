@@ -168,6 +168,25 @@ fn retries_with_growing_gaps() {
 }
 
 #[test]
+fn silence_is_reported_once_per_outage() {
+    let start = Instant::now();
+    let mut c = client(start);
+    let mut seen = Vec::new();
+    let mut run = |c: &mut Client, from: u32, to: u32| {
+        for s in from..to {
+            c.poll(start + s * SECOND);
+            seen.extend(events(c).into_iter().map(|e| (s, e)));
+        }
+        std::mem::take(&mut seen)
+    };
+    assert_eq!(run(&mut c, 0, 200), [(15, Event::Unanswered)]);
+    c.receive(start + 200 * SECOND, ACKN);
+    let lost = (230, Event::Lost(Lost::Timeout));
+    let expected = [(200, Event::Linked), lost, (246, Event::Unanswered)];
+    assert_eq!(run(&mut c, 200, 400), expected);
+}
+
+#[test]
 fn a_ping_replaces_a_lost_ackn() {
     let now = Instant::now();
     let mut c = client(now);
@@ -341,6 +360,27 @@ fn bad_settings_are_errors() {
             ..config('A')
         };
         assert_eq!(Client::new(&bad, now).err(), Some(ConfigError::Callsign));
+    }
+    // mrefd's rule for listen-only links: ^[0-9]?[A-Z][A-Z0-9]{2,8}$
+    for (callsign, fine) in [
+        ("W1AW", true),
+        ("9A1AA", true),
+        ("SWL12345", true),
+        ("W1AW L", false),
+        ("W1AW-1", false),
+        ("W1AW/P", false),
+        ("W1", false),
+        ("99AB", false),
+    ] {
+        let mut settings = Config {
+            callsign: callsign.into(),
+            ..config('A')
+        };
+        assert!(Client::new(&settings, now).is_ok(), "{callsign}");
+        settings.listen_only = true;
+        let error = Client::new(&settings, now).err();
+        let expected = (!fine).then_some(ConfigError::ListenCallsign);
+        assert_eq!(error, expected, "{callsign}");
     }
 }
 
@@ -561,7 +601,7 @@ fn links_again_after_an_outage_and_a_shutdown() {
     net.run(100 * SECOND);
     assert_eq!(
         events(&mut net.clients[0]),
-        [Event::Linked, Event::Lost(Lost::Timeout)]
+        [Event::Linked, Event::Lost(Lost::Timeout), Event::Unanswered]
     );
     assert_eq!(net.reflector.clients(), 0);
     net.loss_percent = 0;
