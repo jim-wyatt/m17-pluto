@@ -1,11 +1,10 @@
-# Feeds hostile input to the parsers: shortly for a change to the code, longer
-# every week. What it learns is not kept. A crash becomes an ordinary test, see
+# Feeds hostile input to the parsers: shortly for every pull request, longer every
+# week. What it learns is not kept. A crash becomes an ordinary test, see
 # fuzz/README.md.
 name: Fuzz
 
 on:
-  pull_request:
-    paths: ["crates/**", "fuzz/**"]
+  pull_request: # all of them: a required check that does not run blocks the merge
   schedule:
     - cron: "17 5 * * 1"
   workflow_dispatch:
