@@ -113,6 +113,12 @@ The hotspot relays unencrypted voice only.
 
 `listen_only = true` is set.
 
+### `RF: packet, ..., not relayed: no valid type or nothing in it`
+
+The packet arrived undamaged, but does not say what it is as the M17 specification
+wants it, or is empty. Reflectors would not pass it on. The radio that made it is at
+fault.
+
 ### `RF: stopped relaying: longer than 180 s`
 
 A transmission from your radio is cut off at 180 s, so that a transmitter stuck on

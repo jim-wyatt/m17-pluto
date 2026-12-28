@@ -1,9 +1,9 @@
 //! Radio to reflector: which transmissions go out, and as what frames.
 
 use crate::air::SILENCE;
-use m17_net::packet::{LAST_FRAME, StreamPacket, is_signature};
+use m17_net::packet::{LAST_FRAME, PacketDatagram, StreamPacket, is_signature};
 use m17_phy::rx::Event;
-use m17_sys::{Lsf, TYPE_ENCRYPTION, TYPE_META, TYPE_VOICE_STREAM};
+use m17_sys::{Lsf, TYPE_ENCRYPTION, TYPE_META, TYPE_STREAM, TYPE_VOICE_STREAM};
 
 /// 180 s. A transmitter stuck on must not hold the reflector for ever.
 pub const MAX_FRAMES: u32 = 180 * 25;
@@ -16,8 +16,10 @@ const MAX_GAP: usize = 6;
 pub enum Refusal {
     Callsign,
     Encrypted,
-    /// Data without voice.
+    /// A stream of data without voice.
     NotVoice,
+    /// A packet without contents, or with a type that is none.
+    NoType,
     TooLong,
 }
 
@@ -26,8 +28,8 @@ pub enum Action {
     /// A transmission starts. `Err` says why it stays off the reflector.
     Start(Lsf, Result<(), Refusal>),
     Send(StreamPacket),
-    /// A packet from the radio: its type and contents. It is not relayed.
-    Packet(Vec<u8>),
+    /// A packet: its type and contents. `Err` says why it stays off the reflector.
+    Packet(Vec<u8>, Result<PacketDatagram, Refusal>),
     /// Relaying stopped in the middle of a transmission.
     Cut(Refusal),
     End(Totals),
@@ -118,7 +120,15 @@ impl Relay {
                 self.totals.frames += 1;
                 self.totals.lost += u32::from(!synced);
             }
-            Event::Packet(packet) => out.push(Action::Packet(packet.clone())),
+            // Without a link setup it is our own, or nobody's.
+            Event::Packet(packet) => {
+                if let Some(lsf) = self.lsf.filter(is_packet) {
+                    let datagram = self.verdict(&lsf).and_then(|()| {
+                        PacketDatagram::new(lsf, packet.clone()).ok_or(Refusal::NoType)
+                    });
+                    out.push(Action::Packet(packet.clone(), datagram));
+                }
+            }
             Event::End { timed_out } => {
                 self.close(out);
                 if self.totals.frames > 0 || self.lsf.is_some() {
@@ -153,7 +163,7 @@ impl Relay {
         }
         self.close(out);
         let verdict = self.verdict(&lsf);
-        self.relaying = verdict.is_ok() && self.totals.frames < MAX_FRAMES;
+        self.relaying = verdict.is_ok() && !is_packet(&lsf) && self.totals.frames < MAX_FRAMES;
         self.lsf = Some(lsf);
         // Reflectors refuse 0.
         self.stream_id = self.stream_id.wrapping_add(1).max(1);
@@ -179,7 +189,7 @@ impl Relay {
         let kind = lsf.type_field();
         // Voice with data will do. The spec does not allow the reserved bits 12-15
         // to be a reason to discard it.
-        if kind & TYPE_VOICE_STREAM != TYPE_VOICE_STREAM {
+        if !is_packet(lsf) && kind & TYPE_VOICE_STREAM != TYPE_VOICE_STREAM {
             Err(Refusal::NotVoice)
         } else if kind & TYPE_ENCRYPTION != 0 {
             Err(Refusal::Encrypted)
@@ -189,6 +199,10 @@ impl Relay {
             Ok(())
         }
     }
+}
+
+pub fn is_packet(lsf: &Lsf) -> bool {
+    lsf.type_field() & TYPE_STREAM == 0
 }
 
 /// Holds a transmission to be echoed.

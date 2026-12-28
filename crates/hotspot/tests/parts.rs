@@ -5,7 +5,7 @@ use hotspot::{
     playout::{FRAME_PERIOD, Playout, Step},
     relay::{Action, MAX_FRAMES, Recorder, Refusal, Relay, Totals},
 };
-use m17_net::packet::{LAST_FRAME, StreamPacket};
+use m17_net::packet::{LAST_FRAME, PacketDatagram, StreamPacket};
 use m17_phy::rx::{Event, Signal};
 use m17_sys::{Lsf, StreamFrame, TYPE_VOICE_STREAM};
 use std::time::{Duration, Instant};
@@ -86,14 +86,58 @@ fn relays_only_listed_callsigns_with_plain_voice() {
         let kind = TYPE_VOICE_STREAM | encryption << 3;
         assert_eq!(verdict("W1AW", kind), Err(Refusal::Encrypted));
     }
-    for kind in [0x0000, 0x0001, 0x0003, 0x0004] {
+    for kind in [0x0001, 0x0003] {
         assert_eq!(verdict("W1AW", kind), Err(Refusal::NotVoice), "{kind:04x}");
     }
 }
 
-/// Whoever sent it. It is logged, and nothing goes to the reflector.
 #[test]
-fn a_packet_is_not_relayed() {
+fn relays_only_listed_callsigns_with_plain_packets() {
+    let text = b"\x05Hi\0";
+    let verdict = |src: &str, kind, packet: &[u8]| {
+        let lsf = lsf(src, kind);
+        let out = relay(&[Event::Lsf(lsf), Event::Packet(packet.to_vec())]);
+        let [Action::Start(_, start), Action::Packet(heard, datagram)] = &out[..] else {
+            panic!("{out:?}")
+        };
+        assert_eq!(heard, packet);
+        if let Ok(d) = datagram {
+            // Unchanged.
+            assert_eq!((d.lsf(), d.packet()), (&lsf, packet));
+        }
+        let datagram = datagram.as_ref().map(|_| ()).map_err(|why| *why);
+        if datagram != Err(Refusal::NoType) {
+            assert_eq!(*start, datagram);
+        }
+        datagram
+    };
+    for ok in ["W1AW", "W1AW    H", "W1AW-7"] {
+        assert_eq!(verdict(ok, 0, text), Ok(()));
+    }
+    // CAN 5, reserved bits, and another type.
+    assert_eq!(verdict("W1AW", 5 << 7, text), Ok(()));
+    assert_eq!(verdict("W1AW", 0xF006, text), Ok(()));
+    assert_eq!(verdict("W1AW", 0, b"\xF0\x92\x8D\x85\x01"), Ok(()));
+    assert_eq!(verdict("N0CALL", 0, text), Err(Refusal::Callsign));
+    for encryption in 1..4 {
+        let kind = encryption << 3;
+        assert_eq!(verdict("W1AW", kind, text), Err(Refusal::Encrypted));
+    }
+    for bad in [&b"\x05"[..], b"\xFFHi", b""] {
+        assert_eq!(verdict("W1AW", 0, bad), Err(Refusal::NoType));
+    }
+    // One of our own comes without its link setup, and none belongs in a stream.
+    let packet = Event::Packet(text.to_vec());
+    assert_eq!(relay(std::slice::from_ref(&packet)), []);
+    let stream = Event::Lsf(lsf("W1AW", TYPE_VOICE_STREAM));
+    assert_eq!(relay(&[stream, packet]).len(), 1);
+    // Nor do voice frames after the link setup of a packet.
+    let out = relay(&[Event::Lsf(lsf("W1AW", 0)), heard(0, true), heard(1, false)]);
+    assert_eq!(out.len(), 1);
+}
+
+#[test]
+fn a_packet_goes_to_the_reflector_whole() {
     let signal = Signal {
         offset_hz: 0.0,
         deviation_hz: 2400.0,
@@ -127,8 +171,11 @@ fn a_packet_is_not_relayed() {
     assert_eq!(
         out[..3],
         [
-            Action::Start(from, Err(Refusal::NotVoice)),
-            Action::Packet(b"\x05Hi\0".to_vec()),
+            Action::Start(from, Ok(())),
+            Action::Packet(
+                b"\x05Hi\0".to_vec(),
+                Ok(PacketDatagram::new(from, b"\x05Hi\0".to_vec()).unwrap())
+            ),
             Action::End(totals),
         ]
     );

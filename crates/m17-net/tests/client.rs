@@ -3,10 +3,10 @@ use m17_net::{
         Client, Config, ConfigError, Event, FIRST_REFUSED, FIRST_RETRY, LINK_TIMEOUT, Lost,
         MAX_REFUSED, STREAM_TIMEOUT, SendError, TAKEOVER,
     },
-    packet::{self, FromReflector, LAST_FRAME, StreamPacket},
+    packet::{self, FromReflector, LAST_FRAME, PacketDatagram, StreamPacket},
     sim::Reflector,
 };
-use m17_sys::{Lsf, TYPE_VOICE_STREAM};
+use m17_sys::{Lsf, TYPE_ENCRYPTION, TYPE_VOICE_STREAM, packet::text_message};
 use std::{
     collections::HashSet,
     net::SocketAddr,
@@ -65,16 +65,45 @@ fn frame(stream_id: u16, frame_number: u16) -> StreamPacket {
     }
 }
 
+fn unhex(hex: &str) -> Vec<u8> {
+    hex.as_bytes()
+        .chunks(2)
+        .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
+        .collect()
+}
+
 fn capture() -> Vec<Vec<u8>> {
     include_str!("data/mrefd_capture.txt")
         .lines()
-        .map(|line| {
-            let hex = line.split(' ').next().unwrap().as_bytes();
-            hex.chunks(2)
-                .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
-                .collect()
-        })
+        .map(|line| unhex(line.split(' ').next().unwrap()))
         .collect()
+}
+
+/// The datagrams with packets that are marked like this in the other capture.
+fn packets(mark: &str) -> Vec<Vec<u8>> {
+    let lines = include_str!("data/mrefd_packets.txt").lines();
+    let found: Vec<_> = lines
+        .filter_map(|line| line.split_once(": ").filter(|(m, _)| *m == mark))
+        .map(|(_, hex)| unhex(hex))
+        .collect();
+    assert!(!found.is_empty(), "{mark}");
+    found
+}
+
+fn packet(to: &str, contents: &[u8]) -> PacketDatagram {
+    PacketDatagram::new(Lsf::new("N0CALL", to, 0).unwrap(), contents.to_vec()).unwrap()
+}
+
+/// The packets that were sent, one after the other.
+fn sent_packets() -> Vec<PacketDatagram> {
+    let long: Vec<u8> = (0..822).map(|i| (i * 7) as u8).collect();
+    vec![
+        packet("W1AW", b"\x05Hello\0"),
+        packet("M17-TST A", "\x0573 \u{e9}\0".as_bytes()),
+        packet("@ALL", &[&[0], &long[..]].concat()),
+        packet("W1AW", b"\xF0\x92\x8D\x85\x01"),
+        packet("#PARROT", b"\x05Back?\0"),
+    ]
 }
 
 /// The 20 frames in the capture, as they should come out.
@@ -114,6 +143,106 @@ fn encodes_frames_like_another_implementation() {
         .map(|f| f.to_bytes().to_vec())
         .collect();
     assert_eq!(ours, theirs);
+}
+
+#[test]
+fn encodes_packets_like_another_implementation() {
+    let ours: Vec<_> = sent_packets()
+        .iter()
+        .map(PacketDatagram::to_bytes)
+        .collect();
+    assert_eq!(ours, packets("sent"));
+}
+
+/// Also in the middle of a stream, which goes on as if nothing had been.
+#[test]
+fn receives_packets_from_a_real_reflector() {
+    let now = Instant::now();
+    let mut c = linked(now);
+    c.receive(now, &frame(1, 0).to_bytes());
+    for d in packets("received").iter().chain(&packets("returned")) {
+        c.receive(now, d);
+    }
+    c.receive(now, &frame(1, 1 | LAST_FRAME).to_bytes());
+    // The reflector changed the second and the last destination.
+    let mut want = sent_packets();
+    want[1] = packet("@ALL", want[1].packet());
+    want[4] = packet("@ALL", want[4].packet());
+    let mut want: Vec<_> = want.into_iter().map(Event::Packet).collect();
+    want.insert(0, Event::Frame(frame(1, 0)));
+    want.push(Event::Frame(frame(1, 1 | LAST_FRAME)));
+    want.push(Event::End {
+        stream_id: 1,
+        timed_out: false,
+    });
+    assert_eq!(events(&mut c), want);
+    assert_eq!(c.dropped(), Default::default());
+
+    // What the parrot says about a damaged one.
+    c.receive(now, &packets("parrot, bad crc")[0]);
+    let Some(Event::Packet(p)) = c.event() else {
+        panic!("no answer")
+    };
+    let text = m17_sys::packet::text(p.packet()).unwrap();
+    assert!(text.contains("The LSF CRC was wrong"), "{text}");
+}
+
+/// The real reflector passed all of the recorded ones on.
+#[test]
+fn bad_packets_are_dropped() {
+    let now = Instant::now();
+    let good = &packets("received")[0];
+    let recorded = [
+        "bad data crc",
+        "bad lsf crc",
+        "encrypted, bad lsf crc",
+        "860 bytes",
+    ];
+    let mut bad: Vec<_> = recorded.iter().flat_map(|mark| packets(mark)).collect();
+    bad.extend((0..good.len()).map(|n| good[..n].to_vec()));
+    // Now with everything else right.
+    let build = |kind, packet: &[u8]| {
+        let lsf = Lsf::new("N0CALL", "@ALL", kind).unwrap();
+        let sum = m17_sys::crc(packet).to_be_bytes();
+        [b"M17P", &lsf.0[..], packet, &sum].concat()
+    };
+    let text = b"\x05Hello\0";
+    bad.extend((1..4).map(|encryption| build(encryption << 3, text)));
+    bad.push(build(TYPE_VOICE_STREAM, text));
+    bad.push(build(0, b""));
+    bad.push(build(0, b"\x05"));
+    bad.push(build(0, b"\xC2\x80"));
+    bad.push(build(0, b"\xFFHello"));
+    bad.push(build(0, b"\xC0\x85Hello"));
+    bad.push(build(0, &[5; 824]));
+    let mut c = linked(now);
+    for d in &bad {
+        c.receive(now, d);
+        assert_eq!(events(&mut c), [], "{d:02x?}");
+    }
+    assert_eq!(c.dropped().invalid, bad.len() as u64);
+    for right in [build(0, text), build(0, b"\x05H"), build(0, &[5; 823])] {
+        c.receive(now, &right);
+        assert_eq!(events(&mut c).len(), 1);
+    }
+    assert_eq!(TYPE_ENCRYPTION, 3 << 3);
+
+    // Nor is there any from a reflector that we are not linked to.
+    let mut c = client(now);
+    c.poll(now);
+    c.receive(now, good);
+    assert_eq!((events(&mut c), c.dropped().invalid), (vec![], 1));
+}
+
+#[test]
+fn a_packet_keeps_the_link() {
+    let now = Instant::now();
+    let mut c = linked(now);
+    c.receive(now + 20 * SECOND, &packets("received")[0]);
+    c.poll(now + 40 * SECOND);
+    assert!(c.is_linked());
+    c.poll(now + 50 * SECOND);
+    assert!(!c.is_linked());
 }
 
 /// The simulator is only worth testing against if it acts like the real one.
@@ -407,11 +536,16 @@ fn sends_only_when_it_may() {
     let now = Instant::now();
     let f = frame(1, 0);
     let mut c = client(now);
-    let send = |c: &mut Client| c.send_frame(1, &f.lsf, 0, &f.payload);
+    let p = packet("@ALL", b"\x05Hi\0");
+    let send = |c: &mut Client| {
+        let result = c.send_frame(1, &f.lsf, 0, &f.payload);
+        assert_eq!(c.send_packet(&p), result);
+        result
+    };
     assert_eq!(send(&mut c), Err(SendError::NotLinked));
     let mut c = linked(now);
     assert_eq!(send(&mut c), Ok(()));
-    assert_eq!(sent(&mut c), [f.to_bytes()]);
+    assert_eq!(sent(&mut c), [f.to_bytes().to_vec(), p.to_bytes()]);
     c.close(now);
     assert_eq!(send(&mut c), Err(SendError::NotLinked));
     let quiet = Config {
@@ -486,6 +620,7 @@ fn hostile_datagrams_do_no_harm() {
     let mut rng = Rng(1);
     let seeds: Vec<Vec<u8>> = capture()
         .into_iter()
+        .chain(packets("received"))
         .chain([from_reflector(b"DISC"), from_reflector(b"PONG"), vec![]])
         .collect();
     for _ in 0..300_000 {
@@ -613,9 +748,15 @@ impl Network {
 
 #[test]
 fn parrot_returns_every_frame() {
+    for name in ["PARROT", "#PARROT"] {
+        returns_every_frame(name);
+    }
+}
+
+fn returns_every_frame(name: &str) {
     let mut net = Network::new(2);
     net.run(SECOND);
-    net.talk(0, "PARROT", 9, 50);
+    net.talk(0, name, 9, 50);
     net.run(3 * SECOND);
     let got = events(&mut net.clients[0]);
     assert_eq!(got.len(), 52);
@@ -638,6 +779,82 @@ fn parrot_returns_every_frame() {
         }
     ));
     assert_eq!(events(&mut net.clients[1]), [Event::Linked]);
+}
+
+#[test]
+fn the_simulator_treats_packets_like_the_real_reflector() {
+    let now = Instant::now();
+    let mut r = Reflector::new("M17-TST", "ABC", now).unwrap();
+    let modules = [
+        (1, b'A', false),
+        (2, b'A', false),
+        (3, b'B', false),
+        (4, b'A', true),
+    ];
+    for (n, module, listen_only) in modules {
+        let address = m17_sys::address(["", "N0CALL", "W1AW", "K1ABC", "W1AW"][n]).unwrap();
+        r.receive(
+            now,
+            station(n as u16),
+            &packet::conn(&address, module, listen_only),
+        );
+    }
+    while r.transmit().is_some() {}
+    let mut get = |from, datagram: &[u8]| -> Vec<_> {
+        r.receive(now, station(from), datagram);
+        r.poll(now);
+        let mut got: Vec<_> = std::iter::from_fn(|| r.transmit()).collect();
+        assert!(got.is_empty() || r.clients() == 4);
+        got.sort();
+        got
+    };
+    let (sent, received) = (packets("sent"), packets("received"));
+    for (from, to) in sent[..4].iter().zip(&received) {
+        assert_eq!(
+            get(1, from),
+            [(station(2), to.clone()), (station(4), to.clone())]
+        );
+        assert_eq!(get(4, from), [], "from one that only listens");
+        assert_eq!(get(9, from), [], "from a stranger");
+    }
+    for mark in [
+        "bad data crc",
+        "bad lsf crc",
+        "encrypted, bad lsf crc",
+        "860 bytes",
+    ] {
+        let bad = &packets(mark)[0];
+        assert_eq!(get(1, bad).len(), 2, "{mark}");
+    }
+    let hello = &sent[0];
+    let short = [&hello[..35], &hello[41..]].concat();
+    let mut stream = hello.clone();
+    stream[17] |= 1;
+    assert_eq!((get(1, &short), get(1, &stream)), (vec![], vec![]));
+    // The parrot takes its time.
+    assert_eq!(get(1, &sent[4]), []);
+    r.poll(now + 99 * MS);
+    assert_eq!(r.transmit(), None);
+    r.poll(now + 100 * MS);
+    let returned = packets("returned")[0].clone();
+    assert_eq!(r.transmit(), Some((station(1), returned)));
+    assert_eq!(r.transmit(), None);
+}
+
+/// mrefd means to call only `#PARROT` that in future.
+#[test]
+fn both_parrots_return_packets() {
+    let mut net = Network::new(2);
+    net.run(SECOND);
+    net.clients.iter_mut().for_each(|c| drop(events(c)));
+    for name in ["PARROT", "#PARROT"] {
+        let text = text_message(name).unwrap();
+        net.clients[0].send_packet(&packet(name, &text)).unwrap();
+        net.run(SECOND);
+        let back = Event::Packet(packet("@ALL", &text));
+        assert_eq!(events(&mut net.clients[0]), [back]);
+        assert_eq!(events(&mut net.clients[1]), []);
+    }
 }
 
 #[test]

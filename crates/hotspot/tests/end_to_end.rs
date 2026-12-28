@@ -12,7 +12,7 @@ use hotspot::{
 use m17_net::{
     client::{self, Event},
     link::Link,
-    packet::LAST_FRAME,
+    packet::{LAST_FRAME, PacketDatagram},
     sim::Reflector,
 };
 use m17_phy::{Complex32, IQ_RATE, rx, tx};
@@ -31,6 +31,12 @@ use std::{
 const RECORDING: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../m17-radio/tests/data/jancona_voice_125k.cs16"
+);
+
+/// A text message from another program.
+const PACKET: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../m17-radio/tests/data/jancona_packet_125k.cs16"
 );
 
 struct Server {
@@ -131,6 +137,19 @@ fn payloads(events: &[rx::Event]) -> Vec<[u8; 16]> {
 }
 
 fn hotspot(port: u16, relay_from: &str, antenna: &Antenna) -> (Steps, Vec<String>, Vec<Report>) {
+    hotspot_hears(from_another_program(RECORDING), port, relay_from, antenna)
+}
+
+fn from_another_program(recording: &str) -> Source {
+    Source::recording(recording, Format::Cs16, 125_000, 0.0).unwrap()
+}
+
+fn hotspot_hears(
+    source: Source,
+    port: u16,
+    relay_from: &str,
+    antenna: &Antenna,
+) -> (Steps, Vec<String>, Vec<Report>) {
     let config = Config::parse(&format!(
         "callsign = \"W1AW\"\n[reflector]\nhost = \"127.0.0.1\"\nport = {port}\n\
          module = \"A\"\nrelay_from = [{relay_from}]\n[transmit]\nenabled = true\n"
@@ -138,7 +157,6 @@ fn hotspot(port: u16, relay_from: &str, antenna: &Antenna) -> (Steps, Vec<String
     .unwrap();
     let permit = Permit::new(&config, true).unwrap();
     let transmitter = Transmitter::new(&permit, Box::new(antenna.clone()));
-    let source = Source::recording(RECORDING, Format::Cs16, 125_000, 0.0).unwrap();
     let (mut output, mut log) = (Steps::default(), Vec::new());
     let (reporter, reports) = Reporter::channel();
     let stop = AtomicBool::new(false);
@@ -294,6 +312,75 @@ fn radio_to_reflector_and_back() {
     assert_eq!(on_air(&reports), [(true, "N0CALL"), (false, "")]);
     // The caller copies the log, so that no line comes twice.
     assert!(only(|r| matches!(r, Report::Log(_))).is_empty());
+}
+
+#[test]
+fn packets_go_to_the_reflector_and_not_yet_back() {
+    let server = Server::start();
+    let mut other = other_client(server.port);
+    let port = server.port;
+    let antenna = Antenna::default();
+    let program = thread::spawn({
+        let antenna = antenna.clone();
+        move || {
+            let source = from_another_program(PACKET);
+            hotspot_hears(source, port, "\"N0CALL\"", &antenna)
+        }
+    });
+    let Some(Event::Packet(heard)) = other.next(Duration::from_secs(5)) else {
+        panic!("no packet");
+    };
+    let text = "73 from another M17 program. This text needs a few packet frames, and the \
+                last one is not full.";
+    assert_eq!(m17_sys::packet::text(heard.packet()), Some(text));
+    let lsf = heard.lsf();
+    assert_eq!((lsf.src(), lsf.dst()), ("N0CALL".into(), "@ALL".into()));
+
+    let lsf = Lsf::new("N0CALL", "W1AW", 0).unwrap();
+    let reply = PacketDatagram::new(lsf, b"\x05Hi\0".to_vec()).unwrap();
+    for _ in 0..30 {
+        other.send_packet(&reply).unwrap();
+    }
+    let (output, log, _) = program.join().unwrap();
+    let position = |line: &str| {
+        let found = log.iter().position(|l| l == line);
+        found.unwrap_or_else(|| panic!("no {line:?} in {log:#?}"))
+    };
+    let start = position("RF: N0CALL -> @ALL, relaying");
+    let size = text.len() + 2;
+    let packet = format!("RF: packet, {size} bytes, a text message, sent to the reflector");
+    assert!(start < position(&packet), "{log:#?}");
+    // The reflector cannot fill the log.
+    let line = "NET: packet N0CALL -> W1AW, 4 bytes, a text message";
+    let lines = log.iter().filter(|l| l.starts_with(line)).count();
+    assert_eq!(lines, 20, "{log:#?}");
+    position(&format!("{line}; no more of these for a minute"));
+    // Nothing goes on the air yet.
+    assert!(output.0.is_empty() && antenna.0.lock().unwrap().is_empty());
+}
+
+/// Neither the reflector nor the radio gets a packet that somebody wants back.
+#[test]
+fn a_packet_to_echo_goes_nowhere() {
+    let server = Server::start();
+    let mut other = other_client(server.port);
+    let lsf = Lsf::new("W1AW", "ECHO", 0).unwrap();
+    let mut iq = vec![Complex32::default(); 40_000];
+    let mut modulator = tx::Modulator::default();
+    modulator.modulate(&tx::packet_symbols(&lsf, b"\x05Hi\0").unwrap(), &mut iq);
+    modulator.flush(&mut iq);
+    iq.extend([Complex32::default(); 4_000]);
+    let antenna = Antenna::default();
+    let source = recording(&iq, "packet-to-echo");
+    let (_, log, _) = hotspot_hears(source, server.port, "\"W1AW\"", &antenna);
+    for line in [
+        "RF: W1AW -> ECHO, no echo: only for voice",
+        "RF: packet, 4 bytes, a text message, no echo: only for voice",
+    ] {
+        assert!(log.iter().any(|l| l == line), "{log:#?}");
+    }
+    assert!(antenna.0.lock().unwrap().is_empty());
+    assert_eq!(other.next(Duration::from_millis(100)), None);
 }
 
 #[test]

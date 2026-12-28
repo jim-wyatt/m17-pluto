@@ -1,6 +1,6 @@
 //! Datagrams between a reflector and its clients.
 
-use m17_sys::{LSF_BYTES, Lsf, TYPE_SIGNED, TYPE_STREAM, crc};
+use m17_sys::{LSF_BYTES, Lsf, TYPE_ENCRYPTION, TYPE_SIGNED, TYPE_STREAM, crc, packet::split};
 
 pub const STREAM_BYTES: usize = 54;
 const LSD_BYTES: usize = LSF_BYTES - 2;
@@ -59,8 +59,55 @@ pub fn is_signature(lsf: &Lsf, frame_number: u16) -> bool {
     lsf.type_field() & TYPE_SIGNED != 0 && matches!(frame_number, 0x7FFB..=0x7FFE | 0xFFFF)
 }
 
+/// A whole packet, such as a text message, in one datagram.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PacketDatagram {
+    lsf: Lsf,
+    packet: Vec<u8>,
+}
+
+impl PacketDatagram {
+    /// `packet` is the type and the contents. `None` unless both are as the
+    /// specification says, there is something after the type, and the link setup is
+    /// undamaged and that of a packet that is not encrypted: it has to be discarded
+    /// otherwise. A packet without contents would be as long as a message between
+    /// reflectors.
+    pub fn new(lsf: Lsf, packet: Vec<u8>) -> Option<Self> {
+        let whole = packet.len() <= m17_sys::packet::MAX_BYTES
+            && split(&packet).is_some_and(|(_, contents)| !contents.is_empty());
+        let kind = lsf.type_field();
+        (whole && lsf.crc_ok() && kind & (TYPE_STREAM | TYPE_ENCRYPTION) == 0)
+            .then_some(PacketDatagram { lsf, packet })
+    }
+
+    pub fn lsf(&self) -> &Lsf {
+        &self.lsf
+    }
+
+    /// The type and the contents.
+    pub fn packet(&self) -> &[u8] {
+        &self.packet
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let sum = crc(&self.packet).to_be_bytes();
+        [b"M17P", &self.lsf.0[..], &self.packet, &sum].concat()
+    }
+
+    /// `None` unless it is whole, undamaged and as `new` wants it. Reflectors
+    /// forward packets without checking any of that.
+    pub fn parse(b: &[u8]) -> Option<Self> {
+        let (lsf, rest) = b.strip_prefix(b"M17P")?.split_first_chunk()?;
+        if crc(rest) != 0 {
+            return None;
+        }
+        let packet = rest.get(..rest.len().checked_sub(2)?)?;
+        Self::new(Lsf(*lsf), packet.to_vec())
+    }
+}
+
 /// What a reflector sends to a client.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FromReflector {
     /// The link is accepted.
     Ackn,
@@ -73,6 +120,7 @@ pub enum FromReflector {
     /// The reflector confirms our own DISC.
     DiscAck,
     Stream(StreamPacket),
+    Packet(PacketDatagram),
 }
 
 impl FromReflector {
@@ -84,6 +132,7 @@ impl FromReflector {
             (b"DISC", 10) => Self::Disc,
             (b"DISC", 4) => Self::DiscAck,
             (b"M17 ", _) => Self::Stream(StreamPacket::parse(b)?),
+            (b"M17P", _) => Self::Packet(PacketDatagram::parse(b)?),
             _ => return None,
         })
     }

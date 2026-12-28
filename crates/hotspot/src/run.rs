@@ -5,7 +5,7 @@ use crate::{
     config::Config,
     playout::{Playout, Step},
     print_line,
-    relay::{Action, Recorder, Refusal, Relay},
+    relay::{Action, Recorder, Refusal, Relay, is_packet},
     source::{Heard, Source},
     status::{LinkState, RadioState, Report, Reporter},
     transmitter::Transmitter,
@@ -34,8 +34,12 @@ const RECHECK: Duration = Duration::from_secs(300);
 /// whole program stood still, or the computer slept: that is nobody's fault.
 const PASS: Duration = Duration::from_millis(500);
 
+/// Lines a minute about packets from the reflector.
+const MAX_LINES: u32 = 20;
+
 /// Send here to get it back.
 const ECHO: &str = "ECHO";
+const NO_ECHO: &str = ", no echo: only for voice";
 
 /// Where reflector traffic goes, one step every 40 ms while there is any.
 pub trait Output {
@@ -52,7 +56,7 @@ pub struct LinkNews {
 
 impl LinkNews {
     /// The new state, and a line for the log if there is something new to say.
-    /// `None` if the event is about a stream.
+    /// `None` if the event is not about the link.
     pub fn tell(
         &mut self,
         event: client::Event,
@@ -89,8 +93,34 @@ impl LinkNews {
                 let new = !std::mem::replace(&mut self.refused, true);
                 (LinkState::Rejected { wait }, new.then_some(text))
             }
-            client::Event::Frame(_) | client::Event::End { .. } => return None,
+            client::Event::Frame(_) | client::Event::End { .. } | client::Event::Packet(_) => {
+                return None;
+            }
         })
+    }
+}
+
+/// Keeps a reflector that sends one packet after the other from filling the log.
+#[derive(Default)]
+struct Chatter {
+    since: Option<Instant>,
+    lines: u32,
+}
+
+impl Chatter {
+    /// `None` if there were enough of these lines within the last minute, and else
+    /// what to add to this one.
+    fn line(&mut self, now: Instant) -> Option<&'static str> {
+        let minute = Duration::from_secs(60);
+        if self.since.is_none_or(|since| now >= since + minute) {
+            (self.since, self.lines) = (Some(now), 0);
+        }
+        self.lines += 1;
+        match self.lines {
+            ..MAX_LINES => Some(""),
+            MAX_LINES => Some("; no more of these for a minute"),
+            _ => None,
+        }
     }
 }
 
@@ -144,6 +174,7 @@ pub fn run(
     // Said once, not each time the radio comes or goes.
     let (mut invited, mut advised) = (false, false);
     let mut news = LinkNews::default();
+    let mut chatter = Chatter::default();
     let mut heard_any = false;
     // Reports from the radio, and how many of `actions` come before each.
     let mut pending = Vec::new();
@@ -178,6 +209,15 @@ pub fn run(
         match event {
             Some(client::Event::Frame(packet)) => playout.push(now, packet),
             Some(client::Event::End { stream_id, .. }) => playout.close(stream_id),
+            Some(client::Event::Packet(p)) => {
+                if let Some(end) = chatter.line(now) {
+                    let (src, dst) = (p.lsf().src(), p.lsf().dst());
+                    log(format!(
+                        "NET: packet {src} -> {dst}, {}{end}",
+                        describe(p.packet())
+                    ));
+                }
+            }
             Some(event) => {
                 let has_address = link.as_ref().is_some_and(Link::has_address);
                 if let Some((state, text)) = news.tell(event, &target, has_address) {
@@ -273,6 +313,7 @@ pub fn run(
                 Action::Start(lsf, verdict) => {
                     let fate = match (verdict, &config.reflector) {
                         (Err(why), Some(_)) => refusal(why),
+                        (Ok(()), _) if lsf.dst() == ECHO && is_packet(&lsf) => NO_ECHO,
                         (Err(Refusal::Callsign), None) if lsf.dst() == ECHO => {
                             ", no echo: only for your own callsign"
                         }
@@ -304,7 +345,19 @@ pub fn run(
                         }
                     }
                 }
-                Action::Packet(packet) => log(format!("RF: packet, {}", describe(&packet))),
+                Action::Packet(packet, datagram) => {
+                    let fate = match (datagram, &mut link) {
+                        (_, None) => "",
+                        (Err(why), _) => refusal(why),
+                        (Ok(d), _) if d.lsf().dst() == ECHO => NO_ECHO,
+                        (Ok(d), Some(link)) => match link.send_packet(&d) {
+                            Ok(()) => ", sent to the reflector",
+                            Err(SendError::ListenOnly) => ", not relayed: listen-only link",
+                            Err(SendError::NotLinked) => ", not relayed: no link",
+                        },
+                    };
+                    log(format!("RF: packet, {}{fate}", describe(&packet)));
+                }
                 Action::Cut(why) => log(format!("RF: stopped relaying{}", refusal(why))),
                 Action::End(totals) => {
                     if let Some((lsf, payloads)) = echo.take()
@@ -450,6 +503,7 @@ fn refusal(why: Refusal) -> &'static str {
         Refusal::Callsign => ", not relayed: callsign is not in relay_from",
         Refusal::Encrypted => ", not relayed: encrypted",
         Refusal::NotVoice => ", not relayed: not a voice stream",
+        Refusal::NoType => ", not relayed: no valid type or nothing in it",
         Refusal::TooLong => ": longer than 180 s",
     }
 }
