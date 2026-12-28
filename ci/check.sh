@@ -7,7 +7,7 @@
 #        check.sh cross [TARGET]    the programs for the boards, all by default
 #        check.sh arm-test          some tests as armv7, under qemu-user
 #        check.sh deny              known holes and licences of the crates
-#        check.sh fuzz [SECONDS]    see fuzz/README.md
+#        check.sh fuzz [SECONDS [address|none]]    see fuzz/README.md
 #        check.sh site [--draft]    the website, into target/site; needs only Python
 set -eu
 cd "$(dirname "$0")/.."
@@ -27,7 +27,30 @@ lint)
     reuse lint
     ;;
 test)
-    cargo test --locked
+    # Built once. Then the files below crates/*/tests run at the same time, as many
+    # of their tests mostly wait. `cargo test` runs the same, one after another.
+    cargo test --locked --no-run
+    logs=$(mktemp -d)
+    running=
+    start() {
+        name=$1
+        shift
+        cargo test --locked "$@" >"$logs/$name" 2>&1 &
+        running="$running $name:$!"
+    }
+    start units --workspace --lib --bins --examples
+    start doc --workspace --doc
+    for file in crates/*/tests/*.rs; do
+        name=$(basename "$file" .rs)
+        start "$name" --test "$name"
+    done
+    bad=0
+    for job in $running; do
+        wait "${job#*:}" || bad=1
+        cat "$logs/${job%:*}"
+    done
+    rm -r "$logs"
+    exit $bad
     ;;
 cross)
     # The number after each target is the oldest glibc the programs will run with.
@@ -53,7 +76,7 @@ deny)
     cargo deny --locked --manifest-path fuzz/Cargo.toml check
     ;;
 fuzz)
-    fuzz/run.sh "${2:-60}"
+    fuzz/run.sh "${2:-60}" "${3:-}"
     ;;
 site)
     shift
