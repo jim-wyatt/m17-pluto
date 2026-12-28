@@ -22,6 +22,10 @@ pub const SAMPLE_RATE: u32 = ADC_RATE / 8;
 const RF_BANDWIDTH: u32 = 200_000;
 /// The largest attenuation the transmitter has.
 const TX_OFF_GAIN_DB: f64 = -89.75;
+/// The most power anything here transmits with, about -11 dBm. A cable from the
+/// transmitter to the receiver is then harmless, which it is not at full power:
+/// that is about 9 dBm, and the receiver takes 2.5 dBm.
+pub const TX_MAX_GAIN_DB: f64 = -20.0;
 
 /// 40 ms, one M17 frame.
 const BLOCK: usize = SAMPLE_RATE as usize / 25;
@@ -81,7 +85,7 @@ pub struct TxSettings {
     pub channel_hz: u32,
     /// How far the device tunes low, in parts per million.
     pub ppm: f64,
-    /// 0 is full power, about 9 dBm. The least is -89.75.
+    /// From -89.75 to `TX_MAX_GAIN_DB`. 0 would be about 9 dBm.
     pub gain_db: f64,
     /// Do everything except switch the transmitter on, for tests.
     pub silent: bool,
@@ -97,7 +101,7 @@ impl TxSettings {
         if !(-200.0..=200.0).contains(&self.ppm) {
             return refuse(format!("a correction of {} ppm", self.ppm));
         }
-        if !(TX_OFF_GAIN_DB..=0.0).contains(&self.gain_db) {
+        if !(TX_OFF_GAIN_DB..=TX_MAX_GAIN_DB).contains(&self.gain_db) {
             return refuse(format!("a transmit gain of {} dB", self.gain_db));
         }
         Ok((f64::from(self.channel_hz) * (1.0 + self.ppm * 1e-6)).round() as u64)
@@ -424,7 +428,7 @@ mod tests {
         for ppm in [201.0, -201.0, f64::NAN, f64::INFINITY] {
             assert!(TxSettings { ppm, ..ok }.lo_hz().is_err());
         }
-        for gain_db in [0.25, -90.0, f64::NAN] {
+        for gain_db in [0.0, -19.75, -90.0, f64::NAN] {
             assert!(TxSettings { gain_db, ..ok }.lo_hz().is_err());
         }
     }

@@ -49,8 +49,9 @@ Without `--tx-iq` it transmits with the Pluto. You need an amateur radio licence
 a filter for the band between the Pluto and an antenna, and the
 [transmit watchdog](device/README.md) on the Pluto. Only the hotspot channels of
 the local band plan are allowed, listed as `CHANNELS_HZ` in
-`crates/m17-radio/src/pluto.rs`. If you connect the transmitter to a receiver with
-a cable, put 30 dB of attenuation in between.
+`crates/m17-radio/src/pluto.rs`. The power is limited to about -11 dBm, so that a cable
+from the transmitter to the receiver does no harm. Other programs can use more
+and damage the receiver, so put 30 dB of attenuation in the cable for them.
 
 ## Build for the boards
 

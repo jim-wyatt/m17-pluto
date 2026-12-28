@@ -1,7 +1,7 @@
 //! The configuration file.
 
 use m17_net::link::DEFAULT_PORT;
-use m17_radio::pluto::Gain;
+use m17_radio::pluto::{Gain, TX_MAX_GAIN_DB};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -54,7 +54,7 @@ pub struct Transmit {
     pub enabled: bool,
     /// Channel access number, 0 to 15.
     pub can: u8,
-    /// 0 is full power, about 9 dBm on a Pluto. The least is -89.75.
+    /// From -89.75 to `TX_MAX_GAIN_DB`. 0 would be about 9 dBm on a Pluto.
     pub gain_db: f64,
 }
 
@@ -137,8 +137,10 @@ impl Config {
         if self.transmit.can > 15 {
             return Err("transmit.can must be 0 to 15".into());
         }
-        if !(-89.75..=0.0).contains(&self.transmit.gain_db) {
-            return Err("transmit.gain_db must be -89.75 to 0".into());
+        if !(-89.75..=TX_MAX_GAIN_DB).contains(&self.transmit.gain_db) {
+            return Err(format!(
+                "transmit.gain_db must be -89.75 to {TX_MAX_GAIN_DB}"
+            ));
         }
         if let Some(reflector) = &self.reflector {
             if let Some(name) = &reflector.name {
