@@ -6,7 +6,7 @@ neither crashes nor breaks its own rules.
 | Target | Input | Also checked |
 |---|---|---|
 | `reflector` | datagrams from a reflector | few answers per datagram, never on the air for longer than 180 s, playback soon over once the reflector is silent |
-| `frames` | symbols of single frames from the air | only listed callsigns and plain voice are relayed, for 180 s at most |
+| `frames` | symbols of single frames from the air, and what is in packets | only listed callsigns and plain voice are relayed, for 180 s at most |
 | `receiver` | whole radio signals | transmissions end, and the next good one is received whatever came before |
 | `relay` | received transmissions, after the receiver | one stream at a time goes to the reflector and each one ends, an echo is no longer than what was heard |
 | `http` | requests to the status page | whole and well-formed responses, nothing without the password or under another host name, few wrong passwords a second |

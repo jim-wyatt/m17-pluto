@@ -9,9 +9,12 @@ use m17_phy::{
     filter::Fir,
     resample::Resampler,
     rx::{Event, Receiver},
-    tx::{Modulator, voice_symbols},
+    tx::{Modulator, packet_symbols, voice_symbols},
 };
-use m17_sys::{Decoder, FRAME_SYMBOLS, Lsf, PAYLOAD_SYMBOLS, SYNC_SYMBOLS};
+use m17_sys::{
+    Decoder, FRAME_SYMBOLS, Lsf, PAYLOAD_SYMBOLS, SYNC_SYMBOLS,
+    packet::{self, Assembler},
+};
 use serde_json::{Map, Value, json};
 use std::{
     collections::BTreeMap,
@@ -27,7 +30,6 @@ const VECTORS: &str = "tests/data/m17-conformance/vectors";
 type Answer = Result<Map<String, Value>, &'static str>;
 
 const INSIDE: &str = "a step inside libm17, never used by itself";
-const PACKET: &str = "packet mode is not supported yet";
 const BERT: &str = "bit error rate tests are not supported";
 
 /// Vectors that we fail. docs/conformance.md says why that is left as it is.
@@ -154,7 +156,7 @@ fn answer(op: &str, inputs: &Value, expected: &Value) -> Answer {
         }
         "tx_encode" => match inputs["mode"].as_str().unwrap() {
             "stream" => json!({"symbols": transmission(inputs)}),
-            "packet" => return Err(PACKET),
+            "packet" => json!({"symbols": transmission(inputs)}),
             _ => return Err(BERT),
         },
         "tx_decode" => {
@@ -166,13 +168,52 @@ fn answer(op: &str, inputs: &Value, expected: &Value) -> Answer {
         }
         "baseband_decode" => return received(baseband(inputs), expected),
         "baseband_encode" => match inputs["mode"].as_str().unwrap() {
-            "stream" => measured(inputs, expected),
-            "packet" => return Err(PACKET),
+            "stream" | "packet" => measured(inputs, expected),
             _ => return Err(BERT),
         },
-        "sms_encode" | "data_type_specifier" | "data_type_specifier_decode" => return Err(PACKET),
+        "sms_encode" => match packet::text_message(inputs["text"].as_str().unwrap()) {
+            Some(data) => json!({"data": hex(&data)}),
+            None => json!({"rejected": "too long"}),
+        },
+        "data_type_specifier" => {
+            let value = inputs["value"].as_u64().unwrap() as u32;
+            json!({"bytes": hex(&packet::type_bytes(value).unwrap())})
+        }
+        "data_type_specifier_decode" => {
+            let data = bytes(&inputs["bytes"]);
+            match packet::split(&data) {
+                Some((value, rest)) => json!({"value": value, "length": data.len() - rest.len()}),
+                None => json!({"rejected": "not a type"}),
+            }
+        }
+        "packet_frame_encode" => {
+            let counter = inputs["counter"].as_u64().unwrap() as u8;
+            let last = inputs["eof"].as_bool().unwrap();
+            let frame = m17_sys::packet_frame(&array(&inputs["chunk"]), last, counter);
+            frame_outputs(&frame.unwrap())
+        }
+        "packet_frame_decode" => {
+            let frame = Decoder::default().packet(&payload(&inputs["frame"]));
+            json!({"chunk": hex(&frame.data), "eof": frame.last, "counter": frame.counter})
+        }
+        "packet_encode" => match packet::frames(&bytes(&inputs["data"])) {
+            Some(frames) => {
+                let frames: Vec<_> = frames.iter().map(|f| hex(&to_bytes(f))).collect();
+                json!({"frames": frames})
+            }
+            None => json!({"rejected": "too long or empty"}),
+        },
+        "packet_decode" => {
+            let (mut assembler, mut decoder) = (Assembler::default(), Decoder::default());
+            let mut frames = inputs["frames"].as_array().unwrap().iter();
+            let packet = frames.find_map(|f| assembler.push(&decoder.packet(&payload(f))));
+            let mut outputs = json!({"complete": packet.is_some(), "crc_ok": packet.is_some()});
+            if let Some(packet) = packet {
+                outputs["data"] = hex(&packet);
+            }
+            outputs
+        }
         "prbs9" => return Err(BERT),
-        _ if op.starts_with("packet_") => return Err(PACKET),
         _ if op.starts_with("bert_") => return Err(BERT),
         "golay24_encode" | "golay24_decode" | "conv_encode" | "puncture" | "viterbi_decode"
         | "interleave" | "deinterleave" | "randomize" | "derandomize" | "bits_to_symbols"
@@ -186,6 +227,9 @@ fn answer(op: &str, inputs: &Value, expected: &Value) -> Answer {
 }
 
 fn transmission(inputs: &Value) -> Vec<i8> {
+    if inputs["mode"] == "packet" {
+        return packet_symbols(&Lsf(array(&inputs["lsf"])), &bytes(&inputs["data"])).unwrap();
+    }
     let payloads = inputs["payloads"].as_array().unwrap().iter();
     let payloads: Vec<_> = payloads.map(array).collect();
     voice_symbols(&Lsf(array(&inputs["lsf"])), &payloads).unwrap()
@@ -214,7 +258,7 @@ fn received(mut iq: Vec<Complex32>, expected: &Value) -> Answer {
     Receiver::default().process(&iq, &mut events);
 
     let (mut outputs, mut numbers, mut payloads) = (json!({}), vec![], vec![]);
-    let mut end = false;
+    let (mut end, mut packet) = (false, false);
     for event in events {
         match event {
             Event::Lsf(lsf) => {
@@ -231,26 +275,35 @@ fn received(mut iq: Vec<Complex32>, expected: &Value) -> Answer {
                 payloads.push(hex(&frame.payload));
                 end |= frame.frame_number & 0x8000 != 0;
             }
-            Event::End { .. } => {}
+            Event::Packet(data) => {
+                assert!(!packet, "two packets");
+                packet = true;
+                outputs["packet_data"] = hex(&data);
+            }
+            Event::PacketFrame { .. } | Event::End { .. } => {}
         }
     }
     let nothing = numbers.is_empty();
     outputs["fns"] = json!(numbers);
     outputs["payloads"] = payloads.into();
     outputs["eos"] = end.into();
+    outputs["packet_complete"] = packet.into();
+    outputs["packet_crc_ok"] = packet.into();
     // Not supported, but it must not be taken for voice. The rest of these vectors is
     // judged by what it says about wrong data.
     let is = |name: &str| !expected[name].is_null();
     if is("bert_contents") {
-        assert!(nothing && outputs["lsf"].is_null(), "{outputs}");
+        assert!(nothing && !packet && outputs["lsf"].is_null(), "{outputs}");
         return Err(BERT);
     }
-    if (is("packet_complete") || is("packet_crc_ok")) && expected["fns"].is_null() {
+    // The one is not taken for the other.
+    let voice = expected["payloads"]
+        .as_array()
+        .is_some_and(|p| !p.is_empty());
+    if voice {
+        assert!(!packet, "{outputs}");
+    } else if is("packet_complete") || is("packet_crc_ok") {
         assert!(nothing, "{outputs}");
-        if is("lsf") {
-            assert_eq!(outputs["lsf"], expected["lsf"]);
-        }
-        return Err(PACKET);
     }
     let Value::Object(outputs) = outputs else {
         unreachable!()
@@ -303,13 +356,15 @@ fn measured(inputs: &Value, expected: &Value) -> Value {
         sum.sum::<Complex32>().norm_sqr()
     };
     let bin = BASEBAND_RATE / plain.len() as f32;
+    // The average is no power beside the channel, nor in it.
+    let average = power(0.0) / 2.0;
     let inside: f32 = (1..(3600.0 / bin) as usize)
         .map(|k| power(k as f32 * bin))
         .sum();
     let all = plain.iter().map(|x| x * x).sum::<f32>() * plain.len() as f32 / 2.0;
     json!({
         "symbols": expected["symbols"],
-        "out_of_band": 1.0 - inside / all,
+        "out_of_band": 1.0 - inside / (all - average),
         "hz_per_unit": unit,
         "polarity": unit.signum(),
         // Of the outer symbol
@@ -383,7 +438,14 @@ fn no_wrong_data(
             return Err(format!("{frame:?} was not sent, or not in this order"));
         }
     }
-    for name in ["lsf", "lsf_crc_ok", "eos"] {
+    for name in [
+        "lsf",
+        "lsf_crc_ok",
+        "eos",
+        "packet_complete",
+        "packet_crc_ok",
+        "packet_data",
+    ] {
         let got = outputs.get(name).filter(|got| *got != false);
         if got.is_some() && got != expected.get(name) {
             return Err(format!("{name}: {got:?} was not sent"));
@@ -479,7 +541,11 @@ fn agrees_with_the_test_vectors_of_the_m17_project() {
                 Ok(()) => {
                     count.right += 1;
                     let frames = |of: &Value| of["fns"].as_array().map_or(0, Vec::len);
-                    if frames(&outputs.into()) < frames(&vector["expected"]) {
+                    let packet = |of: &Value| of["packet_complete"] == true;
+                    let outputs = outputs.into();
+                    if frames(&outputs) < frames(&vector["expected"])
+                        || packet(&vector["expected"]) && !packet(&outputs)
+                    {
                         partly.push(id.to_string());
                     }
                 }
@@ -489,9 +555,13 @@ fn agrees_with_the_test_vectors_of_the_m17_project() {
     let ids: Vec<_> = wrong.iter().map(|(id, _)| id).collect();
     assert_eq!(ids, KNOWN, "{wrong:#?}");
     // Nothing is lost at a tolerable frequency, clock, deviation or noise. A signal
-    // that is upside down is none.
-    let inverted = ["24k", "48k"].map(|rate| format!("baseband/interop/voice-{rate}-inverted"));
-    assert_eq!(partly, inverted);
+    // that is upside down is none. A packet with the clock of `KNOWN` is lost.
+    partly.retain(|id| !KNOWN.contains(&id.replace("packet", "voice").as_str()));
+    let inverted = ["packet-24k", "packet-48k", "voice-24k", "voice-48k"];
+    assert_eq!(
+        partly,
+        inverted.map(|s| format!("baseband/interop/{s}-inverted"))
+    );
 
     let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/conformance.md");
     let text = fs::read_to_string(&docs).unwrap();
@@ -521,6 +591,14 @@ fn a_wrong_answer_is_noticed() {
         ("baseband/interop/voice-48k-noise-20db", "payloads"),
         ("baseband/interop/voice-48k-noise-20db", "lsf"),
         ("baseband/encode/voice", "hz_per_unit"),
+        ("packet/frame-decode/raw-24-f00", "counter"),
+        ("packet/decode/raw-48", "data"),
+        ("tx/decode/packet-raw-24", "packet_data"),
+        (
+            "baseband/interop/packet-24k-clock-minus500ppm",
+            "packet_data",
+        ),
+        ("packet/specifier-decode/80", "value"),
     ] {
         let vector = read(&format!("{id}.json"));
         let op = vector["op"].as_str().unwrap();

@@ -20,7 +20,7 @@ with a real radio.
 |---|---|---|
 | 4FSK at 4800 symbols/s, RRC filter, deviation | Sent and received | Done. Measured on hardware: 9 |
 | Preamble, LSF and stream sync bursts, end-of-transmission marker | Sent and received | Done |
-| Packet sync burst | Not recognised | 16 |
+| Packet sync burst | Received, after an LSF that announces a packet | Done. Sending: 16 |
 | BERT preamble and sync burst | Not recognised | 16 |
 | Randomizer, interleaver, puncturing, convolutional code, Golay, CRC | libm17's, sent and received | Done. Agrees with [independent vectors](conformance.md) |
 | Fixed polarity | A signal of inverted polarity is rejected | Done |
@@ -77,12 +77,12 @@ with a real radio.
 
 | Feature | Today | Stage |
 |---|---|---|
-| Receiving a packet from the radio | Its link setup frame is logged. The packet is not decoded | 16 |
+| Receiving a packet from the radio | Decoded and checked with its CRC. The log says who sent it, its size and its type. It goes no further. Agrees with [independent vectors](conformance.md) | Relayed: 16 |
 | Packet datagram from the reflector (`M17P`) | Ignored and counted | 16 |
 | Transmitting a packet | None | 16 |
 | Packet types: raw, AX.25, APRS, 6LoWPAN, IPv4, SMS, Winlink, and any other number | None | 16: passed on unchanged whatever the type. Text messages are shown |
 | Metadata in a packet's link setup | None | 16 |
-| Encrypted packets (not allowed by the specification) | None | 16: dropped |
+| Encrypted packets (not allowed by the specification) | Dropped when received | 16: also from the reflector |
 
 ## BERT mode
 

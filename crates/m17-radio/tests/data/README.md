@@ -15,6 +15,17 @@ come from `testStream(t, 20)` in its test suite, modulated by
 
 It is a generated signal, not an off-air recording.
 
+## jancona_packet_125k.cs16
+
+A text message in packet mode, N0CALL to @ALL, in the same format and level: "73 from
+another M17 program. This text needs a few packet frames, and the last one is not
+full."
+
+Made on 28 December 2026 by the same program at commit 1d1d484, from `NewPacket` and
+`packetBursts`, with 24 zero symbols after the end to empty its filters.
+
+It is a generated signal, not an off-air recording.
+
 ## openrtx_tx_48k.s16
 
 A 20-frame voice transmission with the same addresses and payload as above, as

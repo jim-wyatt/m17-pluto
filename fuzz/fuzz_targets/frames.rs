@@ -6,7 +6,10 @@ use hotspot::relay::{Action, MAX_FRAMES, Relay};
 use libfuzzer_sys::fuzz_target;
 use m17_net::packet::StreamPacket;
 use m17_phy::rx::{Event, Signal};
-use m17_sys::{Decoder, Frame, Lsf, PAYLOAD_SYMBOLS, PayloadSymbols, SYNC_SYMBOLS};
+use m17_sys::{
+    Decoder, Frame, Lsf, PAYLOAD_SYMBOLS, PayloadSymbols, SYNC_SYMBOLS,
+    packet::{Assembler, MAX_BYTES, describe, split, text},
+};
 
 #[derive(Arbitrary, Debug)]
 enum Op {
@@ -34,6 +37,16 @@ enum Op {
         number: u16,
         count: u16,
     },
+    /// A packet frame, and perhaps a new packet before it.
+    Packet {
+        first: bool,
+        data: [u8; 25],
+        last: bool,
+        counter: u8,
+        damage: Vec<(u8, i8)>,
+    },
+    /// What is in a packet, whatever way it came.
+    Contents(Vec<u8>),
     End(bool),
 }
 
@@ -50,6 +63,7 @@ fn received(frame: &Frame, damage: &[(u8, i8)]) -> PayloadSymbols {
 
 fuzz_target!(|ops: Vec<Op>| {
     let mut decoder = Decoder::default();
+    let mut assembler = Assembler::default();
     let mut relay = Relay::new(&["W1AW".into()], 1);
     let mut lsf = Lsf::from_lsd(&[0; 28]);
     let (mut sent, mut stream_id) = (0, None);
@@ -75,6 +89,7 @@ fuzz_target!(|ops: Vec<Op>| {
                 for (to, from) in symbols.iter_mut().skip(start.into()).zip(bits) {
                     *to = f32::from_bits(from);
                 }
+                let _ = decoder.packet(&symbols);
                 if stream {
                     events.push(frame(decoder.stream(&symbols), true));
                 } else {
@@ -121,6 +136,36 @@ fuzz_target!(|ops: Vec<Op>| {
                 let count = count.min(left);
                 left -= count;
                 events.extend((0..count).map(|_| frame(got, true)));
+            }
+            Op::Packet {
+                first,
+                data,
+                last,
+                counter,
+                damage,
+            } => {
+                if first {
+                    assembler = Assembler::default();
+                }
+                let made = m17_sys::packet_frame(&data, last, counter % 32).unwrap();
+                let got = decoder.packet(&received(&made, &damage));
+                if damage.is_empty() {
+                    let got = (got.data, got.last, got.counter);
+                    assert_eq!(got, (data, last, counter % 32));
+                }
+                if let Some(packet) = assembler.push(&got) {
+                    assert!((1..=MAX_BYTES).contains(&packet.len()));
+                    events.push(Event::Packet(packet));
+                }
+                events.push(Event::PacketFrame {
+                    synced: true,
+                    signal,
+                });
+            }
+            Op::Contents(packet) => {
+                let (kind, text) = (split(&packet), text(&packet));
+                assert!(text.is_none() || kind.is_some_and(|(kind, _)| kind == 5));
+                assert!(describe(&packet).is_ascii());
             }
             Op::End(timed_out) => events.push(Event::End { timed_out }),
         }

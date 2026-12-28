@@ -15,6 +15,8 @@ pub mod ffi {
     include!(concat!(env!("OUT_DIR"), "/bindings.rs"));
 }
 
+pub mod packet;
+
 use std::ffi::{CStr, CString};
 
 pub const SYNC_SYMBOLS: usize = ffi::SYM_PER_SWD as usize;
@@ -45,6 +47,8 @@ pub enum Error {
     Callsign,
     /// The LICH counter is above 5.
     LichCounter,
+    /// The counter of a packet frame is above 31.
+    PacketCounter,
 }
 
 impl std::fmt::Display for Error {
@@ -52,6 +56,7 @@ impl std::fmt::Display for Error {
         f.write_str(match self {
             Error::Callsign => "callsign cannot be encoded",
             Error::LichCounter => "LICH counter out of range",
+            Error::PacketCounter => "packet frame counter out of range",
         })
     }
 }
@@ -174,15 +179,16 @@ pub fn eot() -> Frame {
 
 fn frame(
     kind: ffi::frame_t,
-    data: &[u8; 16],
+    data: &[u8; 26],
     lsf: &Lsf,
     lich: u8,
     frame_number: u16,
 ) -> Result<Frame, Error> {
     let raw = lsf.to_raw();
     let mut out = [0; FRAME_SYMBOLS];
-    // SAFETY: only called for LSF frames, which ignore `data`, and stream
-    // frames, which read 16 bytes of it. `out` holds a whole frame.
+    // SAFETY: only called for LSF frames, which ignore `data`, stream frames,
+    // which read 16 bytes of it, and packet frames, which read all 26. `out`
+    // holds a whole frame.
     let ret = unsafe {
         ffi::gen_frame_i8(
             out.as_mut_ptr(),
@@ -201,7 +207,7 @@ fn frame(
 }
 
 pub fn lsf_frame(lsf: &Lsf) -> Frame {
-    frame(ffi::frame_t_FRAME_LSF, &[0; 16], lsf, 0, 0).expect("an LSF frame has no LICH counter")
+    frame(ffi::frame_t_FRAME_LSF, &[0; 26], lsf, 0, 0).expect("an LSF frame has no LICH counter")
 }
 
 /// `frame_number` carries the end-of-stream flag in bit 15.
@@ -211,7 +217,22 @@ pub fn stream_frame(
     lich: u8,
     frame_number: u16,
 ) -> Result<Frame, Error> {
-    frame(ffi::frame_t_FRAME_STR, payload, lsf, lich, frame_number)
+    let mut data = [0; 26];
+    data[..16].copy_from_slice(payload);
+    frame(ffi::frame_t_FRAME_STR, &data, lsf, lich, frame_number)
+}
+
+/// `counter` is the number of the frame, or in the last one how many bytes of
+/// `data` count.
+pub fn packet_frame(data: &[u8; 25], last: bool, counter: u8) -> Result<Frame, Error> {
+    if counter > 31 {
+        return Err(Error::PacketCounter);
+    }
+    let mut bytes = [0; 26];
+    bytes[..25].copy_from_slice(data);
+    bytes[25] = u8::from(last) << 7 | counter << 2;
+    let lsf = Lsf([0; LSF_BYTES]);
+    frame(ffi::frame_t_FRAME_PKT, &bytes, &lsf, 0, 0)
 }
 
 pub fn lsf_sync() -> [i8; SYNC_SYMBOLS] {
@@ -222,6 +243,11 @@ pub fn lsf_sync() -> [i8; SYNC_SYMBOLS] {
 pub fn stream_sync() -> [i8; SYNC_SYMBOLS] {
     // SAFETY: immutable constant array in libm17.
     unsafe { ffi::str_sync_symbols }
+}
+
+pub fn packet_sync() -> [i8; SYNC_SYMBOLS] {
+    // SAFETY: immutable constant array in libm17.
+    unsafe { ffi::pkt_sync_symbols }
 }
 
 pub fn eot_sync() -> [i8; SYNC_SYMBOLS] {
@@ -244,6 +270,18 @@ pub struct StreamFrame {
     /// LICH counter (0..=5) and chunk, if the Golay words were correctable.
     pub lich: Option<(u8, [u8; 5])>,
     /// Viterbi metric: about 0xFFFF per corrected hard bit error.
+    pub metric: u32,
+}
+
+/// A decoded packet frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PacketFrame {
+    pub data: [u8; 25],
+    pub last: bool,
+    /// Number of the frame, or in the last one how many bytes of `data` count.
+    /// Up to 31, whatever was received.
+    pub counter: u8,
+    /// Viterbi metric, as in `StreamFrame`.
     pub metric: u32,
 }
 
@@ -289,6 +327,28 @@ impl Decoder {
             metric,
         }
     }
+
+    /// The frame has no checksum of its own, only the whole packet does.
+    pub fn packet(&mut self, symbols: &PayloadSymbols) -> PacketFrame {
+        let mut data = [0; 25];
+        let (mut last, mut counter) = (0, 0);
+        // SAFETY: as above; `data` has the 25 bytes m17.h declares.
+        let metric = unsafe {
+            ffi::decode_pkt_frame_ctx(
+                &mut *self.0,
+                data.as_mut_ptr(),
+                &mut last,
+                &mut counter,
+                symbols.as_ptr(),
+            )
+        };
+        PacketFrame {
+            data,
+            last: last != 0,
+            counter,
+            metric,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -323,6 +383,7 @@ mod tests {
         }
         let lsf = Lsf::new("AB1CD", "@ALL", 0).unwrap();
         assert_eq!(stream_frame(&[0; 16], &lsf, 6, 0), Err(Error::LichCounter));
+        assert_eq!(packet_frame(&[0; 25], false, 32), Err(Error::PacketCounter));
     }
 
     /// The TYPE field tables of M17_spec 2.2.0.
@@ -350,6 +411,11 @@ mod tests {
             stream_frame(&[0; 16], &lsf, 0, 0).unwrap()[..8],
             stream_sync()
         );
+        assert_eq!(packet_sync(), [3, -3, 3, 3, -3, -3, -3, -3]);
+        assert_eq!(
+            packet_frame(&[0; 25], false, 0).unwrap()[..8],
+            packet_sync()
+        );
         assert_eq!(eot()[..8], eot_sync());
     }
 
@@ -366,6 +432,7 @@ mod tests {
         for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1e30, 0.0] {
             let _ = dec.stream(&[v; PAYLOAD_SYMBOLS]);
             let _ = dec.lsf(&[v; PAYLOAD_SYMBOLS]);
+            assert!(dec.packet(&[v; PAYLOAD_SYMBOLS]).counter <= 31);
         }
     }
 }

@@ -7,11 +7,14 @@
 //! until a transmission is confirmed: either by an LSF with a valid CRC and a
 //! plausible Viterbi metric, or by two stream frames in a row whose frame
 //! numbers follow on from each other, at least one of them with a plausible
-//! Viterbi metric.
+//! Viterbi metric. A packet needs its LSF: without it nobody knows whose it is.
 
 use crate::filter::{ChannelFilter, Fir};
 use crate::{BASEBAND_RATE, HZ_PER_UNIT, SPS};
-use m17_sys::{Decoder, FRAME_SYMBOLS, LSF_BYTES, Lsf, PAYLOAD_SYMBOLS, SYNC_SYMBOLS, StreamFrame};
+use m17_sys::{
+    Decoder, FRAME_SYMBOLS, LSF_BYTES, Lsf, PAYLOAD_SYMBOLS, SYNC_SYMBOLS, StreamFrame,
+    TYPE_ENCRYPTION, TYPE_STREAM, packet::Assembler,
+};
 use num_complex::Complex32;
 use std::f32::consts::PI;
 
@@ -53,6 +56,11 @@ pub enum Event {
         synced: bool,
         signal: Signal,
     },
+    /// A packet frame, whatever becomes of the packet. Somebody transmits.
+    PacketFrame { synced: bool, signal: Signal },
+    /// A whole packet with a valid CRC: its type and its contents, up to 823
+    /// bytes. None comes of one that is damaged or encrypted.
+    Packet(Vec<u8>),
     /// The transmission ended. `timed_out` means no end marker was seen.
     End { timed_out: bool },
 }
@@ -77,6 +85,7 @@ pub const DOUBTFUL_METRIC: u32 = 33 * BIT_ERROR;
 enum Sync {
     Lsf,
     Stream,
+    Packet,
     Eot,
 }
 
@@ -100,6 +109,8 @@ enum State {
         missed: u32,
         last: Option<(StreamFrame, Signal)>,
     },
+    /// Expecting a packet frame that starts at `at`.
+    Packet { at: usize, missed: u32 },
 }
 
 pub struct Receiver {
@@ -117,6 +128,7 @@ pub struct Receiver {
     lsf: Option<Lsf>,
     /// Whether any frame followed the LSF.
     started: bool,
+    packet: Assembler,
     lich: [Option<[u8; 5]>; 6],
     /// Frame number the next frame should carry, without the end flag.
     expected: u16,
@@ -139,6 +151,7 @@ impl Default for Receiver {
             decoder: Decoder::default(),
             lsf: None,
             started: false,
+            packet: Assembler::default(),
             lich: [None; 6],
             expected: 0,
             previous_number: 0,
@@ -188,6 +201,7 @@ impl Receiver {
                 missed,
                 last,
             } => self.track(at, confirmed, missed, last, events),
+            State::Packet { at, missed } => self.track_packet(at, missed, events),
         }
     }
 
@@ -282,15 +296,60 @@ impl Receiver {
             self.advance(best, frame, true, 0, events);
             return true;
         }
+        if let Some(more) = self.gap(nominal, missed, events) {
+            return more;
+        }
+        let frame = self.decode_stream(nominal, self.blind());
+        self.advance(nominal, frame, false, missed + 1, events);
+        true
+    }
+
+    fn track_packet(&mut self, nominal: usize, missed: u32, events: &mut Vec<Event>) -> bool {
+        if nominal + TRACK_WINDOW + FRAME_SPAN > self.baseband.len() {
+            return false;
+        }
+        let (lo, hi) = (nominal.saturating_sub(TRACK_WINDOW), nominal + TRACK_WINDOW);
+        let best = self.peak(lo, hi, Sync::Packet);
+        let fit = self.fit(best, Sync::Packet);
+        let synced = fit.rho >= TRACK_THRESHOLD && fit.gain > 0.0;
+        let (at, fit, missed) = if synced {
+            (best, fit, 0)
+        } else if let Some(more) = self.gap(nominal, missed, events) {
+            return more;
+        } else {
+            // The CRC of the packet will tell whether that was right.
+            (nominal, self.blind(), missed + 1)
+        };
+        let (symbols, signal) = self.symbols(at, fit);
+        let frame = self.decoder.packet(&symbols);
+        if synced {
+            self.follow_carrier(signal);
+        }
+        self.started = true;
+        events.push(Event::PacketFrame { synced, signal });
+        if let Some(packet) = self.packet.push(&frame) {
+            events.push(Event::Packet(packet));
+            self.finish(at + FRAME, false, events);
+        } else {
+            let at = at + FRAME;
+            self.state = State::Packet { at, missed };
+        }
+        true
+    }
+
+    /// Looks for a reason why there is no frame at `nominal`. If that ends the
+    /// transmission, says whether there may be more to do, as `step` does.
+    fn gap(&mut self, nominal: usize, missed: u32, events: &mut Vec<Event>) -> Option<bool> {
+        let (lo, hi) = (nominal.saturating_sub(TRACK_WINDOW), nominal + TRACK_WINDOW);
         let eot = self.fit(self.peak(lo, hi, Sync::Eot), Sync::Eot);
         if eot.plausible() {
             self.finish(nominal + SPS, false, events);
-            return true;
+            return Some(true);
         }
         // A new LSF ends the stream, wherever it falls inside the gap.
         for at in lo..nominal + FRAME {
             if at + SPS + FRAME_SPAN > self.baseband.len() {
-                return false;
+                return Some(false);
             }
             if self.fit(at, Sync::Lsf).plausible() {
                 let start = self.peak(at, at + SPS - 1, Sync::Lsf);
@@ -302,23 +361,30 @@ impl Receiver {
                         events.push(Event::End { timed_out: true });
                         self.begin(start, lsf, signal, events);
                     }
-                    return true;
+                    return Some(true);
                 }
             }
         }
         if missed + 1 >= MAX_MISSED {
             self.finish(nominal + SPS, true, events);
-            return true;
+            return Some(true);
         }
-        // Keep the old timing and tuning, and assume the nominal deviation.
-        let blind = Fit {
+        None
+    }
+
+    /// Without a sync word: the old tuning, and the nominal deviation.
+    fn blind(&self) -> Fit {
+        Fit {
             rho: 0.0,
             gain: 1.0,
             offset: self.tuning_hz / HZ_PER_UNIT,
-        };
-        let frame = self.decode_stream(nominal, blind);
-        self.advance(nominal, frame, false, missed + 1, events);
-        true
+        }
+    }
+
+    /// Follow the carrier as it drifts.
+    fn follow_carrier(&mut self, signal: Signal) {
+        let error = signal.offset_hz - self.tuning_hz;
+        self.tune(self.tuning_hz + TUNING_SHARE * error);
     }
 
     fn begin(&mut self, at: usize, lsf: Lsf, signal: Signal, events: &mut Vec<Event>) {
@@ -332,8 +398,22 @@ impl Receiver {
         self.follow(at);
     }
 
-    /// Expect the first stream frame after the LSF at `at`.
+    /// Expect the first frame after the LSF at `at`.
     fn follow(&mut self, at: usize) {
+        let kind = self.lsf.map_or(TYPE_STREAM, |lsf| lsf.type_field());
+        if kind & TYPE_STREAM == 0 {
+            // "A receiver shall discard" encrypted ones, says M17_spec 2.2.0.
+            self.packet = if kind & TYPE_ENCRYPTION == 0 {
+                Assembler::default()
+            } else {
+                Assembler::discard()
+            };
+            self.state = State::Packet {
+                at: at + FRAME,
+                missed: 0,
+            };
+            return;
+        }
         self.state = State::Track {
             at: at + FRAME,
             confirmed: true,
@@ -352,8 +432,7 @@ impl Receiver {
         events: &mut Vec<Event>,
     ) {
         if synced {
-            let error = signal.offset_hz - self.tuning_hz;
-            self.tune(self.tuning_hz + TUNING_SHARE * error);
+            self.follow_carrier(signal);
         }
         self.deliver((frame, signal), synced, events);
         // In a damaged frame the end flag is as likely as not to be set, so
@@ -493,6 +572,7 @@ impl Receiver {
         let word = match sync {
             Sync::Lsf => m17_sys::lsf_sync(),
             Sync::Stream => m17_sys::stream_sync(),
+            Sync::Packet => m17_sys::packet_sync(),
             Sync::Eot => m17_sys::eot_sync(),
         };
         let window = &self.baseband[at..=at + SYNC_SPAN];
@@ -513,13 +593,15 @@ impl Receiver {
         // One frame of history lets an unconfirmed start be searched again.
         let keep = match self.state {
             State::Search(at) => at,
-            State::Track { at, .. } => at.saturating_sub(FRAME + TRACK_WINDOW),
+            State::Track { at, .. } | State::Packet { at, .. } => {
+                at.saturating_sub(FRAME + TRACK_WINDOW)
+            }
         };
         // A search may resume past the end of what has arrived so far.
         let keep = keep.min(self.baseband.len());
         self.baseband.drain(..keep);
         match &mut self.state {
-            State::Search(at) | State::Track { at, .. } => *at -= keep,
+            State::Search(at) | State::Track { at, .. } | State::Packet { at, .. } => *at -= keep,
         }
     }
 }

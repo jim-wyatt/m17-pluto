@@ -188,6 +188,30 @@ fn nobody_is_talked_over() {
     );
 }
 
+/// A long packet takes 1.3 s.
+#[test]
+fn a_packet_is_not_talked_over() {
+    let signal = Signal {
+        offset_hz: 0.0,
+        deviation_hz: 2400.0,
+    };
+    let mut b = Bench::new();
+    b.air.heard(b.at(0), &Event::Lsf(talker(0)));
+    b.step(10, Step::Start(talker(TYPE_VOICE_STREAM)));
+    for n in 0..33 {
+        let synced = n % 5 != 3;
+        let packet_frame = Event::PacketFrame { synced, signal };
+        b.air.heard(b.at(40 * n + 40), &packet_frame);
+        b.step(40 * n + 50, frame(n as u16));
+    }
+    b.air.heard(b.at(1330), &Event::Packet(vec![0; 823]));
+    b.air.heard(b.at(1330), &Event::End { timed_out: false });
+    b.step(1340, frame(33));
+    assert_eq!(b.orders, []);
+    b.step(1330 + TURNAROUND.as_millis() as u32, frame(38));
+    assert!(b.orders.contains(&Order::Key));
+}
+
 #[test]
 fn a_receiver_that_died_does_not_block_for_ever() {
     let mut b = Bench::new();

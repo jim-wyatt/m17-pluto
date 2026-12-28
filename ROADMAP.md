@@ -32,7 +32,7 @@ may start before the stages it waits for are done, but it cannot be called done.
 | 13. Into an antenna | ◇ Planned | Transmit over the air, legally and cleanly | A 70 cm filter is in line and the harmonics behind it are measured; a limit over several transmissions exists; the identification question in the README is settled | 9, 11, a 70 cm filter |
 | 14. PlutoSky R1 | ◇ Planned | The same program on the second board | Stages 3, 4, 8 and 10 are repeated on the R1, and its second transmitter is shown to stay silent | 8, the board |
 | 15. Link data in full | ◇ Planned | Pass on every kind of stream and its metadata, and show it | See [features](docs/features.md): voice with data, text and position metadata, signatures and the channel access number are passed on unchanged where the rules allow, and shown on the status page | 7, 12 |
-| 16. Packet mode | ◇ Planned | Receive, relay and transmit M17 packets | See [below](#packet-mode-stage-16) | 7, 12, 15 |
+| 16. Packet mode | ◐ Started | Receive, relay and transmit M17 packets | See [below](#packet-mode-stage-16) | 7, 12, 15 |
 | 17. A second radio | ◇ Planned | The same hotspot on a Raspberry Pi with an SX1255 board | Stages 3, 8, 10 and 11 are repeated with that radio, with a transmit watchdog of its own | 16, the board |
 | 18. FPGA | ◇ Planned | Move signal processing into the FPGA, one block at a time | Each block equals the software bit for bit: see the [FPGA plan](https://jim-wyatt.github.io/m17-pluto/fpga.html) | 1 to 16 |
 
@@ -49,7 +49,7 @@ the most useful thing you can send: see
 
 Done when all of these hold:
 
-- **Receive.** Packet transmissions decode to the exact bytes sent, from the
+- **Receive (done in software).** Packet transmissions decode to the exact bytes sent, from the
   conformance vectors and from a recording made by another program. With a bad
   CRC, a missing or extra frame, or a transmission cut short, nothing is
   delivered.

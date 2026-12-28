@@ -127,6 +127,7 @@ fn expect_reference(events: &[Event], first: u16) {
                 assert!((signal.deviation_hz - 2400.0).abs() < 50.0, "{signal:?}");
                 numbers.push(frame.frame_number);
             }
+            Event::PacketFrame { .. } | Event::Packet(_) => panic!("it is voice"),
             Event::End { .. } => panic!("the recording has no end"),
         }
     }

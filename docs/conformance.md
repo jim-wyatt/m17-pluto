@@ -16,14 +16,17 @@ if it is out of date.
   come without a crash.
 - **Skipped, inside libm17:** the coding steps between the data and the frames. We call
   libm17 for whole frames, and those are compared bit for bit.
-- **Skipped, packet mode and bit error rate tests:** the receiver must not take them for
-  voice, which is checked where it is given a signal.
+- **Skipped, bit error rate tests:** the receiver must not take them for voice or a
+  packet, which is checked where it is given a signal.
 
 Some of layer 5 is a tolerance test: a signal that is off frequency, too fast, too
 strong, noisy or upside down. There a receiver may lose something but deliver nothing
-wrong. Ours loses no voice frame up to 2000 Hz, 500 ppm, 20 % of deviation and at 15 dB
-of signal to noise. It rejects a signal that is upside down. 42 of the 92 that agree are
-packets, where it is right to deliver no voice.
+wrong. Ours loses no voice frame and no packet up to 2000 Hz, 500 ppm, 20 % of deviation
+and at 15 dB of signal to noise. It rejects a signal that is upside down. Packets whose
+clock is off by 2000 ppm are lost, but none is delivered wrong, as their CRC fails.
+
+The hotspot receives packets but does not send any. The vectors for sending them test
+the part that will.
 
 The transmitter is measured in software, before the Pluto: its deviation, its shape and
 the power beside the channel.
@@ -38,8 +41,8 @@ The vectors for version 2.2.0 of the specification.
 | 1 | `callsign_encode` | 38 | | | |
 | 1 | `conv_encode` | | | | 16: a step inside libm17, never used by itself |
 | 1 | `crc16` | 25 | | | |
-| 1 | `data_type_specifier` | | | | 9: packet mode is not supported yet |
-| 1 | `data_type_specifier_decode` | | | | 21: packet mode is not supported yet |
+| 1 | `data_type_specifier` | 9 | | | |
+| 1 | `data_type_specifier_decode` | 21 | | | |
 | 1 | `deinterleave` | | | | 1: a step inside libm17, never used by itself |
 | 1 | `derandomize` | | | | 1: a step inside libm17, never used by itself |
 | 1 | `golay24_decode` | | | | 42: a step inside libm17, never used by itself |
@@ -56,22 +59,22 @@ The vectors for version 2.2.0 of the specification.
 | 2 | `eot` | 1 | | | |
 | 2 | `lsf_decode` | 20 | | | |
 | 2 | `lsf_encode` | 20 | | | |
-| 2 | `packet_decode` | | | | 11: packet mode is not supported yet |
-| 2 | `packet_encode` | | | | 11: packet mode is not supported yet |
-| 2 | `packet_frame_decode` | | | | 22: packet mode is not supported yet |
-| 2 | `packet_frame_encode` | | | | 22: packet mode is not supported yet |
+| 2 | `packet_decode` | 11 | | | |
+| 2 | `packet_encode` | 11 | | | |
+| 2 | `packet_frame_decode` | 22 | | | |
+| 2 | `packet_frame_encode` | 22 | | | |
 | 2 | `preamble` | 1 | | | 1: bit error rate tests are not supported |
-| 2 | `sms_encode` | | | | 5: packet mode is not supported yet |
+| 2 | `sms_encode` | 5 | | | |
 | 2 | `stream_decode` | 19 | | | |
 | 2 | `stream_encode` | 19 | | | |
-| 3 | `tx_decode` | 6 | | | 1: bit error rate tests are not supported; 5: packet mode is not supported yet |
-| 3 | `tx_encode` | 3 | | | 1: bit error rate tests are not supported; 5: packet mode is not supported yet |
+| 3 | `tx_decode` | 11 | | | 1: bit error rate tests are not supported |
+| 3 | `tx_encode` | 8 | | | 1: bit error rate tests are not supported |
 | 4 | `bert_receive` | | | | 8: bit error rate tests are not supported |
 | 4 | `lsf_decode` | 22 | | | |
-| 4 | `packet_frame_decode` | | | | 8: packet mode is not supported yet |
+| 4 | `packet_frame_decode` | 8 | | | |
 | 4 | `stream_decode` | 7 | | | |
-| 4 | `tx_decode` | 5 | | 3 | 7: packet mode is not supported yet |
-| 5 | `baseband_decode` | 92 | 4 | | 12: bit error rate tests are not supported; 12: packet mode is not supported yet |
-| 5 | `baseband_encode` | 1 | | | 1: bit error rate tests are not supported; 1: packet mode is not supported yet |
-| | **All** | **304** | **4** | **5** | **673** |
+| 4 | `tx_decode` | 12 | | 3 | |
+| 5 | `baseband_decode` | 104 | 4 | | 12: bit error rate tests are not supported |
+| 5 | `baseband_encode` | 2 | | | 1: bit error rate tests are not supported |
+| | **All** | **443** | **4** | **5** | **534** |
 <!-- /table -->

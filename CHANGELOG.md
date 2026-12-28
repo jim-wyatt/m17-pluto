@@ -34,6 +34,10 @@ not been tried with a real handheld, and has transmitted only through a cable.
   mark, so that no other program passes for it. It has to be as new as the hotspot.
 - The receiver, the transmitter and the coding are tested with the M17 Project's
   [test vectors](docs/conformance.md).
+- Packets from the radio, such as text messages, are received. The log says who sent
+  them, their size and their type. They are not passed on yet. Until one has ended, the
+  hotspot does not transmit: it used to take the channel for free after a quarter of a
+  second.
 - When the hotspot starts to hear a transmission in the middle, it knows who is talking
   after six frames (0.24 s). It took up to eleven.
 - When the USB link is lost during a transmission, the Pluto switches its transmitter

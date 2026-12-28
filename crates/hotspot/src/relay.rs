@@ -26,6 +26,8 @@ pub enum Action {
     /// A transmission starts. `Err` says why it stays off the reflector.
     Start(Lsf, Result<(), Refusal>),
     Send(StreamPacket),
+    /// A packet from the radio: its type and contents. It is not relayed.
+    Packet(Vec<u8>),
     /// Relaying stopped in the middle of a transmission.
     Cut(Refusal),
     End(Totals),
@@ -112,6 +114,11 @@ impl Relay {
                     out.push(Action::Cut(Refusal::TooLong));
                 }
             }
+            Event::PacketFrame { synced, .. } => {
+                self.totals.frames += 1;
+                self.totals.lost += u32::from(!synced);
+            }
+            Event::Packet(packet) => out.push(Action::Packet(packet.clone())),
             Event::End { timed_out } => {
                 self.close(out);
                 if self.totals.frames > 0 || self.lsf.is_some() {
