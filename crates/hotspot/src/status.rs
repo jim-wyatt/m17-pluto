@@ -5,12 +5,13 @@ use crate::json;
 use m17_net::client::Dropped;
 use std::{
     collections::VecDeque,
+    mem::discriminant,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
         mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 /// Reports waiting for the web thread. Several seconds' worth.
@@ -38,7 +39,10 @@ pub enum LinkState {
     Linked,
     Unanswered,
     Lost,
-    Rejected,
+    /// The next try is this long after the report.
+    Rejected {
+        wait: Duration,
+    },
 }
 
 /// Fixed at start.
@@ -272,6 +276,8 @@ pub struct Status {
     overruns: u64,
     /// Since when, too.
     link: (LinkState, u64),
+    /// When a reflector that refused the link is asked again.
+    next_try: Option<u64>,
     dropped: Dropped,
     /// Who is on the air, and since when.
     tx: Option<(String, u64)>,
@@ -303,6 +309,7 @@ impl Status {
             radio: RadioState::Down("not connected yet".into()),
             overruns: 0,
             link: (LinkState::Linking, 0),
+            next_try: None,
             dropped: Dropped::default(),
             tx: None,
             rf: None,
@@ -336,7 +343,12 @@ impl Status {
             }
             Report::Overrun => self.overruns += 1,
             Report::Link(state) => {
-                if state != self.link.0 {
+                self.next_try = match state {
+                    LinkState::Rejected { wait } => Some(now + wait.as_millis() as u64),
+                    _ => None,
+                };
+                // Refused again is still refused.
+                if discriminant(&state) != discriminant(&self.link.0) {
                     self.link = (state, now);
                 }
             }
@@ -532,7 +544,7 @@ impl Status {
                 LinkState::Linked => "linked",
                 LinkState::Unanswered => "unanswered",
                 LinkState::Lost => "lost",
-                LinkState::Rejected => "rejected",
+                LinkState::Rejected { .. } => "rejected",
             },
         );
         out.push_str(",\"target\":");
@@ -543,6 +555,8 @@ impl Status {
         json::boolean(out, *listen_only);
         out.push_str(",\"since_ms\":");
         json::integer(out, Some(since_ms));
+        out.push_str(",\"next_try_ms\":");
+        json::integer(out, self.next_try);
         out.push_str(",\"dropped\":{\"invalid\":");
         json::integer(out, Some(self.dropped.invalid));
         out.push_str(",\"frames\":");

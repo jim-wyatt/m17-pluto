@@ -177,15 +177,29 @@ fn decodes_the_rt950pro_with_noise_and_carrier_and_clock_errors() {
     }
 }
 
-/// Noise from a real receiver that happens to look like two frames in a row.
-#[test]
-fn noise_is_no_transmission() {
-    let bytes = include_bytes!("data/pluto_noise_384k.cs8");
-    let mut iq: Vec<_> = (bytes.as_chunks::<2>().0.iter())
+/// Interleaved signed 8-bit IQ.
+fn noise(bytes: &[u8]) -> Vec<Complex32> {
+    (bytes.as_chunks::<2>().0.iter())
         .map(|[i, q]| Complex32::new(f32::from(*i as i8), f32::from(*q as i8)) / 32768.0)
-        .collect();
-    Mixer::new(100_000.0, IQ_RATE.into()).process(&mut iq);
+        .collect()
+}
+
+fn expect_nothing(mut iq: Vec<Complex32>) {
     // The receiver's filters start empty, and it looks at whole frames.
     iq.resize(iq.len() + IQ_RATE as usize / 5, Complex32::default());
     assert_eq!(decode(&iq), []);
+}
+
+/// Noise from a real receiver that happens to look like two frames in a row.
+#[test]
+fn noise_is_no_transmission() {
+    let mut iq = noise(include_bytes!("data/pluto_noise_384k.cs8"));
+    Mixer::new(100_000.0, IQ_RATE.into()).process(&mut iq);
+    expect_nothing(iq);
+}
+
+/// Noise that happens to look like link setup data with a valid checksum.
+#[test]
+fn noise_with_a_valid_checksum_is_no_station() {
+    expect_nothing(noise(include_bytes!("data/lsf_noise_384k.cs8")));
 }

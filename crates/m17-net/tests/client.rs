@@ -1,7 +1,7 @@
 use m17_net::{
     client::{
-        Client, Config, ConfigError, Event, FIRST_RETRY, LINK_TIMEOUT, Lost, STREAM_TIMEOUT,
-        SendError, TAKEOVER,
+        Client, Config, ConfigError, Event, FIRST_REFUSED, FIRST_RETRY, LINK_TIMEOUT, Lost,
+        MAX_REFUSED, STREAM_TIMEOUT, SendError, TAKEOVER,
     },
     packet::{self, FromReflector, LAST_FRAME, StreamPacket},
     sim::Reflector,
@@ -15,6 +15,7 @@ use std::{
 
 const MS: Duration = Duration::from_millis(1);
 const SECOND: Duration = Duration::from_secs(1);
+const MINUTE: Duration = Duration::from_secs(60);
 const ACKN: &[u8] = b"ACKN";
 const NACK: &[u8] = b"NACK";
 
@@ -200,6 +201,30 @@ fn a_ping_replaces_a_lost_ackn() {
     );
 }
 
+/// Lets time pass until `end`, with a reflector that gives this answer to every
+/// CONN. Returns when each CONN went out, and the events.
+fn answered(c: &mut Client, end: Instant, answer: &[u8]) -> (Vec<Instant>, Vec<Event>) {
+    let (mut conns, mut seen) = (Vec::new(), Vec::new());
+    while let Some(at) = c.next_timeout().filter(|at| *at < end) {
+        c.poll(at);
+        for d in sent(c) {
+            if d.starts_with(b"CONN") {
+                conns.push(at);
+                c.receive(at, answer);
+            }
+        }
+        seen.extend(events(c));
+        if c.is_linked() {
+            break;
+        }
+    }
+    (conns, seen)
+}
+
+fn rejected(wait: Duration) -> Event {
+    Event::Rejected { wait }
+}
+
 #[test]
 fn a_refusal_counts_the_second_time() {
     let now = Instant::now();
@@ -211,10 +236,65 @@ fn a_refusal_counts_the_second_time() {
     let kinds: Vec<_> = sent(&mut c).iter().map(|d| d[..4].to_vec()).collect();
     assert_eq!(kinds, [b"CONN", b"DISC", b"CONN"]);
     c.receive(now + SECOND, NACK);
-    assert_eq!(events(&mut c), [Event::Rejected]);
-    c.poll(now + 1000 * SECOND);
-    assert!(sent(&mut c).is_empty());
-    assert_eq!(c.next_timeout(), None);
+    assert_eq!(events(&mut c), [rejected(FIRST_REFUSED)]);
+}
+
+#[test]
+fn a_reflector_that_refuses_for_weeks_is_asked_less_and_less_often() {
+    let start = Instant::now();
+    let mut c = client(start);
+    let end = start + 28 * 24 * 60 * MINUTE;
+    let (conns, seen) = answered(&mut c, end, NACK);
+    let waits: Vec<_> = conns.windows(2).map(|w| w[1] - w[0]).collect();
+    assert_eq!(waits[0], SECOND);
+    assert_eq!(waits[1..7], [1, 2, 4, 8, 16, 32].map(|m| m * MINUTE));
+    assert!(waits[7..].iter().all(|w| *w == MAX_REFUSED));
+    // 24 a day, and a few more at first.
+    assert_eq!(conns.len(), 28 * 24 + 6);
+    // Each refusal is told, with the time to the next try.
+    let told: Vec<_> = waits[1..].iter().map(|w| rejected(*w)).collect();
+    assert_eq!(seen[..told.len()], told);
+    assert_eq!(seen.len(), told.len() + 1);
+
+    // Somebody has changed a setting there.
+    let (conns, seen) = answered(&mut c, end + MAX_REFUSED, ACKN);
+    assert_eq!((conns.len(), seen), (1, vec![Event::Linked]));
+}
+
+#[test]
+fn a_refusal_after_a_link_starts_from_the_beginning() {
+    let start = Instant::now();
+    let mut c = client(start);
+    answered(&mut c, start + 600 * MINUTE, NACK);
+    let (conns, _) = answered(&mut c, start + 700 * MINUTE, ACKN);
+    let linked = conns[0];
+    c.receive(linked + SECOND, &from_reflector(b"DISC"));
+    assert_eq!(events(&mut c), [Event::Lost(Lost::Dropped)]);
+    let (conns, seen) = answered(&mut c, linked + 2 * MINUTE, NACK);
+    let again = linked + SECOND + FIRST_RETRY;
+    let expected = [again, again + SECOND, again + SECOND + FIRST_REFUSED];
+    assert_eq!(conns, expected);
+    assert_eq!(seen, [rejected(FIRST_REFUSED), rejected(2 * FIRST_REFUSED)]);
+}
+
+#[test]
+fn nothing_that_arrives_changes_the_wait() {
+    let start = Instant::now();
+    let mut c = client(start);
+    let (_, seen) = answered(&mut c, start + 2 * SECOND, NACK);
+    assert_eq!(seen, [rejected(FIRST_REFUSED)]);
+    let next = c.next_timeout();
+    assert_eq!(next, Some(start + SECOND + FIRST_REFUSED));
+    for s in 2..FIRST_REFUSED.as_secs() as u32 {
+        let disc = from_reflector(b"DISC");
+        for d in [b"DISC", NACK, ACKN, &disc, &from_reflector(b"PING")] {
+            c.receive(start + s * SECOND, d);
+        }
+        c.receive(start + s * SECOND, &frame(1, 0).to_bytes());
+    }
+    assert!(!c.is_linked());
+    assert_eq!((events(&mut c), sent(&mut c)), (vec![], vec![]));
+    assert_eq!(c.next_timeout(), next);
 }
 
 #[test]

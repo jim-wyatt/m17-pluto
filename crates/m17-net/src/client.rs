@@ -22,8 +22,17 @@ pub const STREAM_TIMEOUT: Duration = Duration::from_millis(1600);
 pub const TAKEOVER: Duration = Duration::from_millis(240);
 /// Say so when this many CONNs in a row got no answer.
 pub const UNANSWERED: u32 = 2;
-/// After a refusal, before the one other attempt.
+/// After the first refusal, which may be a misunderstanding.
 const NACK_RETRY: Duration = Duration::from_secs(1);
+/// Wait after a refusal that counts. A reflector that still has an old link of
+/// ours forgets it within `LINK_TIMEOUT`, so the first wait is longer than that.
+/// The refusals that <https://github.com/M17-Project/M17_inet> lists (no such
+/// module, a blocked callsign) stand until somebody changes a setting, so the
+/// wait doubles, up to `MAX_REFUSED`.
+pub const FIRST_REFUSED: Duration = Duration::from_secs(60);
+/// One small datagram an hour, and a line or two in the reflector's log, bother
+/// nobody.
+pub const MAX_REFUSED: Duration = Duration::from_secs(3600);
 /// How far a frame number may run ahead of, or lag behind, the newest one.
 const MAX_AHEAD: u16 = 250;
 const MAX_LATE: u16 = 32;
@@ -72,8 +81,11 @@ pub enum Event {
     Unanswered,
     /// The link went down. The client keeps trying to restore it.
     Lost(Lost),
-    /// The reflector refuses us. The client has given up.
-    Rejected,
+    /// The reflector refuses us. Comes again each time it does, and the client
+    /// asks again after `wait`.
+    Rejected {
+        wait: Duration,
+    },
     /// A frame of the stream being received. Duplicates are removed, but frames
     /// can be missing or out of order.
     Frame(StreamPacket),
@@ -106,12 +118,12 @@ enum State {
     Linking {
         next_conn: Instant,
         gap: Duration,
-        refused: bool,
+        /// Once refused: how long to wait after the next refusal.
+        refused: Option<Duration>,
     },
     Linked {
         last_heard: Instant,
     },
-    Rejected,
     Closed,
 }
 
@@ -179,7 +191,7 @@ impl Client {
             state: State::Linking {
                 next_conn: now,
                 gap: FIRST_RETRY,
-                refused: false,
+                refused: None,
             },
             attempts: 0,
             incoming: None,
@@ -216,7 +228,7 @@ impl Client {
         let link = match self.state {
             State::Linking { next_conn, .. } => Some(next_conn),
             State::Linked { last_heard } => Some(last_heard + LINK_TIMEOUT),
-            State::Rejected | State::Closed => None,
+            State::Closed => None,
         };
         let stream = self.incoming.map(|s| s.last_heard + STREAM_TIMEOUT);
         [link, stream].into_iter().flatten().min()
@@ -256,7 +268,7 @@ impl Client {
     pub fn receive(&mut self, now: Instant, datagram: &[u8]) {
         // Timers first: what arrives after a timeout belongs to what follows it.
         self.poll(now);
-        if matches!(self.state, State::Rejected | State::Closed) {
+        if self.state == State::Closed {
             return;
         }
         let Some(message) = FromReflector::parse(datagram) else {
@@ -273,20 +285,25 @@ impl Client {
                 self.attempts = 0;
                 self.push(Event::Linked);
             }
-            // mrefd also refuses a client it has linked already, which happens
-            // when its ACKN got lost. Leave and ask again, once.
-            (FromReflector::Nack, State::Linking { refused: false, .. }) if self.attempts > 0 => {
-                self.send(&packet::disc(&self.address));
+            (FromReflector::Nack, State::Linking { refused, .. }) if self.attempts > 0 => {
+                let (wait, next) = match refused {
+                    // mrefd also refuses a client it has linked already, which
+                    // happens when its ACKN got lost. Leave and ask again, once.
+                    None => {
+                        self.send(&packet::disc(&self.address));
+                        (NACK_RETRY, FIRST_REFUSED)
+                    }
+                    Some(wait) => {
+                        self.push(Event::Rejected { wait });
+                        (wait, (wait * 2).min(MAX_REFUSED))
+                    }
+                };
                 self.attempts = 0;
                 self.state = State::Linking {
-                    next_conn: now + NACK_RETRY,
+                    next_conn: now + wait,
                     gap: FIRST_RETRY,
-                    refused: true,
+                    refused: Some(next),
                 };
-            }
-            (FromReflector::Nack, State::Linking { .. }) if self.attempts > 0 => {
-                self.state = State::Rejected;
-                self.push(Event::Rejected);
             }
             (FromReflector::Disc, State::Linked { .. }) => {
                 self.lose(now, Lost::Dropped, now + FIRST_RETRY);
@@ -350,7 +367,7 @@ impl Client {
         self.state = State::Linking {
             next_conn,
             gap: FIRST_RETRY,
-            refused: false,
+            refused: None,
         };
         self.push(Event::Lost(why));
     }

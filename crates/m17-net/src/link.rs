@@ -69,7 +69,7 @@ impl Link {
             self.client.poll(now);
             self.flush();
             if let Some(event) = self.client.event() {
-                if matches!(event, Event::Lost(Lost::Timeout)) {
+                if matches!(event, Event::Lost(Lost::Timeout) | Event::Rejected { .. }) {
                     // The reflector may have moved.
                     self.socket = None;
                 }
@@ -289,6 +289,24 @@ mod tests {
         assert!(link.lookup.is_none() && link.waiting.is_none() && !link.has_address());
         link.look_up();
         assert!(link.lookup.is_some());
+    }
+
+    /// It may have moved, and the next try can be an hour away.
+    #[test]
+    fn a_reflector_that_refuses_is_looked_up_again() {
+        let (socket, port) = reflector();
+        let mut link = link(port, open);
+        thread::spawn(move || {
+            let mut buffer = [0; 64];
+            while let Ok((n, from)) = socket.recv_from(&mut buffer) {
+                if buffer[..n].starts_with(b"CONN") {
+                    socket.send_to(b"NACK", from).unwrap();
+                }
+            }
+        });
+        let event = link.next(8000 * MS);
+        assert!(matches!(event, Some(Event::Rejected { .. })), "{event:?}");
+        assert!(!link.has_address());
     }
 
     #[test]

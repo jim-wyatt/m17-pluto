@@ -18,6 +18,8 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - A read-only status page, off unless configured: the reflector link, who is
   talking, the radio, the transmitter, the last stations heard, the load and the
   log.
+- When a reflector refuses the link, the hotspot asks again after a minute, and
+  then less and less often, down to once an hour. The status page shows when.
 - `--check` checks the configuration without a radio and says what it means. It
   refuses an enabled transmitter on a channel that is not allowed, and a hotspot
   on a Pluto then does not start. `--help` and `--version`.

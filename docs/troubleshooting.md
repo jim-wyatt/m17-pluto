@@ -86,10 +86,16 @@ so occasional overruns there say little about other machines.
 If the line ends with `it cannot be looked up or reached: check the host name and
 your network`, the host name is wrong or there is no network.
 
-### `reflector: ... refused the link, giving up`
+### `reflector: ... refused the link: check the module, ...`
 
 The reflector said no. Check the module letter and whether your callsign is
-allowed there.
+allowed there. After a change to `hotspot.toml`, restart the hotspot: it then asks
+again at once.
+
+Otherwise it asks again after a minute, then after 2, 4, 8, 16 and 32 minutes, and
+then once an hour, so it comes back by itself when the reflector changes its mind.
+The log says this once, until there has been a link. The status page shows the
+time of the next try.
 
 ### `..., not relayed: callsign is not in relay_from`
 
