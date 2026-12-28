@@ -1,0 +1,129 @@
+//! Hostile transmissions, after the receiver: what is relayed and what is sent
+//! back as an echo, connected as in `hotspot::run`.
+#![no_main]
+
+use arbitrary::Arbitrary;
+use hotspot::{
+    air::{Air, Order},
+    relay::{Action, MAX_FRAMES, Recorder, Relay},
+};
+use libfuzzer_sys::fuzz_target;
+use m17_net::packet::StreamPacket;
+use m17_phy::rx::{Event, Signal};
+use m17_sys::{Lsf, StreamFrame};
+use std::time::{Duration, Instant};
+
+#[derive(Arbitrary, Debug)]
+enum Op {
+    /// From somebody who may be relayed. Bits of TYPE as they come.
+    Allowed {
+        echo: bool,
+        kind: u16,
+    },
+    Lsf([u8; 28]),
+    /// `count` frames with numbers `step` apart.
+    Frames {
+        number: u16,
+        step: i8,
+        count: u16,
+        synced: bool,
+    },
+    End {
+        timed_out: bool,
+    },
+}
+
+fuzz_target!(|input: (u16, Vec<Op>)| {
+    let (first_id, ops) = input;
+    let mut relay = Relay::new(&["W1AW".into()], first_id);
+    let mut recorder = Recorder::default();
+    let mut air = Air::new("W1AW", None, 0).unwrap();
+    let mut now = Instant::now();
+    let (mut heard, mut open) = (0u32, None::<u16>);
+    let mut left = 10_000u16;
+    let signal = Signal {
+        offset_hz: 0.0,
+        deviation_hz: 2400.0,
+    };
+    for op in ops {
+        let events = match op {
+            Op::Allowed { echo, kind } => {
+                let to = if echo { "ECHO" } else { "@ALL" };
+                vec![Event::Lsf(Lsf::new("W1AW", to, kind | 5).unwrap())]
+            }
+            Op::Lsf(lsd) => vec![Event::Lsf(Lsf::from_lsd(&lsd))],
+            Op::Frames {
+                number,
+                step,
+                count,
+                synced,
+            } => {
+                let count = count.min(left);
+                left -= count;
+                (0..count)
+                    .map(|i| Event::Frame {
+                        frame: StreamFrame {
+                            frame_number: number.wrapping_add(i.wrapping_mul(step as u16)),
+                            payload: [i as u8; 16],
+                            lich: None,
+                            metric: 0,
+                        },
+                        synced,
+                        signal,
+                    })
+                    .collect()
+            }
+            Op::End { timed_out } => vec![Event::End { timed_out }],
+        };
+        for event in events {
+            let ends = matches!(event, Event::End { .. });
+            heard += u32::from(matches!(event, Event::Frame { .. }));
+            let mut actions = Vec::new();
+            relay.process(&event, &mut actions);
+            for action in actions {
+                let Action::Send(packet) = action else {
+                    continue;
+                };
+                // The reflector takes one stream at a time, and not number 0.
+                assert_ne!(packet.stream_id, 0);
+                assert!(open.is_none_or(|id| id == packet.stream_id), "two at once");
+                open = (!packet.is_last()).then_some(packet.stream_id);
+                assert_eq!(StreamPacket::parse(&packet.to_bytes()), Some(packet));
+                if packet.lsf.dst() == "ECHO" {
+                    recorder.push(&packet);
+                }
+            }
+            if !ends {
+                continue;
+            }
+            assert_eq!(open, None, "the reflector still waits for the rest");
+            let Some((lsf, payloads)) = recorder.take() else {
+                heard = 0;
+                continue;
+            };
+            // It never talks longer than whoever it answers.
+            let most = heard + 1;
+            heard = 0;
+            assert!(
+                payloads.len() as u32 <= most.min(MAX_FRAMES),
+                "{} of {most}",
+                payloads.len()
+            );
+            air.echo(now, &lsf, payloads);
+            let mut orders = Vec::new();
+            while !air.idle() {
+                now += Duration::from_millis(40);
+                let before = orders.len();
+                air.poll(now, &mut orders);
+                if orders[before..].contains(&Order::Unkey) {
+                    air.finished(now);
+                }
+            }
+            let symbols = |o: &&Order| matches!(o, Order::Symbols(_));
+            let sent = orders.iter().filter(symbols).count() as u32;
+            // Preamble, LSF and end marker as well.
+            assert!(sent <= most + 3, "{sent} for {most}");
+            now += Duration::from_secs(1);
+        }
+    }
+});

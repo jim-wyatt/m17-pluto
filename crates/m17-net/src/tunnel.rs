@@ -4,12 +4,13 @@
 //! Each datagram goes behind its length in two bytes. An empty one only says
 //! that this end is still there.
 
-use crate::link::open;
+use crate::link::{Open, open};
 use std::{
     io::{self, ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddr, UdpSocket},
     sync::{
         Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering::SeqCst},
         mpsc::{RecvTimeoutError, channel},
     },
     thread,
@@ -74,28 +75,47 @@ impl End for Board {
 pub struct Remote {
     host: String,
     port: u16,
+    /// `open`, except in tests.
+    open: Open,
     /// The socket, and when it was opened or last received something.
-    socket: Mutex<(Option<Arc<UdpSocket>>, Instant)>,
+    socket: Arc<Mutex<(Option<Arc<UdpSocket>>, Instant)>>,
+    /// A thread is looking the reflector up.
+    busy: Arc<AtomicBool>,
 }
 
 impl Remote {
     pub fn new(host: &str, port: u16) -> Self {
-        let remote = Remote {
+        let socket = connect(open, host, port).ok();
+        Remote {
             host: host.to_owned(),
             port,
-            socket: Mutex::new((None, Instant::now())),
-        };
-        remote.reopen();
-        remote
+            open,
+            socket: Arc::new(Mutex::new((socket, Instant::now()))),
+            busy: Arc::default(),
+        }
     }
 
+    /// In a thread, as looking up the name can take a minute, and the other end
+    /// must keep hearing from us.
     fn reopen(&self) {
-        // Outside the lock, as looking up the name can take long.
-        let socket = open(&self.host, self.port).and_then(|s| {
-            s.set_read_timeout(Some(POLL))?;
-            Ok(Arc::new(s))
+        if self.busy.swap(true, SeqCst) {
+            return;
+        }
+        let (open, host, port) = (self.open, self.host.clone(), self.port);
+        let (current, busy) = (self.socket.clone(), self.busy.clone());
+        let started = thread::Builder::new().spawn(move || {
+            let socket = connect(open, &host, port);
+            let mut current = current.lock().unwrap_or_else(PoisonError::into_inner);
+            // An old address is better than none.
+            if let Ok(socket) = socket {
+                current.0 = Some(socket);
+            }
+            current.1 = Instant::now();
+            busy.store(false, SeqCst);
         });
-        *self.socket.lock().unwrap_or_else(PoisonError::into_inner) = (socket.ok(), Instant::now());
+        if started.is_err() {
+            self.busy.store(false, SeqCst);
+        }
     }
 
     fn socket(&self) -> (Option<Arc<UdpSocket>>, Instant) {
@@ -104,6 +124,12 @@ impl Remote {
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
+}
+
+fn connect(open: Open, host: &str, port: u16) -> io::Result<Arc<UdpSocket>> {
+    let socket = open(host, port)?;
+    socket.set_read_timeout(Some(POLL))?;
+    Ok(Arc::new(socket))
 }
 
 impl End for Remote {
@@ -118,7 +144,6 @@ impl End for Remote {
         if heard.elapsed() > STALE {
             // The reflector or this computer may have a new address.
             self.reopen();
-            return None;
         }
         let started = Instant::now();
         let received = socket.and_then(|s| s.recv(buffer).ok());
@@ -227,6 +252,34 @@ fn write(output: &mut impl Write, datagram: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The other end gives up when it hears nothing for a while.
+    #[test]
+    fn a_slow_lookup_does_not_stop_the_keep_alives() {
+        let reflector = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = reflector.local_addr().unwrap().port();
+        let mut remote = Remote::new("127.0.0.1", port);
+        let old = remote.socket().0.unwrap();
+        remote.open = |host, port| {
+            thread::sleep(Duration::from_millis(1500));
+            open(host, port)
+        };
+        // As if nothing had come from the reflector for too long.
+        let long_ago = Instant::now().checked_sub(STALE * 2).unwrap();
+        remote.socket.lock().unwrap().1 = long_ago;
+        let started = Instant::now();
+        assert_eq!(remote.receive(&mut [0; 64]), None);
+        assert!(started.elapsed() < Duration::from_millis(1200));
+        // The old address still works in the meantime.
+        let to = old.local_addr().unwrap();
+        reflector.send_to(b"PING", to).unwrap();
+        assert_eq!(remote.receive(&mut [0; 64]), Some(4));
+        let deadline = started + Duration::from_secs(10);
+        while Arc::ptr_eq(&remote.socket().0.unwrap(), &old) {
+            assert!(Instant::now() < deadline, "no new socket");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
 
     #[test]
     fn datagrams_survive_and_damage_is_an_error() {

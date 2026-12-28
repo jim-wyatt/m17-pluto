@@ -53,6 +53,14 @@ impl StreamPacket {
     }
 }
 
+/// Whether this frame of a signed stream holds the signature or what it needs, and
+/// no voice. They come last: 7FFB, 7FFC, 7FFD, 7FFE and FFFF, whatever the number
+/// before. See "Digital Signatures" in M17_spec 2.2.0.
+pub fn is_signature(lsf: &Lsf, frame_number: u16) -> bool {
+    const SIGNED: u16 = 1 << 11;
+    lsf.type_field() & SIGNED != 0 && matches!(frame_number, 0x7FFB..=0x7FFE | 0xFFFF)
+}
+
 /// What a reflector sends to a client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FromReflector {

@@ -309,3 +309,57 @@ fn a_transmission_stops_before_180_seconds() {
     let unkeys = b.orders.iter().filter(|o| **o == Order::Unkey).count();
     assert_eq!((keys, unkeys), (1, 1));
 }
+
+/// The computer paused, and the transmitter stopped for want of frames.
+#[test]
+fn a_stream_goes_on_after_an_interruption() {
+    let mut b = Bench::new();
+    b.step(0, Step::Start(talker(TYPE_VOICE_STREAM)));
+    b.step(0, frame(0));
+    let sent = b.orders.len();
+    b.air.interrupted(b.at(300));
+    assert!(b.air.busy(b.at(400)));
+    b.step(320, frame(8));
+    assert_eq!(b.orders.len(), sent);
+    b.step(520, frame(13));
+    assert_eq!(b.orders.iter().filter(|o| **o == Order::Key).count(), 2);
+
+    // The time limit covers both parts.
+    let symbols = |b: &Bench| {
+        let is_symbols = |o: &&Order| matches!(o, Order::Symbols(_));
+        b.orders.iter().filter(is_symbols).count()
+    };
+    for n in 14..2 * MAX_FRAMES {
+        b.step(40 * n, frame(n as u16));
+    }
+    assert!(symbols(&b) <= MAX_FRAMES as usize + 1);
+    assert!(b.orders.iter().rev().any(|o| *o == Order::Unkey));
+}
+
+#[test]
+fn an_interrupted_echo_is_over() {
+    let mut b = Bench::new();
+    b.air
+        .echo(b.start, &talker(TYPE_VOICE_STREAM), vec![Some([1; 16]); 50]);
+    let due = ECHO_DELAY.as_millis() as u32;
+    b.poll(due);
+    b.air.interrupted(b.at(due + 300));
+    let sent = b.orders.len();
+    b.poll(due + 2000);
+    assert_eq!(b.orders.len(), sent);
+    assert!(b.air.idle());
+}
+
+#[test]
+fn a_computer_that_is_too_slow_gives_up() {
+    let mut b = Bench::new();
+    b.step(0, Step::Start(talker(TYPE_VOICE_STREAM)));
+    for n in 0..500u32 {
+        b.step(40 * n, frame(n as u16));
+        if n % 10 == 5 {
+            b.air.interrupted(b.at(40 * n + 20));
+        }
+    }
+    let keyed = b.orders.iter().filter(|o| **o == Order::Key).count();
+    assert_eq!(keyed, 4);
+}

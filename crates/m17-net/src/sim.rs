@@ -159,6 +159,7 @@ impl Reflector {
         let (from, module) = (self.stations[i].from, self.stations[i].module);
         match self.streams.iter_mut().find(|s| s.module == module) {
             Some(s) if s.stream_id != frame.stream_id => return,
+            None if frame.stream_id == 0 => return,
             Some(s) => s.last_heard = now,
             None => self.streams.push(Stream {
                 module,

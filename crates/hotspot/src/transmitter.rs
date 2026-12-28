@@ -9,7 +9,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::SeqCst},
-        mpsc::{Receiver, Sender, SyncSender, channel, sync_channel},
+        mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -110,6 +110,7 @@ pub struct Transmitter {
     orders: Option<SyncSender<Order>>,
     notes: Receiver<String>,
     on_air: Arc<AtomicBool>,
+    starved: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -124,8 +125,9 @@ impl Transmitter {
         let (orders, inbox) = sync_channel(25);
         let (outbox, notes) = channel();
         let on_air = Arc::new(AtomicBool::new(false));
+        let starved = Arc::new(AtomicBool::new(false));
         let thread = thread::spawn({
-            let on_air = on_air.clone();
+            let (on_air, starved) = (on_air.clone(), starved.clone());
             move || {
                 let inbox = Inbox {
                     orders: Some(inbox),
@@ -136,7 +138,7 @@ impl Transmitter {
                     inbox.orders.as_ref().unwrap(),
                     sink,
                     limit,
-                    &on_air,
+                    (&on_air, &starved),
                     &outbox,
                 );
             }
@@ -145,6 +147,7 @@ impl Transmitter {
             orders: Some(orders),
             notes,
             on_air,
+            starved,
             thread: Some(thread),
         }
     }
@@ -154,6 +157,8 @@ impl Transmitter {
     pub fn send(&self, order: Order) {
         let key = order == Order::Key;
         if key {
+            // Not left over from the one before, even if this one gets nowhere.
+            self.starved.store(false, SeqCst);
             self.on_air.store(true, SeqCst);
         }
         let sent = self
@@ -168,6 +173,12 @@ impl Transmitter {
     /// From `Key` until the sink has stopped.
     pub fn on_air(&self) -> bool {
         self.on_air.load(SeqCst)
+    }
+
+    /// Whether the last transmission stopped because the next frame did not
+    /// come, and not for a fault.
+    pub fn starved(&self) -> bool {
+        self.starved.load(SeqCst)
     }
 
     /// What went wrong, for the log.
@@ -225,7 +236,7 @@ fn work(
     orders: &Receiver<Order>,
     mut sink: Box<dyn Sink>,
     limit: Duration,
-    on_air: &AtomicBool,
+    (on_air, starved): (&AtomicBool, &AtomicBool),
     notes: &Sender<String>,
 ) {
     while let Ok(order) = orders.recv() {
@@ -236,14 +247,19 @@ fn work(
                 on_air,
                 notes,
             };
-            if let Err(e) = transmission(orders, &mut *keyed.sink, limit) {
+            if let Err(e) = transmission(orders, &mut *keyed.sink, limit, starved) {
                 let _ = notes.send(format!("TX: stopped: {e}"));
             }
         }
     }
 }
 
-fn transmission(orders: &Receiver<Order>, sink: &mut dyn Sink, limit: Duration) -> io::Result<()> {
+fn transmission(
+    orders: &Receiver<Order>,
+    sink: &mut dyn Sink,
+    limit: Duration,
+    starved: &AtomicBool,
+) -> io::Result<()> {
     let started = Instant::now();
     let max_samples = (limit.as_secs_f64() * f64::from(IQ_RATE)) as usize;
     let (mut modulator, mut samples) = (Modulator::default(), 0);
@@ -262,7 +278,10 @@ fn transmission(orders: &Receiver<Order>, sink: &mut dyn Sink, limit: Duration) 
             }
             Ok(Order::Note(_)) => continue,
             Ok(Order::Key) => return Err(io::Error::other("a new one started")),
-            Err(_) => return Err(io::Error::other("the next frame did not come")),
+            Err(e) => {
+                starved.store(e == RecvTimeoutError::Timeout, SeqCst);
+                return Err(io::Error::other("the next frame did not come"));
+            }
         };
         if samples + iq.len() > max_samples || started.elapsed() > limit {
             return Err(io::Error::other("the time limit was reached"));
@@ -369,12 +388,14 @@ mod tests {
         }
         wait(&t);
         assert!(t.note().unwrap().contains("limit"));
+        assert!(!t.starved());
         assert_eq!(memory.0.lock().unwrap().0.len(), 10 * 192 * 80);
 
         t.send(Order::Key);
         t.send(Order::Symbols(m17_sys::preamble()));
         wait(&t);
         assert!(t.note().unwrap().contains("did not come"));
+        assert!(t.starved());
 
         t.send(Order::Key);
         drop(t);

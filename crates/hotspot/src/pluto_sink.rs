@@ -50,7 +50,11 @@ impl Sink for PlutoSink {
         let (ready, started) = sync_channel(1);
         let (uri, settings) = (self.uri.clone(), self.settings);
         let thread = thread::spawn(move || {
-            transmit(&uri, &settings, &ready, &blocks).map_err(io::Error::other)
+            let result = transmit(&uri, &settings, &ready, &blocks);
+            // Before `ready`, so that after a failed `start` no block is taken.
+            drop(blocks);
+            drop(ready);
+            result.map_err(io::Error::other)
         });
         self.running = Some((send, thread));
         // If it fails, `stop` says why.

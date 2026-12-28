@@ -8,9 +8,10 @@ neither crashes nor breaks its own rules.
 | `reflector` | datagrams from a reflector | few answers per datagram, never on the air for longer than 180 s, playback soon over once the reflector is silent |
 | `frames` | symbols of single frames from the air | only listed callsigns and plain voice are relayed, for 180 s at most |
 | `receiver` | whole radio signals | transmissions end, and the next good one is received whatever came before |
+| `relay` | received transmissions, after the receiver | one stream at a time goes to the reflector and each one ends, an echo is no longer than what was heard |
 
-libm17 stops on undefined behaviour in all three, and on bad memory accesses in the
-first two.
+libm17 stops on undefined behaviour in all of them, and on bad memory accesses in all
+but `receiver`.
 
 It needs clang and a nightly compiler, which nothing else here does:
 

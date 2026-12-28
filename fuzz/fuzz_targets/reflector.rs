@@ -35,6 +35,8 @@ enum Op {
     /// Somebody talks on the radio, or stops.
     Heard(bool),
     TransmitterStopped,
+    /// It stopped for want of frames.
+    TransmitterStarved,
 }
 
 struct World {
@@ -70,6 +72,9 @@ impl World {
             }
         }
         let (mut steps, mut orders) = (Vec::new(), Vec::new());
+        if self.air.busy(self.now) {
+            self.playout.hold(self.now);
+        }
         self.playout.poll(self.now, &mut steps);
         for step in &steps {
             self.air.step(self.now, step, &mut orders);
@@ -177,6 +182,12 @@ fuzz_target!(|ops: Vec<Op>| {
                 if world.keyed {
                     world.keyed = false;
                     world.air.finished(world.now);
+                }
+            }
+            Op::TransmitterStarved => {
+                if world.keyed {
+                    world.keyed = false;
+                    world.air.interrupted(world.now);
                 }
             }
         }

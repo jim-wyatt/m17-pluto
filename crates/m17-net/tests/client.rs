@@ -639,3 +639,45 @@ fn recovers_when_the_reflector_thinks_we_are_linked() {
     assert_eq!(answers, [ACKN, NACK, b"DISC", ACKN]);
     assert_eq!(events(&mut c), [Event::Linked]);
 }
+
+#[test]
+fn a_signature_is_no_voice_but_ends_the_stream() {
+    let now = Instant::now();
+    let mut c = linked(now);
+    let mut signed = frame(7, 0);
+    signed.lsf = Lsf::new("N0CALL", "@ALL", TYPE_VOICE_STREAM | 1 << 11).unwrap();
+    for n in [0, 1, 2, 0x7FFB, 0x7FFC, 0x7FFD, 0x7FFE, 0xFFFF] {
+        signed.frame_number = n;
+        c.receive(now, &signed.to_bytes());
+    }
+    let got = events(&mut c);
+    assert_eq!(got.len(), 4);
+    let end = Event::End {
+        stream_id: 7,
+        timed_out: false,
+    };
+    assert_eq!(got[3], end);
+    assert_eq!(c.dropped().frames, 0);
+    // By itself it does not start a stream.
+    let mut c = linked(now);
+    c.receive(now, &signed.to_bytes());
+    signed.frame_number = 0x7FFB;
+    c.receive(now, &signed.to_bytes());
+    assert_eq!(events(&mut c), []);
+}
+
+/// mrefd: "Incoming stream has zero streamID".
+#[test]
+fn the_simulator_refuses_stream_id_0_too() {
+    let now = Instant::now();
+    let mut r = Reflector::new("M17-TST", "A", now).unwrap();
+    for (n, callsign) in [(1, "W1AW"), (2, "N0CALL")] {
+        let address = m17_sys::address(callsign).unwrap();
+        r.receive(now, station(n), &packet::conn(&address, b'A', false));
+    }
+    while r.transmit().is_some() {}
+    r.receive(now, station(1), &frame(0, 0).to_bytes());
+    assert_eq!(r.transmit(), None);
+    r.receive(now, station(1), &frame(1, 0).to_bytes());
+    assert!(r.transmit().is_some());
+}

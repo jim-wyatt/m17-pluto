@@ -95,6 +95,7 @@ pub enum Lost {
 /// Why a frame was not sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SendError {
+    /// Or the network would not take it.
     NotLinked,
     ListenOnly,
 }
@@ -375,6 +376,13 @@ impl Client {
                 if (1..=MAX_AHEAD).contains(&ahead) {
                     s.seen = s.seen.checked_shl(ahead.into()).unwrap_or(0) | 1;
                     s.newest = number;
+                } else if packet::is_signature(&frame.lsf, frame.frame_number) {
+                    // Not voice, and numbered far ahead of it.
+                    s.last_heard = now;
+                    if frame.is_last() {
+                        self.end_stream(now, false);
+                    }
+                    return;
                 } else if frame.frame_number == LAST_FRAME {
                     // Some hotspots end with a filler numbered 0, whatever came
                     // before. It ends the stream, but is no frame of it.
@@ -394,6 +402,10 @@ impl Client {
                     .is_some_and(|(old, at)| old == id && now < at + STREAM_TIMEOUT)
                 {
                     self.dropped.frames += 1;
+                    return;
+                }
+                if packet::is_signature(&frame.lsf, frame.frame_number) {
+                    // We missed the voice.
                     return;
                 }
                 self.incoming = Some(Incoming {

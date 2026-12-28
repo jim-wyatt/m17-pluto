@@ -274,3 +274,103 @@ fn echo() {
     assert_eq!(payloads(&events), over, "{log:?}");
     assert_eq!(events.last(), Some(&rx::Event::End { timed_out: false }));
 }
+
+/// Like a real one, which needs a moment to stop.
+struct Slow(Antenna);
+
+impl Sink for Slow {
+    fn start(&mut self) -> std::io::Result<()> {
+        self.0.start()
+    }
+    fn write(&mut self, iq: &[Complex32]) -> std::io::Result<()> {
+        self.0.write(iq)
+    }
+    fn stop(&mut self) -> std::io::Result<()> {
+        thread::sleep(Duration::from_millis(150));
+        Ok(())
+    }
+}
+
+/// Stops the whole program for a while at one step.
+struct Stall(u32);
+
+impl Output for Stall {
+    fn step(&mut self, _: &Step) {
+        self.0 = self.0.wrapping_sub(1);
+        if self.0 == 0 {
+            thread::sleep(Duration::from_millis(500));
+        }
+    }
+}
+
+/// Reflector streams of these lengths, one right after the other, and what goes
+/// on the air: the first byte of each frame, by transmission.
+fn from_reflector(lengths: &[u16], stall_at: u32) -> Vec<Vec<u8>> {
+    let server = Server::start();
+    let mut other = other_client(server.port);
+    let config = Config::parse(&format!(
+        "callsign = \"W1AW\"\n[reflector]\nhost = \"127.0.0.1\"\nport = {}\n\
+         module = \"A\"\n[transmit]\nenabled = true\n",
+        server.port
+    ))
+    .unwrap();
+    let antenna = Antenna::default();
+    let program = thread::spawn({
+        let antenna = antenna.clone();
+        move || {
+            let permit = Permit::new(&config, true).unwrap();
+            let transmitter = Transmitter::new(&permit, Box::new(Slow(antenna)));
+            // Somebody who is not relayed, for a second.
+            let source = Source::recording(RECORDING, Format::Cs16, 125_000, 0.0).unwrap();
+            let stop = AtomicBool::new(false);
+            let mut output = Stall(stall_at);
+            run(
+                &config,
+                source,
+                Some(transmitter),
+                &mut output,
+                &mut |_| {},
+                &stop,
+            )
+            .unwrap();
+        }
+    });
+    // Until the channel is clear.
+    let wait = Instant::now() + Duration::from_millis(2000);
+    while Instant::now() < wait {
+        other.next(Duration::from_millis(20));
+    }
+    let lsf = Lsf::new("N0CALL", "@ALL", TYPE_VOICE_STREAM).unwrap();
+    let (mut n, mut due) = (0, Instant::now());
+    for (id, length) in (1..).zip(lengths) {
+        for i in 0..*length {
+            let last = if i + 1 == *length { LAST_FRAME } else { 0 };
+            other.send_frame(id, &lsf, i | last, &[n; 16]).unwrap();
+            n += 1;
+            due += Duration::from_millis(40);
+            while Instant::now() < due {
+                other.next(due.saturating_duration_since(Instant::now()));
+            }
+        }
+    }
+    program.join().unwrap();
+    let sent = antenna.0.lock().unwrap();
+    sent.iter()
+        .map(|iq| payloads(&decode(iq)).iter().map(|p| p[0]).collect())
+        .collect()
+}
+
+#[test]
+fn a_quick_reply_goes_out_whole() {
+    let sent = from_reflector(&[10, 15], 0);
+    assert_eq!(sent, [(0..10).collect::<Vec<u8>>(), (10..25).collect()]);
+}
+
+#[test]
+fn the_rest_goes_out_after_a_stall() {
+    let sent = from_reflector(&[60], 15);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!(sent[0][..10], (0..10).collect::<Vec<u8>>());
+    assert_eq!(sent[1].last(), Some(&59));
+    assert!(sent[1].len() > 25, "{sent:?}");
+}

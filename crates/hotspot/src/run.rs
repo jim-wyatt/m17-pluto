@@ -4,16 +4,14 @@ use crate::{
     air::{Air, Order},
     config::Config,
     playout::{Playout, Step},
-    relay::{Action, Refusal, Relay},
+    relay::{Action, Recorder, Refusal, Relay},
     source::{Heard, Source},
     transmitter::Transmitter,
 };
 use m17_net::{
     client::{self, Dropped, SendError},
     link::Link,
-    packet::{LAST_FRAME, StreamPacket},
 };
-use m17_sys::Lsf;
 use std::{
     hash::{BuildHasher, RandomState},
     sync::atomic::{AtomicBool, Ordering::Relaxed},
@@ -92,8 +90,9 @@ pub fn run(
             Some(client::Event::Linked) => log(format!("reflector: linked to {target}")),
             Some(client::Event::Unanswered) => {
                 let why = if link.as_ref().is_some_and(Link::has_address) {
-                    "check the host and port, that UDP gets out of your network, and that \
-                     your callsign is written plainly: reflectors ignore ones they dislike"
+                    "check the host and port, that UDP gets out of your network, that \
+                     m17-tunnel runs if you use it, and your callsign: reflectors ignore \
+                     ones they dislike"
                 } else {
                     "it cannot be looked up or reached: check the host name and your network"
                 };
@@ -179,6 +178,9 @@ pub fn run(
             }
         }
 
+        if air.as_ref().is_some_and(|(air, _)| air.busy(now)) {
+            playout.hold(now);
+        }
         playout.poll(now, &mut steps);
         for step in steps.drain(..) {
             output.step(&step);
@@ -214,7 +216,11 @@ pub fn run(
             }
             if keyed && !transmitter.on_air() {
                 keyed = false;
-                air.finished(now);
+                if transmitter.starved() {
+                    air.interrupted(now);
+                } else {
+                    air.finished(now);
+                }
             }
             source.set_deaf(air.deaf(now));
         }
@@ -227,36 +233,6 @@ pub fn run(
         }
     }
     Ok(())
-}
-
-/// Holds a transmission to be echoed.
-#[derive(Default)]
-struct Recorder {
-    lsf: Option<Lsf>,
-    first: u16,
-    payloads: Vec<Option<[u8; 16]>>,
-}
-
-impl Recorder {
-    fn push(&mut self, packet: &StreamPacket) {
-        let number = packet.frame_number & !LAST_FRAME;
-        if self.lsf.is_none() {
-            *self = Recorder {
-                lsf: Some(packet.lsf),
-                first: number,
-                payloads: Vec::new(),
-            };
-        }
-        // `Relay` counts these numbers itself and stops at 180 s.
-        let index = number.wrapping_sub(self.first) & !LAST_FRAME;
-        self.payloads.resize(index.into(), None);
-        self.payloads.push(Some(packet.payload));
-    }
-
-    fn take(&mut self) -> Option<(Lsf, Vec<Option<[u8; 16]>>)> {
-        let recorded = std::mem::take(self);
-        Some((recorded.lsf?, recorded.payloads))
-    }
 }
 
 fn refusal(why: Refusal) -> &'static str {

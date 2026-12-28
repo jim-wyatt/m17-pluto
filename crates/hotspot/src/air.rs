@@ -25,10 +25,12 @@ const DEAF_AFTER: Duration = Duration::from_millis(100);
 /// The receiver reports something every 40 ms while it hears somebody. If it
 /// stops without an end, it has failed.
 const STALE: Duration = Duration::from_secs(1);
+/// How often one stream may go on after an interruption. A computer that needs
+/// more is too slow, and would send little but starts and ends.
+const MAX_INTERRUPTIONS: u32 = 3;
 
 /// META holds extended callsign data.
 const META_CALLSIGNS: u16 = 0b10 << 5;
-const SIGNED: u16 = 1 << 11;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Order {
@@ -61,6 +63,9 @@ struct Sending {
 struct Net {
     /// As it goes on the air. `None` if it does not.
     lsf: Option<Lsf>,
+    /// Sent before an interruption. The time limit covers all of it.
+    frames: u32,
+    interruptions: u32,
 }
 
 struct Echo {
@@ -112,6 +117,11 @@ impl Air {
         !self.on_air && self.echo.is_none()
     }
 
+    /// Whether a reflector stream that starts now would not go on the air.
+    pub fn busy(&self, now: Instant) -> bool {
+        self.echo.is_some() || !self.clear(now)
+    }
+
     /// Something from the radio.
     pub fn heard(&mut self, now: Instant, event: &Event) {
         match event {
@@ -133,6 +143,21 @@ impl Air {
         }
     }
 
+    /// The transmitter has stopped because we did not keep up. Unlike after a
+    /// fault, the rest of a reflector stream may still go out.
+    pub fn interrupted(&mut self, now: Instant) {
+        if let Some(sending) = self.sending.take_if(|s| s.origin == Origin::Net)
+            && let Some(net) = &mut self.net
+        {
+            net.frames = sending.frames;
+            net.interruptions += 1;
+            if net.interruptions > MAX_INTERRUPTIONS {
+                net.lsf = None;
+            }
+        }
+        self.finished(now);
+    }
+
     /// Reflector traffic, at the time it is to play.
     pub fn step(&mut self, now: Instant, step: &Step, out: &mut Vec<Order>) {
         match step {
@@ -144,17 +169,25 @@ impl Air {
                 let lsf = refusal
                     .is_none()
                     .then(|| self.on_air_lsf(&[0xFF; 6], lsf, self.reflector));
-                self.net = Some(Net { lsf });
+                self.net = Some(Net {
+                    lsf,
+                    frames: 0,
+                    interruptions: 0,
+                });
             }
             Step::Frame(packet) => {
                 if self.sending.is_none()
                     && let Some(packet) = packet
-                    && let Some(Net { lsf: Some(lsf) }) = self.net
+                    && let Some(Net {
+                        lsf: Some(lsf),
+                        frames,
+                        ..
+                    }) = self.net
                     && self.echo.is_none()
                     && self.clear(now)
                 {
                     // Perhaps in the middle, if the channel was busy before.
-                    self.begin(Origin::Net, lsf, packet.frame_number, out);
+                    self.begin(Origin::Net, lsf, packet.frame_number, frames, out);
                 }
                 if self.sending_from(Origin::Net) {
                     let last = packet.is_some_and(|p| p.is_last());
@@ -197,7 +230,7 @@ impl Air {
                     return;
                 }
                 let lsf = echo.lsf;
-                self.begin(Origin::Echo, lsf, 0, out);
+                self.begin(Origin::Echo, lsf, 0, 0, out);
                 self.echo.as_mut().unwrap().due = now;
             }
             let echo = self.echo.as_mut().unwrap();
@@ -226,8 +259,9 @@ impl Air {
     /// hotspot. The originator goes into META. See "Address fields" and
     /// "Extended Callsign Data" in M17_spec 2.2.0.
     fn on_air_lsf(&self, dst: &[u8; 6], original: &Lsf, reflector: Option<[u8; 6]>) -> Lsf {
-        let kind =
-            TYPE_VOICE_STREAM | META_CALLSIGNS | self.can << 7 | original.type_field() & SIGNED;
+        // Not signed, even if the original was: a signature covers the frames as
+        // they were sent, and we fill gaps.
+        let kind = TYPE_VOICE_STREAM | META_CALLSIGNS | self.can << 7;
         let mut lsd = [0; 28];
         lsd[..6].copy_from_slice(dst);
         lsd[6..12].copy_from_slice(&self.callsign);
@@ -237,12 +271,12 @@ impl Air {
         Lsf::from_lsd(&lsd)
     }
 
-    fn begin(&mut self, origin: Origin, lsf: Lsf, number: u16, out: &mut Vec<Order>) {
+    fn begin(&mut self, origin: Origin, lsf: Lsf, number: u16, before: u32, out: &mut Vec<Order>) {
         self.on_air = true;
         self.sending = Some(Sending {
             origin,
             lsf,
-            frames: 2,
+            frames: before + 2,
             number: number & !LAST_FRAME,
             lich: 0,
             substituted: 0,

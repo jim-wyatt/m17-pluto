@@ -37,5 +37,12 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "relay"
+path = "fuzz_targets/relay.rs"
+test = false
+doc = false
+bench = false
+
 # Not part of the main workspace: it needs a nightly compiler.
 [workspace]

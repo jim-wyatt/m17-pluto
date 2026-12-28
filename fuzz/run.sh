@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")/.."
 seconds=${1:-60}
 mkdir -p fuzz/logs
-jobs=$(($(nproc) / 6))
+jobs=$(($(nproc) / 8))
 [ "$jobs" -ge 1 ] || jobs=1
 
 # libm17 is checked as well: stop on undefined behaviour, and on bad memory
@@ -31,9 +31,11 @@ fuzz frames address ,address >fuzz/logs/frames 2>&1 &
 frames=$!
 fuzz receiver none "" >fuzz/logs/receiver 2>&1 &
 receiver=$!
+fuzz relay address ,address >fuzz/logs/relay 2>&1 &
+relay=$!
 
 bad=0
-for target in reflector frames receiver; do
+for target in reflector frames receiver relay; do
     eval "pid=\$$target"
     if wait "$pid"; then
         echo "$target: fine. $(grep -E '^#[0-9]+: cov' "fuzz/logs/$target" | tail -n 1)"

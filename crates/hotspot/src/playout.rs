@@ -15,6 +15,13 @@ const MAX_STREAMS: usize = 4;
 /// every 40 ms. Without a limit, a few packets with frame numbers far apart would
 /// keep everybody else waiting for many minutes.
 const MAX_EARLY: Duration = Duration::from_secs(5);
+/// Frames in a row that come too late before the rest is played later.
+const MAX_LATE: u32 = 5;
+/// How long a stream may wait for the channel. Then it plays unheard, and the
+/// rest goes out when the channel is clear.
+const MAX_HOLD: Duration = Duration::from_secs(2);
+/// Look again after this long.
+const HOLD_STEP: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -36,6 +43,9 @@ struct Stream {
     /// Index of the next frame to play, once playing.
     next: Option<i32>,
     last: Option<i32>,
+    /// Frames in a row that came too late.
+    late: u32,
+    held: Duration,
     /// Nothing more will come.
     closed: bool,
 }
@@ -94,6 +104,8 @@ impl Playout {
                     frames: BTreeMap::new(),
                     next: None,
                     last: None,
+                    late: 0,
+                    held: Duration::ZERO,
                     closed: false,
                 });
                 self.streams.back_mut().unwrap()
@@ -109,12 +121,22 @@ impl Playout {
             .unwrap_or(0);
         let near_number = i32::from(stream.base) + near;
         let step = (i32::from(number) - near_number).rem_euclid(0x8000);
-        let index = near + if step < 0x4000 { step } else { step - 0x8000 };
+        let mut index = near + if step < 0x4000 { step } else { step - 0x8000 };
         let due = stream.due(index);
-        if stream.next.is_some_and(|next| index < next)
-            || due < now
-            || due > now + self.delay + MAX_EARLY
+        let late = stream.next.is_some_and(|next| index < next) || due < now;
+        stream.late = if late { stream.late + 1 } else { 0 };
+        if stream.late >= MAX_LATE
+            && let Some(next) = stream.next
+            && stream.frames.is_empty()
+            && stream.last.is_none()
         {
+            // The network has become slower. Go on from here with the full
+            // delay again; until then the missing frames keep the pace.
+            let wait = (now + self.delay).saturating_duration_since(stream.due(next));
+            index = next + wait.as_millis().div_ceil(FRAME_PERIOD.as_millis()) as i32;
+            stream.base = (i32::from(number) - index).rem_euclid(0x8000) as u16;
+            stream.late = 0;
+        } else if late || due > now + self.delay + MAX_EARLY {
             self.refused += 1;
             // The end still matters.
             if packet.is_last() {
@@ -142,6 +164,20 @@ impl Playout {
             .or(stream.frames.first_key_value().map(|(i, _)| *i))
             .unwrap_or(0);
         Some(stream.due(index))
+    }
+
+    /// The channel is busy: a stream that has not started yet waits a little, so
+    /// that its beginning is not lost. Call it before `poll`.
+    pub fn hold(&mut self, now: Instant) {
+        let Some(due) = self.next_due().filter(|due| *due <= now) else {
+            return;
+        };
+        let stream = self.streams.front_mut().unwrap();
+        let wait = now - due + HOLD_STEP;
+        if stream.next.is_none() && stream.held + wait <= MAX_HOLD {
+            stream.held += wait;
+            stream.zero += wait;
+        }
     }
 
     /// Everything due by `now`.

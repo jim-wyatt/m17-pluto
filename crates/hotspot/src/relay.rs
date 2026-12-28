@@ -1,11 +1,15 @@
 //! Radio to reflector: which transmissions go out, and as what frames.
 
-use m17_net::packet::{LAST_FRAME, StreamPacket};
+use crate::air::SILENCE;
+use m17_net::packet::{LAST_FRAME, StreamPacket, is_signature};
 use m17_phy::rx::Event;
 use m17_sys::Lsf;
 
 /// 180 s. A transmitter stuck on must not hold the reflector for ever.
 pub const MAX_FRAMES: u32 = 180 * 25;
+
+/// Frames that may be missing in a row. The receiver gives up before that.
+const MAX_GAP: usize = 6;
 
 /// Why a transmission is not relayed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +46,8 @@ pub struct Relay {
     lsf: Option<Lsf>,
     relaying: bool,
     stream_id: u16,
+    /// Frames went out under this ID, but not yet the last one.
+    open: bool,
     /// Number of the next frame, once one has been received.
     number: Option<u16>,
     totals: Totals,
@@ -55,6 +61,7 @@ impl Relay {
             lsf: None,
             relaying: false,
             stream_id: first_id,
+            open: false,
             number: None,
             totals: Totals::default(),
         }
@@ -68,6 +75,8 @@ impl Relay {
                 // more reliable than the number in a damaged frame.
                 let number = match self.number {
                     Some(n) => n,
+                    // Right after an LSF, whatever a damaged frame says.
+                    None if self.lsf.is_some() => 0,
                     None => frame.frame_number & !LAST_FRAME,
                 };
                 self.number = Some((number + 1) & !LAST_FRAME);
@@ -82,6 +91,13 @@ impl Relay {
                     return;
                 };
                 let cut = self.totals.frames >= MAX_FRAMES;
+                // The frames that carry a signature have numbers of their own,
+                // and are useless without them.
+                let number = if is_signature(&lsf, frame.frame_number) {
+                    frame.frame_number & !LAST_FRAME
+                } else {
+                    number
+                };
                 let last = cut || frame.frame_number == number | LAST_FRAME;
                 out.push(Action::Send(StreamPacket {
                     stream_id: self.stream_id,
@@ -89,12 +105,14 @@ impl Relay {
                     frame_number: number | if last { LAST_FRAME } else { 0 },
                     payload: frame.payload,
                 }));
+                self.open = !last;
                 if cut {
                     self.relaying = false;
                     out.push(Action::Cut(Refusal::TooLong));
                 }
             }
             Event::End { timed_out } => {
+                self.close(out);
                 if self.totals.frames > 0 || self.lsf.is_some() {
                     out.push(Action::End(Totals {
                         timed_out: *timed_out,
@@ -112,14 +130,32 @@ impl Relay {
     fn lsf(&mut self, lsf: Lsf, out: &mut Vec<Action>) {
         // Within a transmission only the metadata may change.
         let same = self.lsf.is_some_and(|old| old.0[..14] == lsf.0[..14]);
-        self.lsf = Some(lsf);
         if same {
+            self.lsf = Some(lsf);
             return;
         }
+        self.close(out);
         let verdict = self.verdict(&lsf);
         self.relaying = verdict.is_ok() && self.totals.frames < MAX_FRAMES;
-        self.stream_id = self.stream_id.wrapping_add(1);
+        self.lsf = Some(lsf);
+        // Reflectors refuse 0.
+        self.stream_id = self.stream_id.wrapping_add(1).max(1);
         out.push(Action::Start(lsf, verdict));
+    }
+
+    /// The last frame was not received. Without one the reflector would refuse
+    /// everybody for 1.6 s, us included, so carry the flag in one more.
+    fn close(&mut self, out: &mut Vec<Action>) {
+        if std::mem::take(&mut self.open)
+            && let (Some(lsf), Some(number)) = (self.lsf, self.number)
+        {
+            out.push(Action::Send(StreamPacket {
+                stream_id: self.stream_id,
+                lsf,
+                frame_number: number | LAST_FRAME,
+                payload: SILENCE,
+            }));
+        }
     }
 
     fn verdict(&self, lsf: &Lsf) -> Result<(), Refusal> {
@@ -135,6 +171,43 @@ impl Relay {
         } else {
             Ok(())
         }
+    }
+}
+
+/// Holds a transmission to be echoed.
+#[derive(Default)]
+pub struct Recorder {
+    lsf: Option<Lsf>,
+    first: u16,
+    payloads: Vec<Option<[u8; 16]>>,
+}
+
+impl Recorder {
+    /// Only takes what `Relay` sends.
+    pub fn push(&mut self, packet: &StreamPacket) {
+        // It is no voice, and its number is far from the one before.
+        if is_signature(&packet.lsf, packet.frame_number) {
+            return;
+        }
+        let number = packet.frame_number & !LAST_FRAME;
+        if self.lsf.is_none() {
+            *self = Recorder {
+                lsf: Some(packet.lsf),
+                first: number,
+                payloads: Vec::new(),
+            };
+        }
+        let index = usize::from(number.wrapping_sub(self.first) & !LAST_FRAME);
+        // The gap goes on the air as silence, so do not believe a long one.
+        if (self.payloads.len()..=self.payloads.len() + MAX_GAP).contains(&index) {
+            self.payloads.resize(index, None);
+            self.payloads.push(Some(packet.payload));
+        }
+    }
+
+    pub fn take(&mut self) -> Option<(Lsf, Vec<Option<[u8; 16]>>)> {
+        let recorded = std::mem::take(self);
+        Some((recorded.lsf?, recorded.payloads))
     }
 }
 

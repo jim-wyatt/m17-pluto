@@ -3,7 +3,7 @@
 use hotspot::{
     config::Config,
     playout::{FRAME_PERIOD, Playout, Step},
-    relay::{Action, MAX_FRAMES, Refusal, Relay, Totals},
+    relay::{Action, MAX_FRAMES, Recorder, Refusal, Relay, Totals},
 };
 use m17_net::packet::{LAST_FRAME, StreamPacket};
 use m17_phy::rx::{Event, Signal};
@@ -126,7 +126,8 @@ fn joins_late_and_gives_each_transmission_its_own_id() {
         ]
     };
     let out = relay(&[over(100), over(7)].concat());
-    assert_eq!(sent(&out), [101, 8]);
+    // Neither had an end of its own.
+    assert_eq!(sent(&out), [101, 102 | LAST_FRAME, 8, 9 | LAST_FRAME]);
     let ids: Vec<_> = out
         .iter()
         .filter_map(|a| match a {
@@ -134,7 +135,7 @@ fn joins_late_and_gives_each_transmission_its_own_id() {
             _ => None,
         })
         .collect();
-    assert_ne!(ids[0], ids[1]);
+    assert!(ids[0] == ids[1] && ids[1] != ids[2] && ids[2] == ids[3]);
 }
 
 #[test]
@@ -367,4 +368,209 @@ fn configuration_is_checked() {
     ] {
         assert!(Config::parse(bad).is_err(), "{bad}");
     }
+}
+
+fn lsf_signed() -> Lsf {
+    lsf("W1AW", TYPE_VOICE_STREAM | 1 << 11)
+}
+
+#[test]
+fn a_lost_last_frame_is_made_up_for() {
+    let start = Event::Lsf(lsf("W1AW", TYPE_VOICE_STREAM));
+    for (heard_last, end, want) in [
+        // The last frame is lost, but not the end marker.
+        (heard(0x1234, false), false, 3),
+        // Its number is damaged.
+        (heard(0x9234, true), false, 3),
+        // The signal fades.
+        (heard(0x1234, false), true, 3),
+    ] {
+        let out = relay(&[
+            start.clone(),
+            heard(0, true),
+            heard(1, true),
+            heard_last,
+            Event::End { timed_out: end },
+            start.clone(),
+            heard(0, true),
+        ]);
+        let ends: Vec<_> = out
+            .iter()
+            .filter_map(|a| match a {
+                Action::Send(p) if p.is_last() => Some(p.frame_number & !LAST_FRAME),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends, [want]);
+        // The stream that is still running has not ended.
+        assert_eq!(sent(&out).last(), Some(&0));
+    }
+    // Somebody else comes in without an end.
+    let other = Event::Lsf(lsf("W1AW", 0x0007));
+    let out = relay(&[start.clone(), heard(0, true), other, heard(0, true)]);
+    let ids: Vec<_> = out
+        .iter()
+        .filter_map(|a| match a {
+            Action::Send(p) => Some((p.stream_id, p.is_last())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, [(7, false), (7, true), (8, false)]);
+    // Nothing to end.
+    let out = relay(&[start, heard(0, false), Event::End { timed_out: true }]);
+    assert_eq!(sent(&out), []);
+}
+
+#[test]
+fn frames_count_from_zero_after_an_lsf() {
+    for first in [heard(0x0A57, false), heard(0x4000, true)] {
+        let out = relay(&[
+            Event::Lsf(lsf("W1AW", TYPE_VOICE_STREAM)),
+            first,
+            heard(1, true),
+            heard(2 | LAST_FRAME, true),
+            Event::End { timed_out: false },
+        ]);
+        let sent = sent(&out);
+        assert_eq!(sent[sent.len() - 2..], [1, 2 | LAST_FRAME]);
+    }
+}
+
+#[test]
+fn a_signature_is_relayed_as_it_came() {
+    let mut events = vec![Event::Lsf(lsf_signed())];
+    let numbers = [0, 1, 2, 0x7FFB, 0x7FFC, 0x7FFD, 0x7FFE, 0xFFFF];
+    events.extend(numbers.map(|n| heard(n, true)));
+    events.push(Event::End { timed_out: false });
+    assert_eq!(sent(&relay(&events)), numbers);
+}
+
+#[test]
+fn stream_id_0_is_never_used() {
+    let mut relay = Relay::new(&["W1AW".into()], 0xFFFE);
+    let mut out = Vec::new();
+    for _ in 0..3 {
+        relay.process(&Event::Lsf(lsf("W1AW", TYPE_VOICE_STREAM)), &mut out);
+        relay.process(&heard(LAST_FRAME, true), &mut out);
+        relay.process(&Event::End { timed_out: false }, &mut out);
+    }
+    let ids: Vec<_> = out
+        .iter()
+        .filter_map(|a| match a {
+            Action::Send(p) => Some(p.stream_id),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ids, [0xFFFF, 1, 2]);
+}
+
+/// The delay grows by 250 ms after 1 s, more than the buffer can hide.
+#[test]
+fn a_slower_network_costs_a_moment_and_not_the_rest() {
+    let arrivals: Vec<_> = (0..100u16)
+        .map(|n| {
+            let last = if n == 99 { LAST_FRAME } else { 0 };
+            let late = if n >= 25 { 250 } else { 0 };
+            (u32::from(n) * 40 + late, packet(1, n | last))
+        })
+        .collect();
+    let got = play(200, &arrivals, None);
+    let played = got.iter().filter(|s| !s.ends_with("-1")).count() - 2;
+    assert!(played >= 95, "{played} of 100");
+    assert!(got.last().unwrap().ends_with('E'));
+    // One step every 40 ms throughout: the transmitter must not starve.
+    let times: Vec<u32> = got
+        .iter()
+        .filter(|s| !s.ends_with(['S', 'E']))
+        .map(|s| s.split(' ').next().unwrap().parse().unwrap())
+        .collect();
+    assert!(times.windows(2).all(|w| w[1] - w[0] == 40), "{got:?}");
+}
+
+#[test]
+fn a_stream_waits_for_the_channel_but_not_for_long() {
+    for (busy_ms, starts_at, first) in [(700, 700..710, 0), (60_000, 2150..2210, 0)] {
+        let start = Instant::now();
+        let mut playout = Playout::new(200 * MS);
+        let (mut out, mut steps) = (Vec::new(), Vec::new());
+        for t in 0..8000u32 {
+            let now = start + t * MS;
+            if t % 40 == 0 && t / 40 < 100 {
+                let n = (t / 40) as u16;
+                let last = if n == 99 { LAST_FRAME } else { 0 };
+                playout.push(now, packet(1, n | last));
+            }
+            if t < busy_ms {
+                playout.hold(now);
+            }
+            playout.poll(now, &mut steps);
+            out.extend(steps.drain(..).map(|s| (t, s)));
+        }
+        assert!(starts_at.contains(&out[0].0), "{}", out[0].0);
+        let frames: Vec<_> = out
+            .iter()
+            .filter_map(|(_, s)| match s {
+                Step::Frame(p) => Some(p.expect("nothing is lost").frame_number & !LAST_FRAME),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(frames, (first..100).collect::<Vec<_>>());
+    }
+}
+
+/// 0.3 s of a signed transmission once became an echo of 180 s.
+#[test]
+fn an_echo_is_no_longer_than_what_was_heard() {
+    let plain = lsf("W1AW", TYPE_VOICE_STREAM);
+    for (lsf, numbers, want) in [
+        (
+            lsf_signed(),
+            vec![0, 1, 2, 0x7FFB, 0x7FFC, 0x7FFD, 0x7FFE, 0xFFFF],
+            3,
+        ),
+        (plain, vec![0, 1, 2, 0x7FFB, 0x7FFC, 0x7FFE, 0xFFFF], 8),
+        (plain, vec![0x4000, 1, 0x9000], 4),
+    ] {
+        let mut events = vec![Event::Lsf(lsf)];
+        events.extend(numbers.iter().map(|n| heard(*n, true)));
+        events.push(Event::End { timed_out: false });
+        let mut recorder = Recorder::default();
+        for action in relay(&events) {
+            if let Action::Send(packet) = action {
+                recorder.push(&packet);
+            }
+        }
+        let (_, payloads) = recorder.take().unwrap();
+        assert_eq!(payloads.len(), want, "{numbers:x?}");
+    }
+    // Nor does it trust the numbers it is given.
+    let mut recorder = Recorder::default();
+    for n in [5, 6, 9, 4000, 10, 4, 0x7FFF, 11] {
+        recorder.push(&packet(1, n));
+    }
+    let (_, payloads) = recorder.take().unwrap();
+    let got: Vec<_> = payloads.iter().map(|p| p.map(|p| p[0])).collect();
+    let want = [Some(5), Some(6), None, None, Some(9), Some(10), Some(11)];
+    assert_eq!(got, want);
+    assert!(recorder.take().is_none());
+}
+
+/// Late frames do not move a stream that still has some to play.
+#[test]
+fn stragglers_do_not_shift_the_rest() {
+    let start = Instant::now();
+    let mut playout = Playout::new(200 * MS);
+    let mut steps = Vec::new();
+    for n in 0..20 {
+        playout.push(start, packet(1, n));
+    }
+    playout.poll(start + 600 * MS, &mut steps);
+    let due = playout.next_due();
+    for n in 0..8 {
+        playout.push(start + 601 * MS, packet(1, n));
+    }
+    assert_eq!((playout.refused(), playout.next_due()), (8, due));
+    steps.clear();
+    playout.poll(start + 640 * MS, &mut steps);
+    assert_eq!(steps, [Step::Frame(Some(packet(1, 11)))]);
 }
