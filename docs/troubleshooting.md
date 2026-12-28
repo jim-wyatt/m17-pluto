@@ -143,7 +143,7 @@ also not to receive: the log says `not started: ...` with the reason.
 Install the [watchdog](../device/README.md#transmit-watchdog), and check the
 Pluto's log with `grep tx-watchdog /var/log/messages`.
 
-### `TX: ..., stays off: encrypted` or `stays off: not a plain voice stream`
+### `TX: ... stays off: encrypted` or `stays off: not a plain voice stream`
 
 The hotspot puts unencrypted voice on the air and nothing else.
 
