@@ -6,7 +6,8 @@
 //! Noise alone produces sync patterns all the time, so nothing is reported
 //! until a transmission is confirmed: either by an LSF with a valid CRC and a
 //! plausible Viterbi metric, or by two stream frames in a row whose frame
-//! numbers follow on from each other.
+//! numbers follow on from each other, at least one of them with a plausible
+//! Viterbi metric.
 
 use crate::filter::{ChannelFilter, Fir};
 use crate::{BASEBAND_RATE, HZ_PER_UNIT, SPS};
@@ -253,7 +254,8 @@ impl Receiver {
             let frame = self.decode_stream(best, fit);
             match last {
                 Some(first)
-                    if first.0.frame_number.wrapping_add(1) == frame.0.frame_number & 0x7FFF =>
+                    if first.0.frame_number.wrapping_add(1) == frame.0.frame_number & 0x7FFF
+                        && first.0.metric.min(frame.0.metric) <= DOUBTFUL_METRIC =>
                 {
                     self.lsf = None;
                     self.lich = [None; 6];

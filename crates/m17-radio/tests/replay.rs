@@ -1,7 +1,7 @@
 //! Milestone 2: decode IQ that this project did not generate.
 //! See tests/data/README.md for where it came from.
 
-use m17_phy::{Complex32, IQ_RATE, resample::Resampler, rx::Event, rx::Receiver};
+use m17_phy::{Complex32, IQ_RATE, mixer::Mixer, resample::Resampler, rx::Event, rx::Receiver};
 use m17_radio::{
     file::{self, Format},
     sim::Channel,
@@ -175,4 +175,17 @@ fn decodes_the_rt950pro_with_noise_and_carrier_and_clock_errors() {
         };
         expect_exact(&channel.apply(&rt950pro()));
     }
+}
+
+/// Noise from a real receiver that happens to look like two frames in a row.
+#[test]
+fn noise_is_no_transmission() {
+    let bytes = include_bytes!("data/pluto_noise_384k.cs8");
+    let mut iq: Vec<_> = (bytes.as_chunks::<2>().0.iter())
+        .map(|[i, q]| Complex32::new(f32::from(*i as i8), f32::from(*q as i8)) / 32768.0)
+        .collect();
+    Mixer::new(100_000.0, IQ_RATE.into()).process(&mut iq);
+    // The receiver's filters start empty, and it looks at whole frames.
+    iq.resize(iq.len() + IQ_RATE as usize / 5, Complex32::default());
+    assert_eq!(decode(&iq), []);
 }

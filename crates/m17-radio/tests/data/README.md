@@ -1,4 +1,6 @@
-# Recordings this project did not generate
+# Recordings
+
+This project did not generate them, except the last one.
 
 ## jancona_voice_125k.cs16
 
@@ -46,3 +48,11 @@ chip's response is a model built from the few figures in that firmware's README.
 
 It is not an off-air recording. The model gives a modulation error ratio of
 23 dB, where the README reports 31 dB on the air, so it is the harder signal.
+
+## pluto_noise_384k.cs8
+
+86 ms from an ADALM-Pluto's receiver on 28 December 2026 with nothing on the air:
+interleaved signed 8-bit IQ at 384 kS/s, tuned 100 kHz below the channel. This
+project recorded it. In one and a half hours of a test it was the only place where
+noise looked like two stream frames in a row: twice something like a sync word, and
+frame numbers that follow on from each other.
