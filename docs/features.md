@@ -50,7 +50,7 @@ with a real radio.
 | Data-only streams | Not relayed in either direction | 15 |
 | Frame numbers, last-frame flag, end after 240 ms of silence | Followed | Done |
 | Lost frames | Never passed on as received. On the air, replaced by silence | Done |
-| Metadata changing during a stream | Passed to the reflector as it changes | Done |
+| Metadata changing during a stream, also from text to position | Passed to the reflector as it changes | Done |
 | Streams longer than 180 s | Cut off, in both directions | Done |
 
 ## Metadata (META)

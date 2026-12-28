@@ -32,6 +32,8 @@ pub const TYPE_STREAM: u16 = ffi::M17_TYPE_STREAM as u16;
 pub const TYPE_DATA: u16 = ffi::M17_TYPE_DATA as u16;
 /// None of these bits is set without encryption.
 pub const TYPE_ENCRYPTION: u16 = (ffi::M17_TYPE_ENCR_SCRAM | ffi::M17_TYPE_ENCR_AES) as u16;
+/// What META holds, if there is no encryption. Otherwise the length of the key.
+pub const TYPE_META: u16 = TYPE_META_CALLSIGNS | ffi::M17_TYPE_META_POSITION as u16;
 /// META holds extended callsign data, if there is no encryption.
 pub const TYPE_META_CALLSIGNS: u16 = ffi::M17_TYPE_META_EXT_CALL as u16;
 /// The stream ends with a digital signature.
@@ -397,7 +399,7 @@ mod tests {
             (TYPE_ENCRYPTION, TYPE_META_CALLSIGNS),
             (0b11 << 3, 0b10 << 5)
         );
-        assert_eq!(TYPE_SIGNED, 1 << 11);
+        assert_eq!((TYPE_META, TYPE_SIGNED), (0b11 << 5, 1 << 11));
     }
 
     /// Sync patterns as printed in the sync burst table of M17_spec 2.2.0.

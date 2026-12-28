@@ -196,6 +196,39 @@ fn metadata_may_change_but_the_source_may_not() {
     assert_eq!(sent(&out), []);
 }
 
+/// "In a simple round robin manner", says M17_spec 2.2.0 of text and position, and
+/// each says in TYPE what it is.
+#[test]
+fn text_and_position_may_take_turns() {
+    let [text, position, encrypted, longer_key] = [0, 1 << 5, 1 << 3, 1 << 3 | 1 << 5]
+        .map(|kind| Event::Lsf(lsf("W1AW", TYPE_VOICE_STREAM | kind)));
+    let mut events = Vec::new();
+    for n in 0..24 {
+        if n % 6 == 0 {
+            events.push([&text, &position][n / 6 % 2].clone());
+        }
+        events.push(heard(n as u16, true));
+    }
+    let out = relay(&events);
+    let starts = |out: &[Action]| {
+        let start = |a: &&Action| matches!(a, Action::Start(..));
+        out.iter().filter(start).count()
+    };
+    // One transmission, and no end made up in the middle of it.
+    assert_eq!(starts(&out), 1);
+    assert_eq!(sent(&out), (0..24).collect::<Vec<_>>());
+    let types = |out: &[Action]| -> Vec<u16> {
+        let sent = out.iter().filter_map(|a| match a {
+            Action::Send(p) => Some(p.lsf.type_field() >> 5 & 3),
+            _ => None,
+        });
+        sent.collect()
+    };
+    assert_eq!(types(&out)[5..7], [0, 1]);
+    // With encryption the same bits are the length of the key.
+    assert_eq!(starts(&relay(&[encrypted, longer_key])), 2);
+}
+
 #[test]
 fn a_stuck_transmitter_is_cut_off() {
     let mut events = vec![Event::Lsf(lsf("W1AW", TYPE_VOICE_STREAM))];

@@ -14,6 +14,8 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - An M17 receiver and transmitter for the ADALM-Pluto, in software.
 - The `hotspot` program: passes the callsigns you list to a reflector, and can
   send reflector traffic out on the air.
+- Text and position that take turns during a transmission are passed to the reflector
+  as one transmission. It used to be split at every change.
 - Echo: a transmission addressed to `ECHO` is sent back to you.
 - A read-only status page, off unless configured: the reflector link, who is
   talking, the radio, the transmitter, the last stations heard, the load and the
