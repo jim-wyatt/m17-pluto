@@ -120,12 +120,22 @@ pub fn type_bytes(value: u32) -> Option<Vec<u8>> {
 
 /// What a packet is, for people: its size and its type.
 pub fn describe(packet: &[u8]) -> String {
-    let kind = match split(packet) {
+    format!("{} bytes, {}", packet.len(), kind(packet))
+}
+
+/// What is in a packet, by its type. The names are the specification's.
+pub fn kind(packet: &[u8]) -> String {
+    match split(packet) {
+        Some((0, _)) => "raw data".into(),
+        Some((1, _)) => "AX.25".into(),
+        Some((2, _)) => "APRS".into(),
+        Some((3, _)) => "6LoWPAN".into(),
+        Some((4, _)) => "IPv4".into(),
         Some((TEXT, _)) => "a text message".into(),
-        Some((kind, _)) => format!("type {kind}"),
+        Some((6, _)) => "Winlink".into(),
+        Some((other, _)) => format!("type {other}"),
         None => "no valid type".into(),
-    };
-    format!("{} bytes, {kind}", packet.len())
+    }
 }
 
 /// The text of a text message, up to the zero that ends it. It comes from a
@@ -251,7 +261,8 @@ mod tests {
         assert_eq!(text_message(&"x".repeat(821)).unwrap().len(), MAX_BYTES);
         assert_eq!(text_message(&"x".repeat(822)), None);
         assert_eq!(describe(b"\x05Hi\0"), "4 bytes, a text message");
-        assert_eq!(describe(b"\x02Hi"), "3 bytes, type 2");
+        assert_eq!(describe(b"\x02Hi"), "3 bytes, APRS");
+        assert_eq!(describe(b"\x07Hi"), "3 bytes, type 7");
         assert_eq!(describe(b"\xFF"), "1 bytes, no valid type");
         assert_eq!(type_bytes(1 << 21), None);
         for value in (0..1 << 21).step_by(37) {

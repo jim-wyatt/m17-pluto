@@ -105,9 +105,15 @@ td { border-top: 1px solid var(--line); }
 .st { font-weight: 700; }
 .via span { padding: 0 .4rem; border: 1px solid var(--rf); border-radius: 1rem; font-size: .85rem; white-space: nowrap; }
 .via .net { border: 1px dashed var(--net); }
+/* A long message must not squeeze the other columns. */
+@media (min-width: 54.01rem) {
+  th { overflow-wrap: break-word; }
+  .tm { white-space: nowrap; }
+  .st { min-width: calc(9ch + .75rem); }
+}
 
-/* On a phone every transmission is a card. */
-@media (max-width: 46rem) {
+/* On a phone or in a narrow window every transmission is a card. */
+@media (max-width: 54rem) {
   thead { position: absolute; clip-path: inset(50%); }
   table, tbody { display: block; }
   tr { display: grid; grid-template-columns: repeat(3, 1fr); padding: .5rem 0; border-top: 1px solid var(--line); }

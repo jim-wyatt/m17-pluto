@@ -38,8 +38,9 @@ not been tried with a real handheld, and has transmitted only through a cable.
   [test vectors](docs/conformance.md).
 - Packets, such as text messages, are passed from the radio to the reflector, if they
   come from a callsign in `relay_from`, are whole and are not encrypted. The log says
-  who sent them, their size and their type. Those from the reflector are checked and
-  logged, but do not go on the air yet. Until a packet from the radio has ended, the
+  who sent them, their size and their type, and the status page also shows the text of
+  a text message. Those from the reflector are checked and shown, but do not go on the
+  air yet. Until a packet from the radio has ended, the
   hotspot does not transmit: it used to take the channel for free after a quarter of a
   second.
 - When the hotspot starts to hear a transmission in the middle, it knows who is talking

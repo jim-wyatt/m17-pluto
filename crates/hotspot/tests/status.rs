@@ -4,7 +4,7 @@ use hotspot::{
     json,
     relay::Totals,
     run::LinkNews,
-    status::{Fixed, LinkState, Load, RadioState, Report, Reporter, Status, TxMode},
+    status::{Fixed, LinkState, Load, Packet, RadioState, Report, Reporter, Status, TxMode},
 };
 use m17_net::client::{self, Dropped};
 use m17_phy::rx::Signal;
@@ -91,6 +91,24 @@ fn rf_start(src: &str) -> Report {
         src: src.into(),
         dst: "ALL".into(),
         fate: "relaying",
+        packet: false,
+    }
+}
+
+fn rf_packet_start(src: &str, dst: &str) -> Report {
+    Report::RfStart {
+        src: src.into(),
+        dst: dst.into(),
+        fate: "relaying",
+        packet: true,
+    }
+}
+
+fn net_packet(src: &str, packet: &[u8]) -> Report {
+    Report::NetPacket {
+        src: src.into(),
+        dst: "W1AW".into(),
+        packet: Packet::new(packet),
     }
 }
 
@@ -152,6 +170,13 @@ fn a_script_gives_the_golden_example() {
         p.at(90_000 + 40 * u64::from(n), frame(true, offset, deviation));
     }
     p.at(93_200, rf_end(80, 0));
+    p.at(110_000, rf_packet_start("W1AW", "K1ABC"));
+    p.at(110_000, frame(true, 0.0, 2400.0));
+    let packet = Some(Packet::new(b"\x02Hi"));
+    let fate = "sent to the reflector";
+    p.at(110_100, Report::RfPacket { packet, fate });
+    p.at(110_100, rf_end(1, 0));
+    p.at(119_000, net_packet("K1ABC", b"\x05See you \"9\""));
     p.at(120_000, rf_start("W1AW"));
     p.at(
         120_000,
@@ -214,6 +239,8 @@ fn strings_are_escaped() {
     p.at(0, rf_start(hostile));
     p.at(0, net_start(hostile));
     p.at(0, Report::NetEnd);
+    let message = [b"\x05", hostile.as_bytes()].concat();
+    p.at(0, net_packet(hostile, &message));
     p.at(0, net_start(hostile));
     p.at(
         0,
@@ -229,6 +256,83 @@ fn strings_are_escaped() {
         get(&json, "[ord(c) for c in d['log']['lines'][0]['text']]"),
         codes(hostile)
     );
+}
+
+#[test]
+fn a_message_from_a_stranger_is_one_line_of_text() {
+    let text = |contents: &[u8]| Packet::new(&[b"\x05", contents].concat()).text.unwrap();
+    assert_eq!(text(b"73 \xC3\xA9\0rest"), "73 \u{e9}");
+    assert_eq!(text(b"a\nb\x1b[31m\x7f\xC2\x85c"), "a b [31m  c");
+    // Characters that turn what comes after them around.
+    assert_eq!(
+        text("\u{202E}a\u{2066}b\u{2028}c\u{200F}".as_bytes()),
+        " a b c "
+    );
+    // Not UTF-8, as from a radio that sends Latin-1.
+    assert_eq!(text(b"caf\xE9 \xFF"), "caf\u{fffd} \u{fffd}");
+    assert_eq!(text(b"\0"), "");
+    // The longest one is shown whole.
+    let most = "x".repeat(821);
+    assert_eq!(text(most.as_bytes()), most);
+    // Each of these takes three bytes to say that it is none.
+    let long = text(&[0xFF; 822]);
+    assert!(long.len() <= 1645 && long.ends_with('…'), "{}", long.len());
+    // Other types may hold anything.
+    let other = Packet::new(b"\x02W1AW>APRS:hello");
+    assert_eq!((other.kind.as_str(), other.text), ("APRS", None));
+    assert_eq!(Packet::new(b"\xFF").kind, "no valid type");
+}
+
+#[test]
+fn a_packet_from_the_radio_is_followed_to_its_end() {
+    let mut p = Page::new();
+    let packet = |p: &Page, path: &str| {
+        let json = p.json(9000, 0, &Load::default());
+        get(
+            &json,
+            &format!("[(t['fate'], t['packet']) for t in {path}]"),
+        )
+    };
+    p.at(1000, rf_packet_start("W1AW", "ALL"));
+    p.at(1000, frame(true, 0.0, 2400.0));
+    let empty = "{'kind': None, 'bytes': None, 'text': None}";
+    let known = "{'kind': 'a text message', 'bytes': 4, 'text': 'Hi'}";
+    assert_eq!(packet(&p, "[d['rf']]"), format!("[('relaying', {empty})]"));
+    let (whole, fate) = (Some(Packet::new(b"\x05Hi\0")), "sent to the reflector");
+    p.at(
+        1100,
+        Report::RfPacket {
+            packet: whole.clone(),
+            fate,
+        },
+    );
+    assert_eq!(packet(&p, "[d['rf']]"), format!("[('{fate}', {known})]"));
+    p.at(1100, rf_end(1, 0));
+    p.at(2000, rf_packet_start("W1AW", "ALL"));
+    p.at(
+        2100,
+        Report::RfPacket {
+            packet: None,
+            fate: "damaged",
+        },
+    );
+    p.at(2100, rf_end(2, 1));
+    let heard = format!("[('damaged', {empty}), ('{fate}', {known})]");
+    assert_eq!(packet(&p, "d['heard']"), heard);
+    // Of nobody.
+    p.at(
+        3000,
+        Report::RfPacket {
+            packet: whole,
+            fate,
+        },
+    );
+    assert_eq!(packet(&p, "d['heard']"), heard);
+    // In the middle of a stream from the reflector, which goes on.
+    p.at(4000, net_start("N0CALL"));
+    p.at(4000, net_packet("K1ABC", b"\x05Hi\0"));
+    assert_eq!(packet(&p, "[d['net']]"), "[(None, None)]");
+    assert_eq!(packet(&p, "d['heard'][:1]"), format!("[(None, {known})]"));
 }
 
 #[test]
@@ -422,11 +526,13 @@ fn log_lines_come_once() {
 fn a_million_reports_take_no_more_room() {
     let mut p = Page::with(Some(("h".repeat(100_000), 'A', false)));
     let long = "😀\"\u{1}".repeat(300);
+    let message = [b"\x05", "é\"\\\u{1}".repeat(160).as_bytes()].concat();
     for n in 0..200_000 {
         p.at(n, Report::Log(long.clone()));
         p.at(n, rf_start(&long));
         p.at(n, frame(true, 0.0, 2400.0));
         p.at(n, net_start(&long));
+        p.at(n, net_packet(&long, &message));
         p.at(n, Report::Radio(RadioState::Up(long.clone())));
     }
     let json = p.json(0, 0, &Load::default());

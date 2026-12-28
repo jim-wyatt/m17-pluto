@@ -79,9 +79,9 @@ with a real radio.
 |---|---|---|
 | Receiving a packet from the radio | Decoded and checked with its CRC. The log says who sent it, its size and its type. Agrees with [independent vectors](conformance.md) | Done. With a radio: 11 |
 | Passing it to the reflector | If its callsign is in `relay_from`, unchanged. `ECHO` does not answer packets | Done. With a radio: 11 |
-| A packet from the reflector | Checked, because reflectors pass on damaged ones, and logged | 16: on the air, and on the status page |
+| A packet from the reflector | Checked, because reflectors pass on damaged ones. Shown in the log and on the status page | 16: on the air |
 | Transmitting a packet | None | 16 |
-| Packet types: raw, AX.25, APRS, 6LoWPAN, IPv4, SMS, Winlink, and any other number | To the reflector, unchanged whatever the type | 16: decide which go on the air. Text messages are shown |
+| Packet types: raw, AX.25, APRS, 6LoWPAN, IPv4, SMS, Winlink, and any other number | To the reflector, unchanged whatever the type. The status page names these and shows the text of a text message | 16: decide which go on the air |
 | Metadata in a packet's link setup | To the reflector, unchanged | 16 |
 | Encrypted packets (not allowed by the specification) | Dropped, from the radio and from the reflector | Done |
 

@@ -408,6 +408,7 @@ mod tests {
                     src: "N0CALL".into(),
                     dst: "@ALL".into(),
                     fate: "no reflector",
+                    packet: false,
                 },
                 frame(),
                 Report::Overrun,

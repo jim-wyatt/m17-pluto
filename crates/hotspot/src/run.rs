@@ -7,7 +7,7 @@ use crate::{
     print_line,
     relay::{Action, Recorder, Refusal, Relay, is_packet},
     source::{Heard, Source},
-    status::{LinkState, RadioState, Report, Reporter},
+    status::{LinkState, Packet, RadioState, Report, Reporter},
     transmitter::Transmitter,
 };
 use m17_net::{
@@ -216,6 +216,11 @@ pub fn run(
                         "NET: packet {src} -> {dst}, {}{end}",
                         describe(p.packet())
                     ));
+                    reports.report_with(|| Report::NetPacket {
+                        src,
+                        dst,
+                        packet: Packet::new(p.packet()),
+                    });
                 }
             }
             Some(event) => {
@@ -330,10 +335,8 @@ pub fn run(
                     reports.report_with(|| Report::RfStart {
                         src: lsf.src(),
                         dst: lsf.dst(),
-                        fate: match fate.trim_start_matches(", ") {
-                            "" => "no reflector",
-                            fate => fate,
-                        },
+                        fate: told(fate),
+                        packet: is_packet(&lsf),
                     });
                 }
                 Action::Send(p) if p.lsf.dst() == ECHO => echo.push(&p),
@@ -357,6 +360,15 @@ pub fn run(
                         },
                     };
                     log(format!("RF: packet, {}{fate}", describe(&packet)));
+                    reports.report_with(|| Report::RfPacket {
+                        packet: Some(Packet::new(&packet)),
+                        fate: told(fate),
+                    });
+                }
+                Action::Damaged => {
+                    log("RF: packet damaged, nothing of it is used".into());
+                    let fate = "damaged";
+                    reports.report(Report::RfPacket { packet: None, fate });
                 }
                 Action::Cut(why) => log(format!("RF: stopped relaying{}", refusal(why))),
                 Action::End(totals) => {
@@ -496,6 +508,14 @@ pub fn run(
 fn abort(why: &str, log: &mut dyn FnMut(String)) -> ! {
     log(format!("hotspot: {why}, so the program ends here"));
     std::process::abort()
+}
+
+/// For the status page.
+fn told(fate: &'static str) -> &'static str {
+    match fate.trim_start_matches(", ") {
+        "" => "no reflector",
+        fate => fate,
+    }
 }
 
 fn refusal(why: Refusal) -> &'static str {

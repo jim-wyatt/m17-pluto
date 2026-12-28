@@ -42,7 +42,7 @@ What to know before you start:
 - Nothing has been transmitted into an antenna, and harmonics and frequency
   accuracy have not been measured.
 - Packets, such as text messages, go from the radio to the reflector, but not from the
-  reflector to the radio. The log says when one comes, and does not show the text.
+  reflector to the radio. The [status page](#status-page) shows them.
 <!-- /site:warnings -->
 
 More in [Status and limits](#status-and-limits).
@@ -261,7 +261,8 @@ Legal notes:
 ## Status page
 
 The page shows who is talking, the reflector link, the radio, the transmitter,
-the last twenty stations heard with their signal quality, the load and the log.
+the last twenty transmissions with their signal quality, the load and the log. Text
+messages appear there with their text, whoever they are for.
 It is off unless `hotspot.toml` has a `[web]` section:
 
 ```toml
@@ -414,7 +415,7 @@ Limits:
 
 <!-- site:limits -->
 - Packets, such as text messages, go from the radio to the reflector, but not from the
-  reflector to the radio. The log says when one comes, and does not show the text.
+  reflector to the radio. The [status page](#status-page) shows them.
 - Traffic from the reflector falls at most 2 s behind while the channel is busy.
   After that, beginnings are lost.
 - There are about 1.4 s between two transmissions, because the hotspot first waits

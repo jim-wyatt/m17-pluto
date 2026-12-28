@@ -3,6 +3,7 @@
 
 use crate::json;
 use m17_net::client::Dropped;
+use m17_sys::packet::{MAX_BYTES, TEXT as TEXT_MESSAGE, kind, split};
 use std::{
     collections::VecDeque,
     mem::discriminant,
@@ -53,6 +54,40 @@ pub enum TxMode {
     Radio,
 }
 
+/// What is shown of a packet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Packet {
+    pub bytes: usize,
+    pub kind: String,
+    /// Of a text message.
+    pub text: Option<String>,
+}
+
+impl Packet {
+    pub fn new(packet: &[u8]) -> Self {
+        Packet {
+            bytes: packet.len(),
+            kind: kind(packet),
+            text: match split(packet) {
+                Some((TEXT_MESSAGE, contents)) => Some(readable(contents)),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// The text up to the zero that ends it, on one line, and without the characters
+/// that would change the direction of what is around it. It comes from a stranger.
+fn readable(text: &[u8]) -> String {
+    let text = text.split(|b| *b == 0).next().unwrap_or_default();
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    };
+    let text = String::from_utf8_lossy(text).replace(hidden, " ");
+    clip(&text, MAX_BYTES)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Report {
     Radio(RadioState),
@@ -61,6 +96,13 @@ pub enum Report {
     RfStart {
         src: String,
         dst: String,
+        fate: &'static str,
+        /// The link setup announces a packet.
+        packet: bool,
+    },
+    /// The packet of the present transmission. `None` if it was damaged.
+    RfPacket {
+        packet: Option<Packet>,
         fate: &'static str,
     },
     RfFrame {
@@ -79,6 +121,11 @@ pub enum Report {
         missing: bool,
     },
     NetEnd,
+    NetPacket {
+        src: String,
+        dst: String,
+        packet: Packet,
+    },
     Tx {
         on: bool,
         who: String,
@@ -227,6 +274,8 @@ struct Talk {
     /// Only for the radio.
     fate: Option<&'static str>,
     tally: Tally,
+    /// For a packet, and what was in it once that is known.
+    packet: Option<Option<Packet>>,
 }
 
 impl Talk {
@@ -236,6 +285,7 @@ impl Talk {
             dst: clip(dst, CALLSIGN),
             fate,
             tally,
+            packet: None,
         }
     }
 
@@ -274,6 +324,20 @@ impl Talk {
         json::number(out, tally.mean(tally.offset_hz), 1);
         out.push_str(",\"deviation_hz\":");
         json::number(out, tally.mean(tally.deviation_hz), 1);
+        out.push_str(",\"packet\":");
+        match &self.packet {
+            Some(packet) => {
+                let packet = packet.as_ref();
+                out.push_str("{\"kind\":");
+                json::text(out, packet.map(|p| p.kind.as_str()));
+                out.push_str(",\"bytes\":");
+                json::integer(out, packet.map(|p| p.bytes as u64));
+                out.push_str(",\"text\":");
+                json::text(out, packet.and_then(|p| p.text.as_deref()));
+                out.push('}');
+            }
+            None => out.push_str("null"),
+        }
         out.push('}');
     }
 }
@@ -378,10 +442,24 @@ impl Status {
                     self.link = (state, now);
                 }
             }
-            Report::RfStart { src, dst, fate } => {
+            Report::RfStart {
+                src,
+                dst,
+                fate,
+                packet,
+            } => {
                 self.cut_rf();
                 let tally = self.early.take().unwrap_or(Tally::new(now));
-                self.rf = Some(Talk::new(&src, &dst, Some(fate), tally));
+                self.rf = Some(Talk {
+                    packet: packet.then_some(None),
+                    ..Talk::new(&src, &dst, Some(fate), tally)
+                });
+            }
+            Report::RfPacket { packet, fate } => {
+                if let Some(talk) = &mut self.rf {
+                    talk.packet = Some(packet);
+                    talk.fate = Some(fate);
+                }
             }
             Report::RfFrame { synced, signal } => {
                 let tally = match &mut self.rf {
@@ -420,6 +498,13 @@ impl Status {
                 }
             }
             Report::NetEnd => self.end_net(),
+            Report::NetPacket { src, dst, packet } => {
+                let talk = Talk {
+                    packet: Some(Some(packet)),
+                    ..Talk::new(&src, &dst, None, Tally::new(now))
+                };
+                self.remember(Origin::Net, talk);
+            }
             Report::Tx { on, who } => self.tx = on.then(|| (clip(&who, CALLSIGN), now)),
             Report::Dropped(dropped) => self.dropped = dropped,
             Report::Log(text) => {

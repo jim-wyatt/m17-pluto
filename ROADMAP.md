@@ -67,7 +67,7 @@ Done when all of these hold:
 - **Hostile input.** Fuzzers cover the packet datagram from the reflector and
   the packet frames from the air. Length, counters and type are bounds-checked,
   and nothing panics.
-- **Status page.** It shows who sent a packet, to whom, its type and size, and
+- **Status page (done in software).** It shows who sent a packet, to whom, its type and size, and
   the text of a text message, with everything from the air escaped and cut to
   length.
 - **Reflector.** A packet sent to a reflector's parrot comes back with the same type

@@ -89,7 +89,8 @@ function talkNodes(d) {
     }
     out.push(el('div', net ? 'talk net' : 'talk rf',
       el('div', '',
-        el('p', 'tag', net ? 'Talking, from the reflector' : 'Talking, heard on the radio'),
+        el('p', 'tag', net ? 'Talking, from the reflector'
+          : x.packet ? 'Sending a packet, heard on the radio' : 'Talking, heard on the radio'),
         el('p', 'cs', x.src || 'unknown', el('span', '', route(x))),
         el('p', 'to', ['for ' + span(d.uptime_ms - x.start_ms), fate(x)].filter(Boolean).join(' · '))),
       el('div', 'meters', ...meters)));
@@ -173,6 +174,18 @@ function air() {
   put('air', rows, () => [el('b', '', rows[0]), rows[1]]);
 }
 
+// What came in a packet. A message may run in either direction, whatever is around it.
+function noteNodes(x) {
+  const p = x.packet;
+  if (!p) return [fate(x)];
+  const what = p.text != null ? 'Text message' : p.kind ? 'Packet: ' + p.kind : 'Packet';
+  const size = p.bytes == null ? '' : plural(p.bytes, 'byte');
+  return [
+    p.text != null && el('p', 'msg', el('bdi', '', p.text || '(empty)')),
+    el('p', 'sub', [what, size, fate(x)].filter(Boolean).join(' · ')),
+  ].filter(Boolean);
+}
+
 const COLUMNS = ['Time', 'Station', 'Heard', 'Length', 'Lost', 'Offset', 'Deviation', 'Note'];
 
 // A table that stays one for screen readers when the phone layout unstacks it.
@@ -191,15 +204,18 @@ function heardNodes(list) {
       s.setAttribute('aria-label', 'not measured');
       return s;
     };
+    // It comes in one piece, so there is nothing to measure.
+    const whole = net && x.packet;
     return as('row', el('tr', '',
       cell(0, 'tm', at(x.start_ms)),
       cell(1, 'st', (x.src || 'unknown') + route(x)),
       cell(2, 'via', el('span', net ? 'net' : '', net ? 'Reflector' : 'Radio')),
-      cell(3, 'n lab', span(x.duration_ms)),
-      cell(4, 'n lab', percent(x), el('small', '', ' ' + (x.lost || 0) + ' of ' + (x.frames || 0))),
+      cell(3, whole ? 'n na' : 'n lab', whole ? none() : x.packet ? num(x.duration_ms / 1000, 's', 1) : span(x.duration_ms)),
+      whole ? cell(4, 'n na', none())
+        : cell(4, 'n lab', percent(x), el('small', '', ' ' + (x.lost || 0) + ' of ' + (x.frames || 0))),
       cell(5, net ? 'n na' : 'n lab', net ? none() : hz(x.offset_hz, true)),
       cell(6, net ? 'n na' : 'n lab', net ? none() : hz(x.deviation_hz)),
-      cell(7, 'note', fate(x))));
+      cell(7, 'note', ...noteNodes(x))));
   });
   const head = as('row', el('tr', '', ...COLUMNS.map((c, i) =>
     as('columnheader', el('th', i > 2 && i < 7 ? 'n' : '', c)))));
@@ -271,7 +287,7 @@ function announce() {
   const d = data;
   const text = failed || !d ? failed : [
     'Link: ' + (d.link ? LINK[d.link.state] || d.link.state : 'none'),
-    d.rf ? d.rf.src + ' talking on the radio' : '',
+    d.rf ? d.rf.src + (d.rf.packet ? ' sending a packet' : ' talking') + ' on the radio' : '',
     d.net ? d.net.src + ' talking from the reflector' : '',
     'Radio ' + d.radio.state,
     onAir(d.tx) ? 'Transmitter on the air' : d.tx.refused ? 'Transmitting refused' : 'Transmitter off the air',
