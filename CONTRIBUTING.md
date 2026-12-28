@@ -87,6 +87,8 @@ python3 -m http.server -b 127.0.0.1 -d target/site
 - `<!-- readme: NAME -->` shows the part of `README.md` between
   `<!-- site:NAME -->` and `<!-- /site:NAME -->`. Change the text there. Only
   paragraphs, flat lists, bold, code and links can be shown.
+- `<!-- doc: PAGE -->` shows a whole Markdown file, tables included. The roadmap
+  and the feature list are made from `ROADMAP.md` and `docs/features.md` this way.
 - `<!-- diagram: NAME -->` puts `site/diagrams/NAME.svg` into the page. Drawings
   take their colours from the `d-` classes in `style.css`. `eye.svg` is made by
   `cargo run --release -p m17-phy --example eye`.
@@ -122,6 +124,9 @@ ci/check.sh test
 - The documentation changes in the same pull request as what it describes: the
   README, `docs/`, the [website](#the-website), `CHANGELOG.md` for what users
   notice, and `VERSIONS.md` for tools and actions.
+- A change that starts or finishes a stage of the [roadmap](ROADMAP.md) changes its
+  line there. One that alters what the hotspot does with a feature of M17 changes
+  its row in [docs/features.md](docs/features.md).
 - Every bug seen on the air gets an IQ recording and a regression test.
 - A loopback test alone proves nothing: an encoder and a decoder can share the
   same mistake. Check against libm17, the M17 specification or a recording made

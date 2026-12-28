@@ -81,6 +81,7 @@ div.scroll:has(> pre) { background: var(--panel); border: 1px solid var(--line);
 }
 .state.done, .state.measured { color: var(--ok); border-color: var(--ok); }
 .state.planned { color: var(--ink); border-style: dashed; }
+.state.started { color: var(--link); border-color: var(--link); }
 .state.undecided { color: var(--warn); border-color: var(--warn); border-style: dotted; border-width: 2px; }
 dl.legend { display: grid; grid-template-columns: auto 1fr; gap: .4rem .9rem; max-width: 42rem; margin: 0 0 1rem; }
 dl.legend dt, dl.legend dd { margin: 0; }
@@ -92,6 +93,17 @@ thead th { border-bottom: 2px solid var(--ink); }
 td, tbody th { border-bottom: 1px solid var(--line); }
 tbody th { font-size: 1rem; letter-spacing: normal; text-transform: none; color: var(--ink); }
 th:last-child, td:last-child { padding-right: 0; }
+
+/* From a Markdown file. */
+table.doc { max-width: none; }
+@media (max-width: 52rem) {
+  .doc, .doc tbody, .doc tr, .doc th, .doc td { display: block; }
+  .doc thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .doc tr { margin-bottom: .8rem; padding: .7rem .9rem; background: var(--panel); border: 1px solid var(--line); border-left: .35rem solid var(--dim); border-radius: .3rem; }
+  .doc tbody th, .doc td { padding: 0; border: 0; }
+  .doc td { margin-top: .4rem; }
+  .doc td::before { content: attr(data-label); display: block; font-size: .75rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+}
 
 /* Home. */
 .intro { display: grid; gap: 1.5rem 2.5rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); align-items: start; }

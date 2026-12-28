@@ -1,0 +1,115 @@
+# M17 features
+
+What the hotspot does with each feature of M17, and the stage of the
+[roadmap](../ROADMAP.md) where that changes. Checked against the M17
+specification 2.2.0 (air interface), the draft Internet interface of 14 October
+2026, and the code.
+
+A hotspot passes things on. It has to carry what it relays unchanged; making
+and reading the contents is the job of the radios at both ends. "To the
+reflector" means from the radio to the reflector, "on the air" means from the
+reflector to the radio.
+
+A number under "Stage" is a roadmap stage. "Done" means it works today, as far
+as the tests of stages 1 to 5 show: in software and through a cable, not yet
+with a real radio.
+
+## Physical layer
+
+| Feature | Today | Stage |
+|---|---|---|
+| 4FSK at 4800 symbols/s, RRC filter, deviation | Sent and received | Done. Measured on hardware: 9 |
+| Preamble, LSF and stream sync bursts, end-of-transmission marker | Sent and received | Done |
+| Packet sync burst | Not recognised | 16 |
+| BERT preamble and sync burst | Not recognised | 16 |
+| Randomizer, interleaver, puncturing, convolutional code, Golay, CRC | libm17's, sent and received | Done. Independent vectors: 7 |
+| Fixed polarity | A signal of inverted polarity is rejected | Done |
+| Tolerances (carrier 1 kHz, symbol rate 100 ppm, deviation 5 %) | The receiver is tested with carrier and clock errors in simulation. Our transmitter is not measured | 9 |
+| Carrier sense before transmitting (CSMA) | Reflector traffic waits up to 2 s for a quiet channel. Not the specification's random method | 16, for packets |
+
+## Link setup
+
+| Feature | Today | Stage |
+|---|---|---|
+| Link setup frame (LSF) | Sent and received | Done |
+| Link setup in every six frames (LICH), late entry | Received and rebuilt; sent | Done |
+| Callsign encoding | libm17's | Done. Independent vectors: 7 |
+| Source is the transmitting station | The hotspot transmits under its own callsign | Done. Identification rule: 13 |
+| Broadcast destination (`@ALL`) | Received; used for everything from the reflector | Done |
+| Hash addresses (`#...`) | Decoded by libm17, not tested here | 15: tested, and refused as a source |
+| `ECHO` destination | The hotspot records the transmission and sends it back | Done. With a radio: 11 |
+| Channel access number (CAN) | Set on what is transmitted. Not checked on receive: every number is received | 15: shown, and an optional filter |
+| Reserved TYPE bits and values | Bits are ignored. A stream of a reserved kind is not relayed | Done |
+
+## Stream mode
+
+| Feature | Today | Stage |
+|---|---|---|
+| Voice at 3200 bit/s | To the reflector, on the air, and echo | Done. With a radio: 10, 11 |
+| Voice at 1600 bit/s with data | To the reflector, unchanged. Not put on the air | 15 |
+| Data-only streams | Not relayed in either direction | 15 |
+| Frame numbers, last-frame flag, end after 240 ms of silence | Followed | Done |
+| Lost frames | Never passed on as received. On the air, replaced by silence | Done |
+| Metadata changing during a stream | Passed to the reflector as it changes | Done |
+| Streams longer than 180 s | Cut off, in both directions | Done |
+
+## Metadata (META)
+
+| Feature | Today | Stage |
+|---|---|---|
+| Text | To the reflector, unchanged. Not shown. Not put on the air | 15 |
+| GNSS position | To the reflector, unchanged. Not shown. Not put on the air | 15 |
+| Extended callsigns | On everything the hotspot transmits: the talker, and the reflector's name | Done |
+| Extended callsigns heard on the radio | Passed to the reflector, where they do not belong | 15 |
+
+## Encryption and signatures
+
+| Feature | Today | Stage |
+|---|---|---|
+| Scrambler (8, 16, 24 bit) | Never transmitted and not passed to the reflector. Logged as encrypted | Not planned: amateur rules forbid hiding the meaning of a message |
+| AES (128, 192, 256 bit) | The same | Not planned, for the same reason |
+| Keys | None are handled | Not planned |
+| Signed stream, to the reflector | Passed on as it came, signature frames included | Done |
+| Signed stream, on the air | Sent unsigned, without the signature frames | 15: passed on unchanged |
+| Checking a signature | Not done | Undecided: needs a way to get public keys |
+
+## Packet mode
+
+| Feature | Today | Stage |
+|---|---|---|
+| Receiving a packet from the radio | Its link setup frame is logged. The packet is not decoded | 16 |
+| Packet datagram from the reflector (`M17P`) | Ignored and counted | 16 |
+| Transmitting a packet | None | 16 |
+| Packet types: raw, AX.25, APRS, 6LoWPAN, IPv4, SMS, Winlink, and any other number | None | 16: passed on unchanged whatever the type. Text messages are shown |
+| Metadata in a packet's link setup | None | 16 |
+| Encrypted packets (not allowed by the specification) | None | 16: dropped |
+
+## BERT mode
+
+| Feature | Today | Stage |
+|---|---|---|
+| Receiving a bit error rate test | Not recognised | 16, as a bench tool that counts errors |
+| Transmitting one | None | 16, as a bench tool. Never from or to a reflector |
+
+## Reflector link
+
+| Feature | Today | Stage |
+|---|---|---|
+| Link, refusal, keep-alive, leaving (`CONN`, `ACKN`, `NACK`, `PING`, `PONG`, `DISC`) | Done, and after a refusal it asks again | Done. A public reflector for an hour: 11 |
+| Listen-only link (`LSTN`) | `listen_only = true` | Done |
+| Module A to Z, port, IPv4 and IPv6 | Set in the configuration, or given to `m17-tunnel` | Done |
+| Voice datagram (`M17 `) with its CRC | Sent and received. A damaged one is dropped | Done |
+| Packet datagram (`M17P`) | Ignored | 16 |
+| A reflector's parrot | Tested with the simulated reflector only | 11. For packets: 16 |
+| Destinations that older reflectors expect | The destination goes to the reflector as the radio sent it | 15: decide whether to rewrite it |
+| Links between reflectors (37-byte `CONN`, the appended byte) | Not applicable to a hotspot | Not planned |
+| Finding reflectors by name (host files, Ham-DHT) | None: host and port are typed in | Undecided |
+| No authentication on the link | Known limit, see the README | Not planned: the protocol has none |
+
+## Outside the hotspot
+
+| Feature | Today | Stage |
+|---|---|---|
+| Codec2 voice coding | None: frames pass through unchanged | Not planned |
+| KISS interface for a modem | Not applicable | Not planned |
+| Gateways to APRS-IS, Winlink or IP networks | None | Not planned |
