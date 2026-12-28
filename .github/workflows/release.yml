@@ -1,23 +1,35 @@
 # Pushing a tag like v0.1.0 makes a draft release. Look at it, then publish it by
-# hand. ci/release.sh does the work, and can be tried without a tag.
+# hand, see CONTRIBUTING.md. ci/release.sh does the work.
+#
+# A pull request that changes the pipeline, or a start by hand, is a dry run: only
+# the build job runs, and its files stay with the run. A pull request can change
+# everything here, this file too, but GitHub gives one from a fork a token that
+# can only read. No job uses a cache, as another run could have filled it.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - ci/**
+      - .github/workflows/release.yml
+      - Cargo.lock
+      - rust-toolchain.toml
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
     name: Build
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,41 +39,66 @@ jobs:
       - run: pip install --user --break-system-packages --require-hashes -r ci/zig-requirements.txt
       - run: rustup toolchain install
       - run: cargo install --locked cargo-cyclonedx@0.5.10
-      - run: ci/release.sh "${TAG#v}" release
+      - if: github.event_name == 'push'
+        run: ci/release.sh "${TAG#v}" release
         env:
           TAG: ${{ github.ref_name }}
+      - if: github.event_name != 'push'
+        run: ci/release.sh --dry-run release
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: release
+          name: ${{ github.event_name == 'push' && 'release' || 'dry-run' }}
           path: release
           if-no-files-found: error
 
-  # Apart from the build, so that nothing the build runs can write to GitHub.
+  # Apart from the build, so that nothing the build runs can write to GitHub or
+  # sign. It takes only files from it, and runs none of them. The signatures say
+  # which workflow and commit made the files, not that they are good.
   publish:
     name: Draft the release
     needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write # to make the release
       id-token: write # to sign as this workflow
-      attestations: write # to store the signature
+      attestations: write # to store the signatures
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
-      - run: sha256sum -c SHA256SUMS
+          path: release
+      # The build made the list too, so this finds damage, not tampering.
+      - id: check
+        run: |
+          sha256sum --check --strict SHA256SUMS
+          echo "name=m17-hotspot-${TAG#v}" >>"$GITHUB_OUTPUT"
+        working-directory: release
+        env:
+          TAG: ${{ github.ref_name }}
       # States which workflow and commit made these files.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        id: attest
+        id: made
         with:
-          subject-path: m17-hotspot-*
+          subject-path: release/m17-hotspot-*
+      # States what is in the programs.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: parts
+        with:
+          subject-path: |
+            release/m17-hotspot-*.tar.xz
+            !release/m17-hotspot-*-source.tar.xz
+          sbom-path: release/${{ steps.check.outputs.name }}.cdx.json
       - run: |
-          cp "$BUNDLE" "m17-hotspot-${TAG#v}.intoto.jsonl"
+          # One signed statement per line, for `gh attestation verify --bundle`.
+          cat "$MADE" "$PARTS" >"release/$NAME.intoto.jsonl"
           gh release create "$TAG" --draft --verify-tag --title "$TAG" \
-              --notes-file notes.md SHA256SUMS m17-hotspot-*
+              --notes-file release/notes.md release/SHA256SUMS release/m17-hotspot-*
         env:
-          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+          NAME: ${{ steps.check.outputs.name }}
+          MADE: ${{ steps.made.outputs.bundle-path }}
+          PARTS: ${{ steps.parts.outputs.bundle-path }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}

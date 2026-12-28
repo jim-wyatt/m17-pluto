@@ -48,6 +48,35 @@ One person maintains this project, in spare time.
 - What another program does with the same radio. The limits above are in this
   software, not in the hardware.
 
+## Check a download
+
+There is no release yet. This is for when there is one.
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify FILE --repo jim-wyatt/m17-pluto --source-ref refs/tags/vX.Y.Z
+```
+
+The first line finds a damaged download, and no more. The second checks a signature
+made on GitHub: this repository's workflow built the file from that tag. It does
+not say that the program is free of faults. It needs a recent
+[`gh`](https://cli.github.com/), as Ubuntu 26.04's is too old, and a GitHub login.
+
+Without a login, download the signatures as well, and add
+`--bundle m17-hotspot-X.Y.Z.intoto.jsonl`. For a computer without internet, make a
+file on another one with `gh attestation trusted-root > trusted_root.jsonl`, and
+also add `--custom-trusted-root trusted_root.jsonl`.
+
+The list of parts is signed for each archive with programs. To check that, add
+`--predicate-type https://cyclonedx.org/bom`. With `--format json` it is also shown.
+
+A published release cannot be changed. GitHub signs what was in it, and this checks
+that a file is the one published. It needs a GitHub login too:
+
+```bash
+gh release verify-asset vX.Y.Z FILE --repo jim-wyatt/m17-pluto
+```
+
 ## What is tested
 
 The handling of reflector datagrams, radio frames, radio signals, relayed

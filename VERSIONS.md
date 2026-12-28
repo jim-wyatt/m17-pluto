@@ -102,6 +102,7 @@ To check the workflows and scripts on the PC, from their makers' releases:
 | actionlint | 1.7.12 | 1.7.12 |
 | zizmor | 1.33.1 | 1.33.1 |
 | scorecard | 5.7.0 | 5.7.0 |
+| gh, to check a release (Ubuntu's 2.46.0 is too old) | 2.108.0 | 2.108.0 |
 
 ## Source code we include
 

@@ -19,3 +19,7 @@ num-complex = "0.4"
 # DSP is far too slow unoptimised for the noise sweeps in the test suite.
 [profile.dev]
 opt-level = 2
+
+# Leaves the folder names of whoever builds it out of the programs.
+[profile.release]
+trim-paths = "object"
