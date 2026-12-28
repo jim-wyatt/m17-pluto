@@ -8,7 +8,9 @@ use m17_net::{
 };
 use m17_sys::{Lsf, TYPE_VOICE_STREAM};
 use std::{
+    io::{BufRead, BufReader},
     net::UdpSocket,
+    process::{Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -25,20 +27,27 @@ fn config() -> Config {
     }
 }
 
-#[test]
-fn parrot_over_udp_and_a_clean_goodbye() {
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let port = socket.local_addr().unwrap().port();
-    socket
-        .set_read_timeout(Some(Duration::from_millis(2)))
-        .unwrap();
-    let (stop, clients) = (
-        Arc::new(AtomicBool::new(false)),
-        Arc::new(AtomicUsize::new(0)),
-    );
-    let server = thread::spawn({
-        let (stop, clients) = (stop.clone(), clients.clone());
-        move || {
+/// A simulated reflector on a port of its own.
+struct Server {
+    port: u16,
+    clients: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Server {
+    fn new() -> Self {
+        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = socket.local_addr().unwrap().port();
+        socket
+            .set_read_timeout(Some(Duration::from_millis(2)))
+            .unwrap();
+        let server = Server {
+            port,
+            clients: Arc::default(),
+            stop: Arc::default(),
+        };
+        let (stop, clients) = (server.stop.clone(), server.clients.clone());
+        thread::spawn(move || {
             let mut r = Reflector::new("M17-TST", "ABC", Instant::now()).unwrap();
             let mut buffer = [0; 2048];
             while !stop.load(Ordering::Relaxed) {
@@ -47,13 +56,23 @@ fn parrot_over_udp_and_a_clean_goodbye() {
                 }
                 r.poll(Instant::now());
                 while let Some((to, d)) = r.transmit() {
-                    socket.send_to(&d, to).unwrap();
+                    let _ = socket.send_to(&d, to);
                 }
                 clients.store(r.clients(), Ordering::Relaxed);
             }
-        }
-    });
+        });
+        server
+    }
+}
 
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Link to `port`, get ten frames back from PARROT, and say goodbye.
+fn parrot_and_goodbye(port: u16, server: &Server) {
     let mut link = Link::new("127.0.0.1", port, &config()).unwrap();
     assert_eq!(link.next(Duration::from_secs(5)), Some(Event::Linked));
     let lsf = Lsf::new("W1AW", "PARROT", TYPE_VOICE_STREAM).unwrap();
@@ -78,12 +97,60 @@ fn parrot_over_udp_and_a_clean_goodbye() {
 
     drop(link);
     let deadline = Instant::now() + Duration::from_secs(5);
-    while clients.load(Ordering::Relaxed) != 0 {
+    while server.clients.load(Ordering::Relaxed) != 0 {
         assert!(Instant::now() < deadline, "the reflector still has us");
         thread::sleep(Duration::from_millis(5));
     }
-    stop.store(true, Ordering::Relaxed);
-    server.join().unwrap();
+}
+
+#[test]
+fn parrot_over_udp_and_a_clean_goodbye() {
+    let server = Server::new();
+    parrot_and_goodbye(server.port, &server);
+}
+
+/// Both ends of the tunnel, without the ssh in between.
+#[test]
+fn parrot_through_the_tunnel() {
+    const TUNNEL: &str = env!("CARGO_BIN_EXE_m17-tunnel");
+    let server = Server::new();
+    let free = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let mut tunnel = Command::new(TUNNEL)
+        .arg(format!("127.0.0.1:{}", server.port))
+        .args(["--", TUNNEL, "--board", &port.to_string()])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let output = tunnel.stdout.take().unwrap();
+    BufReader::new(output).read_line(&mut line).unwrap();
+    assert!(line.starts_with("the board can reach"), "{line:?}");
+    parrot_and_goodbye(port, &server);
+
+    // The board's end goes when the other one does, and frees its port.
+    tunnel.kill().unwrap();
+    tunnel.wait().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while UdpSocket::bind(("127.0.0.1", port)).is_err() {
+        assert!(Instant::now() < deadline, "the board's end is still there");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_tunnel_to_something_else_ends() {
+    let status = Command::new(env!("CARGO_BIN_EXE_m17-tunnel"))
+        .args([
+            "127.0.0.1:1",
+            "--",
+            "echo",
+            "Permission denied, please try again.",
+        ])
+        .status()
+        .unwrap();
+    assert!(!status.success());
 }
 
 #[test]

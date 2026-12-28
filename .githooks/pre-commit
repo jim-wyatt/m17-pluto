@@ -41,7 +41,7 @@ PATH=$PATH:$HOME/.local/bin
 if command -v cargo-zigbuild >/dev/null; then
     : "${CARGO_ZIGBUILD_ZIG_PATH:=$HOME/.local/bin/python-zig}"
     export CARGO_ZIGBUILD_ZIG_PATH
-    step cargo zigbuild --release -p hotspot --target armv7-unknown-linux-gnueabihf.2.25
+    step cargo zigbuild --release -p hotspot -p m17-net --target armv7-unknown-linux-gnueabihf.2.25
 else
     echo "pre-commit: cargo-zigbuild is missing, so the ARM build is not checked"
 fi

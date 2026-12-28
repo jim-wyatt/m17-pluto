@@ -135,7 +135,7 @@ impl Drop for Link {
 }
 
 /// A connected socket only takes datagrams from the address it is connected to.
-fn open(host: &str, port: u16) -> io::Result<UdpSocket> {
+pub(crate) fn open(host: &str, port: u16) -> io::Result<UdpSocket> {
     let mut last = io::Error::from(ErrorKind::NotFound);
     for address in (host, port).to_socket_addrs()? {
         let local: SocketAddr = match address {

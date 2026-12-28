@@ -82,6 +82,25 @@ cargo zigbuild --release -p hotspot --target armv7-unknown-linux-gnueabihf.2.25
 
 The result is `target/armv7-unknown-linux-gnueabihf/release/hotspot`.
 
+### Internet for a Pluto
+
+A Pluto has no network but its USB cable. `m17-tunnel` lets a hotspot on it reach
+one reflector through the computer it is plugged into, inside an ssh connection.
+It carries nothing else, and works only while that computer is awake.
+
+```bash
+cargo build --release -p m17-net
+cargo zigbuild --release -p hotspot -p m17-net --target armv7-unknown-linux-gnueabihf.2.25
+for f in hotspot m17-tunnel; do
+  ssh root@192.168.2.1 "cat > /tmp/$f && chmod +x /tmp/$f" \
+    < target/armv7-unknown-linux-gnueabihf/release/$f
+done
+target/release/m17-tunnel REFLECTOR -- ssh root@192.168.2.1 /tmp/m17-tunnel --board
+```
+
+In the hotspot's configuration on the Pluto, set `uri = "local:"` and the
+reflector's `host = "127.0.0.1"`. The Pluto forgets `/tmp` when it restarts.
+
 ## Reflectors
 
 `m17-net` links to a reflector. Its tests run against a simulated one. To try it
