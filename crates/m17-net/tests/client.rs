@@ -264,6 +264,27 @@ fn frame_numbers_wrap() {
     assert_eq!(events(&mut c).len(), 4);
 }
 
+/// Seen on M17-M17: the numbers start over for the last packet.
+#[test]
+fn an_end_numbered_zero_ends_the_stream() {
+    let now = Instant::now();
+    // Long, short, joined late, and a single frame.
+    for (first, last) in [(0, 57), (0, 5), (2, 19), (0, 0)] {
+        let mut c = linked(now);
+        let mut want = Vec::new();
+        for n in first..=last {
+            c.receive(now, &frame(7, n).to_bytes());
+            want.push(Event::Frame(frame(7, n)));
+        }
+        c.receive(now, &frame(7, LAST_FRAME).to_bytes());
+        want.push(Event::End {
+            stream_id: 7,
+            timed_out: false,
+        });
+        assert_eq!(events(&mut c), want, "{first} to {last}");
+    }
+}
+
 #[test]
 fn one_stream_at_a_time() {
     let start = Instant::now();

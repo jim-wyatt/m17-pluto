@@ -342,6 +342,11 @@ impl Client {
                 if (1..=MAX_AHEAD).contains(&ahead) {
                     s.seen = s.seen.checked_shl(ahead.into()).unwrap_or(0) | 1;
                     s.newest = number;
+                } else if frame.frame_number == LAST_FRAME {
+                    // Some hotspots end with a filler numbered 0, whatever came
+                    // before. It ends the stream, but is no frame of it.
+                    self.end_stream(now, false);
+                    return;
                 } else if late < MAX_LATE && s.seen & (1 << late) == 0 {
                     s.seen |= 1 << late;
                 } else {
