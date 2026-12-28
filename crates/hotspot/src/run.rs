@@ -33,6 +33,58 @@ pub trait Output {
     fn step(&mut self, step: &Step);
 }
 
+/// Puts what happens to the link into words. A refusal and a missing answer go
+/// into the log once until there is a link again: they can go on for weeks.
+#[derive(Default)]
+pub struct LinkNews {
+    unanswered: bool,
+    refused: bool,
+}
+
+impl LinkNews {
+    /// The new state, and a line for the log if there is something new to say.
+    /// `None` if the event is about a stream.
+    pub fn tell(
+        &mut self,
+        event: client::Event,
+        target: &str,
+        has_address: bool,
+    ) -> Option<(LinkState, Option<String>)> {
+        Some(match event {
+            client::Event::Linked => {
+                *self = Self::default();
+                (LinkState::Linked, Some(format!("linked to {target}")))
+            }
+            client::Event::Unanswered => {
+                let why = if has_address {
+                    "check the host and port, that UDP gets out of your network, that \
+                     m17-tunnel runs if you use it, and your callsign: reflectors ignore \
+                     ones they dislike"
+                } else {
+                    "it cannot be looked up or reached: check the host name and your network"
+                };
+                let text = format!("no answer from {target}, still trying; {why}");
+                let new = !std::mem::replace(&mut self.unanswered, true);
+                (LinkState::Unanswered, new.then_some(text))
+            }
+            client::Event::Lost(why) => {
+                let text = format!("link lost ({why:?}), trying again");
+                (LinkState::Lost, Some(text))
+            }
+            client::Event::Rejected { wait } => {
+                let text = format!(
+                    "{target} refused the link: check the module, and whether your callsign \
+                     is allowed there; trying again in {} s, later once an hour",
+                    wait.as_secs()
+                );
+                let new = !std::mem::replace(&mut self.refused, true);
+                (LinkState::Rejected { wait }, new.then_some(text))
+            }
+            client::Event::Frame(_) | client::Event::End { .. } => return None,
+        })
+    }
+}
+
 /// Run until `stop` is set or a recording is over and everything has played.
 pub fn run(
     config: &Config,
@@ -82,6 +134,7 @@ pub fn run(
     let mut radio_error = String::new();
     // Said once, not each time the radio comes or goes.
     let (mut invited, mut advised) = (false, false);
+    let mut news = LinkNews::default();
     let mut heard_any = false;
     // Reports from the radio, and how many of `actions` come before each.
     let mut pending = Vec::new();
@@ -100,33 +153,16 @@ pub fn run(
         };
         let now = Instant::now();
         match event {
-            Some(client::Event::Linked) => {
-                log(format!("reflector: linked to {target}"));
-                reports.report(Report::Link(LinkState::Linked));
-            }
-            Some(client::Event::Unanswered) => {
-                let why = if link.as_ref().is_some_and(Link::has_address) {
-                    "check the host and port, that UDP gets out of your network, that \
-                     m17-tunnel runs if you use it, and your callsign: reflectors ignore \
-                     ones they dislike"
-                } else {
-                    "it cannot be looked up or reached: check the host name and your network"
-                };
-                log(format!(
-                    "reflector: no answer from {target}, still trying; {why}"
-                ));
-                reports.report(Report::Link(LinkState::Unanswered));
-            }
-            Some(client::Event::Lost(why)) => {
-                log(format!("reflector: link lost ({why:?}), trying again"));
-                reports.report(Report::Link(LinkState::Lost));
-            }
-            Some(client::Event::Rejected) => {
-                log(format!("reflector: {target} refused the link, giving up"));
-                reports.report(Report::Link(LinkState::Rejected));
-            }
             Some(client::Event::Frame(packet)) => playout.push(now, packet),
             Some(client::Event::End { stream_id, .. }) => playout.close(stream_id),
+            Some(event) => {
+                let has_address = link.as_ref().is_some_and(Link::has_address);
+                if let Some((state, text)) = news.tell(event, &target, has_address) {
+                    text.into_iter()
+                        .for_each(|text| log(format!("reflector: {text}")));
+                    reports.report(Report::Link(state));
+                }
+            }
             None => {}
         }
 

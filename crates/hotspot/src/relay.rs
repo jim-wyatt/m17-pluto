@@ -3,7 +3,7 @@
 use crate::air::SILENCE;
 use m17_net::packet::{LAST_FRAME, StreamPacket, is_signature};
 use m17_phy::rx::Event;
-use m17_sys::Lsf;
+use m17_sys::{Lsf, TYPE_ENCRYPTION, TYPE_VOICE_STREAM};
 
 /// 180 s. A transmitter stuck on must not hold the reflector for ever.
 pub const MAX_FRAMES: u32 = 180 * 25;
@@ -161,11 +161,11 @@ impl Relay {
 
     fn verdict(&self, lsf: &Lsf) -> Result<(), Refusal> {
         let kind = lsf.type_field();
-        // Bit 0 stream, bits 1-2 data type, bits 3-4 encryption. The spec does
-        // not allow the reserved bits 12-15 to be a reason to discard it.
-        if kind & 0b101 != 0b101 {
+        // Voice with data will do. The spec does not allow the reserved bits 12-15
+        // to be a reason to discard it.
+        if kind & TYPE_VOICE_STREAM != TYPE_VOICE_STREAM {
             Err(Refusal::NotVoice)
-        } else if kind & 0b11000 != 0 {
+        } else if kind & TYPE_ENCRYPTION != 0 {
             Err(Refusal::Encrypted)
         } else if !self.allowed.iter().any(|c| c == base(&lsf.src())) {
             Err(Refusal::Callsign)

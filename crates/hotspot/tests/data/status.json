@@ -17,6 +17,7 @@
     "module": "A",
     "listen_only": false,
     "since_ms": 4000,
+    "next_try_ms": null,
     "dropped": { "invalid": 0, "frames": 0, "overflow": 0 }
   },
   "rf": {

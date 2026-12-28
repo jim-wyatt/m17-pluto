@@ -7,10 +7,15 @@
 use crate::playout::{FRAME_PERIOD, Step};
 use m17_net::packet::LAST_FRAME;
 use m17_phy::rx::Event;
-use m17_sys::{Error, Frame, Lsf, TYPE_VOICE_STREAM};
+use m17_sys::{
+    Error, Frame, Lsf, TYPE_DATA, TYPE_ENCRYPTION, TYPE_META_CALLSIGNS, TYPE_VOICE_STREAM,
+};
 use std::time::{Duration, Instant};
 
-/// Codec2 3200 silence, twice. An encoder fed with zeros settles on it.
+/// Codec2 3200 silence, twice. An encoder fed with zeros settles on it: `c2enc
+/// 3200` of <https://github.com/drowe67/codec2> at commit e39d3f9 repeats it from
+/// the third 20 ms on. mrefd has the same bytes, `quiet` in `packet.cpp` of
+/// <https://github.com/n7tae/mrefd>.
 pub const SILENCE: [u8; 16] = [
     0x01, 0x00, 0x09, 0x43, 0x9C, 0xE4, 0x21, 0x08, 0x01, 0x00, 0x09, 0x43, 0x9C, 0xE4, 0x21, 0x08,
 ];
@@ -34,9 +39,6 @@ const MAX_INTERRUPTIONS: u32 = 3;
 const MAX_SILENCE: u32 = 25;
 /// Pause after a transmission that was cut off at the time limit.
 const REST: Duration = Duration::from_secs(10);
-
-/// META holds extended callsign data.
-const META_CALLSIGNS: u16 = 0b10 << 5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Order {
@@ -292,7 +294,7 @@ impl Air {
     fn on_air_lsf(&self, dst: &[u8; 6], original: &Lsf, reflector: Option<[u8; 6]>) -> Lsf {
         // Not signed, even if the original was: a signature covers the frames as
         // they were sent, and we fill gaps.
-        let kind = TYPE_VOICE_STREAM | META_CALLSIGNS | self.can << 7;
+        let kind = TYPE_VOICE_STREAM | TYPE_META_CALLSIGNS | self.can << 7;
         let mut lsd = [0; 28];
         lsd[..6].copy_from_slice(dst);
         lsd[6..12].copy_from_slice(&self.callsign);
@@ -383,10 +385,10 @@ impl Air {
 /// Why this may not be transmitted.
 fn unfit(lsf: &Lsf) -> Option<&'static str> {
     let kind = lsf.type_field();
-    if kind & 0b11000 != 0 {
+    if kind & TYPE_ENCRYPTION != 0 {
         // Amateur stations may not send messages encoded to hide their meaning.
         Some("encrypted")
-    } else if kind & 0b111 != TYPE_VOICE_STREAM {
+    } else if kind & (TYPE_VOICE_STREAM | TYPE_DATA) != TYPE_VOICE_STREAM {
         // Voice with data would need silence for one half of a lost frame, and
         // there is nothing to put in the other.
         Some("not a plain voice stream")

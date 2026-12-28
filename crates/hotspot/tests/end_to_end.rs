@@ -41,6 +41,10 @@ struct Server {
 
 impl Server {
     fn start() -> Self {
+        Self::with("ABC")
+    }
+
+    fn with(modules: &'static str) -> Self {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         let port = socket.local_addr().unwrap().port();
         socket
@@ -50,7 +54,7 @@ impl Server {
         let thread = thread::spawn({
             let stop = stop.clone();
             move || {
-                let mut r = Reflector::new("M17-TST", "ABC", Instant::now()).unwrap();
+                let mut r = Reflector::new("M17-TST", modules, Instant::now()).unwrap();
                 let mut buffer = [0; 2048];
                 while !stop.load(Relaxed) {
                     if let Ok((n, from)) = socket.recv_from(&mut buffer) {
@@ -290,6 +294,26 @@ fn radio_to_reflector_and_back() {
     assert_eq!(on_air(&reports), [(true, "N0CALL"), (false, "")]);
     // The caller copies the log, so that no line comes twice.
     assert!(only(|r| matches!(r, Report::Log(_))).is_empty());
+}
+
+#[test]
+fn a_refused_link_is_explained_at_once() {
+    let server = Server::with("BC");
+    let (_, log, reports) = hotspot(server.port, "", &Antenna::default());
+    let lines: Vec<_> = log.iter().filter(|l| l.contains("refused")).collect();
+    let target = format!("127.0.0.1:{} module A", server.port);
+    let expected = format!(
+        "reflector: {target} refused the link: check the module, and whether your callsign \
+         is allowed there; trying again in 60 s, later once an hour"
+    );
+    assert_eq!(lines, [&expected], "{log:?}");
+    let links = reports.iter().filter_map(|r| match r {
+        Report::Link(state) => Some(*state),
+        _ => None,
+    });
+    let wait = Duration::from_secs(60);
+    let expected = [LinkState::Linking, LinkState::Rejected { wait }];
+    assert_eq!(links.collect::<Vec<_>>(), expected);
 }
 
 #[test]

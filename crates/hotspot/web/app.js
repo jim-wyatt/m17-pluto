@@ -112,12 +112,16 @@ const LINK = {
   rejected: 'Link refused by the reflector',
 };
 
-function linkRows(l) {
+function linkRows(l, now) {
   if (!l) return [['No reflector', 'big off'], ['None is configured: the hotspot only listens to the radio.']];
   const rows = [
     [LINK[l.state] || l.state, l.state === 'linked' ? 'big' : 'big warn'],
     [l.target + ', module ' + l.module + (l.listen_only ? ', listen only' : '')],
   ];
+  if (l.state === 'rejected') {
+    rows.push(['Check the module, and whether your callsign is allowed there.']);
+    rows.push([l.next_try_ms > now ? 'Next try at ' + at(l.next_try_ms) : 'Trying again now']);
+  }
   if (l.since_ms != null) rows.push(['Since ' + at(l.since_ms)]);
   const d = l.dropped || {};
   if (d.invalid || d.frames || d.overflow) {
@@ -230,7 +234,7 @@ function render(d) {
   seen = performance.now();
 
   const talk = talkNodes(d), heard = heardNodes(d.heard);
-  const rows = [linkRows(d.link), radioRows(d.radio), txRows(d.tx)];
+  const rows = [linkRows(d.link, d.uptime_ms), radioRows(d.radio), txRows(d.tx)];
   let about = 'Version ' + d.version + ' · running ' + span(d.uptime_ms);
   if (d.reports_dropped) about += ' · ' + d.reports_dropped + ' reports missed, figures may be off';
   if (again) restarted = now;

@@ -1,6 +1,6 @@
 # Recordings
 
-This project did not generate them, except the last one.
+This project did not generate them, except the last two.
 
 ## jancona_voice_125k.cs16
 
@@ -56,3 +56,22 @@ interleaved signed 8-bit IQ at 384 kS/s, tuned 100 kHz below the channel. This
 project recorded it. In one and a half hours of a test it was the only place where
 noise looked like two stream frames in a row: twice something like a sync word, and
 frame numbers that follow on from each other.
+
+## lsf_noise_384k.cs8
+
+62 ms of computed noise, as interleaved signed 8-bit IQ at 384 kS/s. In it the
+receiver finds an LSF whose 16-bit checksum is right by chance, with about 45.7
+corrected bits. Only the limit of 45 (`MAX_LSF_METRIC` in
+`crates/m17-phy/src/rx.rs`) keeps it from being shown as a station.
+
+Every byte is equally likely, from the generator in `crates/m17-radio/src/sim.rs`
+with seed 489. To make it again, or to find another after a change to the receiver,
+set that limit to `u32::MAX` for the moment and run:
+
+```sh
+cargo run --release -p m17-radio --example noise -- 489 lsf_noise_384k.cs8
+```
+
+It goes on from that seed to the first one with a hit. The search that found this
+one went through 39 hours of such noise. A checksum was right 266 times, always
+with more than 45 corrected bits, and this was the closest.

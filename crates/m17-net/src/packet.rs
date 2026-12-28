@@ -1,6 +1,6 @@
 //! Datagrams between a reflector and its clients.
 
-use m17_sys::{LSF_BYTES, Lsf, crc};
+use m17_sys::{LSF_BYTES, Lsf, TYPE_SIGNED, TYPE_STREAM, crc};
 
 pub const STREAM_BYTES: usize = 54;
 const LSD_BYTES: usize = LSF_BYTES - 2;
@@ -48,8 +48,7 @@ impl StreamPacket {
             frame_number: u16::from_be_bytes([b[34], b[35]]),
             payload: b[36..52].try_into().unwrap(),
         };
-        // Bit 0 of TYPE tells a stream from a packet.
-        (packet.lsf.type_field() & 1 == 1).then_some(packet)
+        (packet.lsf.type_field() & TYPE_STREAM != 0).then_some(packet)
     }
 }
 
@@ -57,8 +56,7 @@ impl StreamPacket {
 /// no voice. They come last: 7FFB, 7FFC, 7FFD, 7FFE and FFFF, whatever the number
 /// before. See "Digital Signatures" in M17_spec 2.2.0.
 pub fn is_signature(lsf: &Lsf, frame_number: u16) -> bool {
-    const SIGNED: u16 = 1 << 11;
-    lsf.type_field() & SIGNED != 0 && matches!(frame_number, 0x7FFB..=0x7FFE | 0xFFFF)
+    lsf.type_field() & TYPE_SIGNED != 0 && matches!(frame_number, 0x7FFB..=0x7FFE | 0xFFFF)
 }
 
 /// What a reflector sends to a client.

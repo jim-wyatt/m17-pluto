@@ -78,7 +78,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 f.lsf.dst(),
                 u128::from_be_bytes(f.payload)
             ),
-            Some(Event::Rejected) => return Err("the reflector refused the link".into()),
+            Some(Event::Rejected { .. }) => return Err("the reflector refused the link".into()),
             Some(other) => println!("{other:?}"),
             None => {}
         }

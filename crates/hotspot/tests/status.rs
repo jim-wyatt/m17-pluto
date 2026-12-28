@@ -3,9 +3,10 @@
 use hotspot::{
     json,
     relay::Totals,
+    run::LinkNews,
     status::{Fixed, LinkState, Load, RadioState, Report, Reporter, Status, TxMode},
 };
-use m17_net::client::Dropped;
+use m17_net::client::{self, Dropped};
 use m17_phy::rx::Signal;
 use std::{
     io::Write,
@@ -313,6 +314,71 @@ fn every_transmission_that_starts_is_heard() {
         get(&json, "d['rf'], d['net'], d['heard'][-1]['start_ms']"),
         "(None, None, 1000)"
     );
+}
+
+/// The reflector refuses for four weeks, but for one try that it does not answer.
+#[test]
+fn a_link_refused_for_weeks_is_logged_once_and_shown_all_the_time() {
+    const HOUR: u64 = 3_600_000;
+    let mut p = Page::new();
+    let settings = client::Config {
+        callsign: "W1AW".into(),
+        module: 'A',
+        listen_only: false,
+    };
+    let mut link = client::Client::new(&settings, p.start).unwrap();
+    let (mut news, mut log) = (LinkNews::default(), Vec::new());
+    let mut run = |p: &mut Page, answer: Option<&[u8]>, until: u64| {
+        let end = p.start + Duration::from_millis(until);
+        let mut states = Vec::new();
+        while !link.is_linked()
+            && let Some(at) = link.next_timeout().filter(|at| *at < end)
+        {
+            link.poll(at);
+            while let Some(d) = link.transmit() {
+                if let Some(answer) = answer.filter(|_| d.starts_with(b"CONN")) {
+                    link.receive(at, answer);
+                }
+            }
+            while let Some(event) = link.event() {
+                let (state, text) = news.tell(event, "host", true).unwrap();
+                log.extend(text);
+                p.status.apply(at, Report::Link(state));
+                states.push(state);
+            }
+        }
+        states
+    };
+    let shown = |p: &Page, ms| {
+        let keys = "[d['link'][k] for k in ('state', 'since_ms', 'next_try_ms')]";
+        get(&p.json(ms, 0, &Load::default()), keys)
+    };
+
+    run(&mut p, Some(b"NACK"), 30_000);
+    assert_eq!(shown(&p, 30_000), "['rejected', 1000, 61000]");
+    run(&mut p, Some(b"NACK"), 100_000);
+    // Still the same refusal, but another time.
+    assert_eq!(shown(&p, 100_000), "['rejected', 1000, 181000]");
+    let states = run(&mut p, Some(b"NACK"), 2 * 7 * 24 * HOUR);
+    assert!(states.len() > 300);
+    // The next try and a few after it.
+    let states = run(&mut p, None, (2 * 7 * 24 + 1) * HOUR);
+    assert_eq!(states, [LinkState::Unanswered]);
+    let json = shown(&p, 0);
+    assert!(json.starts_with("['unanswered', ") && json.ends_with(", None]"));
+    run(&mut p, Some(b"NACK"), 4 * 7 * 24 * HOUR);
+    assert!(shown(&p, 0).starts_with("['rejected', "));
+    let states = run(&mut p, Some(b"ACKN"), 5 * 7 * 24 * HOUR);
+    assert_eq!(states, [LinkState::Linked]);
+    assert!(shown(&p, 0).ends_with(", None]"));
+
+    let starts: Vec<_> = log.iter().map(|l| &l[..l.len().min(21)]).collect();
+    let expected = [
+        "host refused the link",
+        "no answer from host, ",
+        "linked to host",
+    ];
+    assert_eq!(starts, expected);
 }
 
 #[test]
