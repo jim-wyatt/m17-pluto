@@ -202,6 +202,14 @@ a second, and the page says `Too many wrong passwords were tried. Waiting.`
 
 The hotspot has stopped, or the network or ssh connection to it is gone.
 
+### `The hotspot is not responding.`
+
+The page still answers, but the rest of the hotspot has stood still for more than
+2 s, and what is shown is from before that. The message goes away by itself when
+it carries on. One cause is a log that is not being read, for example a paused
+terminal or `| less`. If it stays, restart the hotspot, and report it in an issue
+with the log.
+
 ## Configuration errors
 
 The message names the line or the setting, for example:

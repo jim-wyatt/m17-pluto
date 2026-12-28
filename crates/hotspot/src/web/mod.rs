@@ -17,7 +17,7 @@ pub mod http;
 pub mod load;
 
 use crate::{
-    config,
+    config, print_line,
     status::{Fixed, Report, Reporter, Status},
 };
 use auth::{Denied, Guard, Host};
@@ -102,8 +102,7 @@ pub fn spawn(
 }
 
 fn say(reporter: &Reporter, text: &str) {
-    // `println` panics when nobody reads it any more.
-    let _ = writeln!(io::stdout(), "{text}");
+    print_line(io::stdout(), text);
     reporter.log(text);
 }
 
@@ -166,6 +165,7 @@ impl Server {
         for report in self.reports.try_iter().take(BATCH) {
             self.status.apply(now, report);
         }
+        self.status.set_passes(now, self.reporter.passes());
     }
 
     fn serve(&mut self, mut stream: TcpStream) -> io::Result<()> {

@@ -169,9 +169,25 @@ fn a_script_gives_the_golden_example() {
     };
     // Keys in the same order, and equal values. Python prints 1 and 1.0
     // differently.
+    p.status
+        .set_passes(p.start + Duration::from_millis(123_451), 1);
     let json = p.json(123_456, 56, &load);
     let golden = std::fs::read_to_string(GOLDEN).unwrap();
     assert_eq!(get(&json, "d"), get(&golden, "d"));
+}
+
+#[test]
+fn says_how_long_the_main_loop_has_stood_still() {
+    let mut p = Page::new();
+    let age = |p: &mut Page, ms: u64, passes| {
+        let now = p.start + Duration::from_millis(ms);
+        p.status.set_passes(now, passes);
+        get(&p.json(ms, 0, &Load::default()), "d['loop_age_ms']")
+    };
+    assert_eq!(age(&mut p, 1000, 0), "1000");
+    assert_eq!(age(&mut p, 2000, 7), "0");
+    assert_eq!(age(&mut p, 5000, 7), "3000");
+    assert_eq!(age(&mut p, 6000, 8), "0");
 }
 
 #[test]

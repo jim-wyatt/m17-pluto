@@ -108,3 +108,40 @@ fn does_not_start_with_a_bad_configuration() {
     assert!(!board.script(&["status"]));
     assert!(board.starts().is_empty());
 }
+
+#[test]
+fn installing_says_how_to_build_what_is_missing() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("install");
+    let _ = fs::remove_dir_all(&root);
+    // A copy, so that nothing built in the source tree counts.
+    let script = root.join("device/install-hotspot.sh");
+    fs::create_dir_all(script.parent().unwrap()).unwrap();
+    let original = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../device/install-hotspot.sh"
+    );
+    fs::copy(original, &script).unwrap();
+    let config = root.join("hotspot.toml");
+    fs::write(&config, "uri = \"local:\"\n").unwrap();
+    let built = root.join("target/armv7-unknown-linux-gnueabihf/release");
+    fs::create_dir_all(&built).unwrap();
+    for (present, missing) in [(None, "hotspot"), (Some("hotspot"), "m17-tunnel")] {
+        if let Some(present) = present {
+            fs::write(built.join(present), PROGRAM).unwrap();
+        }
+        let output = Command::new("sh")
+            .arg(&script)
+            .arg(&config)
+            .env("SSH", "false")
+            .output()
+            .unwrap();
+        let said = String::from_utf8(output.stderr).unwrap();
+        assert!(!output.status.success());
+        assert!(
+            said.contains(&format!(
+                "/{missing} is missing. Build it first: ci/check.sh"
+            )),
+            "{said}"
+        );
+    }
+}

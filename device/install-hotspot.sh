@@ -19,6 +19,12 @@ grep -q '^uri = "local:"' "$config" || {
     exit 1
 }
 for program in hotspot m17-tunnel; do
+    [ -f "$built/$program" ] || {
+        echo "$built/$program is missing. Build it first: ci/check.sh cross armv7-unknown-linux-gnueabihf.2.25" >&2
+        exit 1
+    }
+done
+for program in hotspot m17-tunnel; do
     xz -9e -c "$built/$program" >"$pack/$program.xz"
 done
 cp "$cd_to/hotspot.sh" "$pack/hotspot.sh"

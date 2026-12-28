@@ -317,6 +317,9 @@ cargo build --release -p m17-net
 target/release/m17-tunnel REFLECTOR -- ssh root@192.168.2.1 /tmp/hotspot.run/m17-tunnel --board
 ```
 
+`REFLECTOR` may be followed by `:PORT`. An IPv6 address with a port goes in
+brackets, `[ADDRESS]:PORT`.
+
 ## Troubleshooting
 
 | What you see | What to try |

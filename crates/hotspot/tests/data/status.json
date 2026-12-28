@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "callsign": "W1AW",
   "uptime_ms": 123456,
+  "loop_age_ms": 5,
   "reports_dropped": 0,
   "radio": {
     "state": "up",
