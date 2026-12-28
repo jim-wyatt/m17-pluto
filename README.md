@@ -4,6 +4,7 @@
 [![CodeQL](https://github.com/jim-wyatt/m17-pluto/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/jim-wyatt/m17-pluto/actions/workflows/codeql.yml?query=branch%3Amain)
 [![Fuzz](https://github.com/jim-wyatt/m17-pluto/actions/workflows/fuzz.yml/badge.svg?branch=main)](https://github.com/jim-wyatt/m17-pluto/actions/workflows/fuzz.yml?query=branch%3Amain)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/jim-wyatt/m17-pluto/badge)](https://scorecard.dev/viewer/?uri=github.com/jim-wyatt/m17-pluto)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18930/badge)](https://www.bestpractices.dev/projects/18930)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
 
 A hotspot for M17 amateur digital voice. The radio is an ADALM-Pluto. The program
