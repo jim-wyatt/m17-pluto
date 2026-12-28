@@ -383,6 +383,9 @@ transmitter cabled to its own receiver at -40 dB:
   it on the PC, none was cut short, and the watchdog passed the check after each.
   When it was ended during a transmission, the hotspot refused the next one, until
   a check found it working again.
+- When the Pluto cut its own USB link during a transmission, its transmitter was off
+  after 0.9 s, three times of three, and each time it could transmit again after
+  about half a minute.
 - An earlier version on the Pluto reached a public reflector through the PC.
 
 Decoding signals made by other M17 programs (jancona/m17 and OpenRTX) is tested
@@ -397,7 +400,7 @@ Not done or not measured:
 - No real handheld has been received.
 - Nothing has been transmitted into an antenna.
 - Harmonics and frequency accuracy have not been measured.
-- What happens to a transmission when the USB link is lost has not been tested.
+- Nobody has pulled the USB cable by hand during a transmission.
 - The two tests of 90 minutes are from before the hotspot checked the watchdog after
   every transmission. They have not been repeated.
 - Only the ADALM-Pluto has been tried. The same program is meant for the
@@ -416,9 +419,9 @@ Limits:
   faster than that, the later ones lose their beginning.
 - A watchdog that ends while nothing is being sent is noticed only after the next
   transmission.
-- The hotspot cannot tell the watchdog from another program that switches the same
-  Pluto's transmitter off. So run one hotspot at a time: stop one that is installed
-  on the Pluto before you start one on the computer.
+- Run one hotspot at a time: each switches the transmitter off when it connects to
+  the Pluto, and so cuts the other's transmissions. Stop one that is installed on the
+  Pluto before you start one on the computer.
 - If the hotspot runs on a computer and that computer fails, only the watchdog on the
   Pluto is left to switch the transmitter off.
 - A transmission ends when nothing has arrived from the reflector for 1 s. If the

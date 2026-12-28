@@ -12,7 +12,7 @@ use m17_radio::{hardware, pluto::Pluto};
 use std::{
     collections::{BTreeMap, VecDeque},
     fmt::Display,
-    sync::{Arc, Mutex, MutexGuard, atomic::AtomicU32},
+    sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -22,6 +22,8 @@ const TX_GAINS: [&str; 2] = [
     "phy out voltage0 hardwaregain",
     "phy out voltage1 hardwaregain",
 ];
+/// Where the watchdog counts.
+const MARK: &str = "dac out altvoltage3 phase";
 const OFF_DB: f64 = -89.75;
 /// Of both converters: underflow is bit 0, overflow is bit 2.
 const STATUS: u32 = 0x8000_0088;
@@ -36,7 +38,7 @@ pub enum Fault {
     Ignored,
     /// A write that sets something else, and says it worked.
     Altered,
-    /// The watchdog, or another program, switches the transmitter off just before.
+    /// Another program switches the transmitter off just before.
     Cut,
     /// The converter runs out of samples just before.
     Starved,
@@ -62,6 +64,10 @@ pub struct Board {
     pub watchdog: Option<Duration>,
     /// How often it has.
     pub bites: u32,
+    /// It has switched off, but not counted yet.
+    marks: bool,
+    /// It is from before it counted.
+    pub old_watchdog: bool,
     /// The receiver connects during the next wait.
     pub visitor: bool,
     /// How long the oscillator has been on without samples. Time passes only
@@ -88,7 +94,7 @@ pub struct Board {
 
 /// A connection. Its clones are more connections to the same board.
 #[derive(Clone)]
-pub struct Fake(Arc<Mutex<Board>>, Arc<[AtomicU32; 2]>);
+pub struct Fake(Arc<Mutex<Board>>);
 
 impl Fake {
     /// Just powered up, with one or two transmitters.
@@ -112,6 +118,8 @@ impl Fake {
         put("adc divider", "1");
         for n in 0..4 * transmitters {
             put(&format!("dac out altvoltage{n} scale"), "0.250000");
+            // The watchdog's count goes round in these tests.
+            put(&format!("dac out altvoltage{n} phase"), "359000");
         }
         let board = Board {
             attrs,
@@ -122,6 +130,8 @@ impl Fake {
             tuning_wakes: false,
             watchdog: Some(Duration::from_millis(500)),
             bites: 0,
+            marks: false,
+            old_watchdog: false,
             visitor: false,
             idle: Duration::ZERO,
             now: Instant::now(),
@@ -137,7 +147,7 @@ impl Fake {
             streaming: false,
             started: false,
         };
-        Fake(Arc::new(Mutex::new(board)), Arc::default())
+        Fake(Arc::new(Mutex::new(board)))
     }
 
     pub fn board(&self) -> MutexGuard<'_, Board> {
@@ -223,6 +233,11 @@ impl Board {
 
     fn pass(&mut self, time: Duration) {
         self.now += time;
+        if std::mem::take(&mut self.marks) {
+            let count = self.number(MARK) as u32 + 1000;
+            self.attrs
+                .insert(MARK.into(), (count % 360_000).to_string());
+        }
         // Whoever waits sends nothing, so nothing may be on the air.
         if self.radiates() {
             self.mistakes.push("a wait on the air".into());
@@ -232,6 +247,7 @@ impl Board {
             if self.watchdog.is_some_and(|after| self.idle >= after) {
                 self.switch_off();
                 self.bites += 1;
+                self.marks = !self.old_watchdog;
             }
         }
     }
@@ -411,10 +427,6 @@ impl hardware::Hardware for Fake {
             fake: self.clone(),
             name,
         })
-    }
-
-    fn switched_off(&self) -> &[AtomicU32; 2] {
-        &self.1
     }
 
     fn now(&self) -> Instant {

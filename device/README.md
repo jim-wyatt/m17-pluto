@@ -89,12 +89,20 @@ every transmission: it sets the largest attenuation, stops sending samples, and
 waits up to 2 s for the watchdog to switch the transmitter off. It also tests it
 when the Pluto was away and is back.
 
-The test cannot tell the watchdog from another program that switches the transmitter
-off, and every hotspot does that when it connects. If one is installed on the Pluto,
-stop it before you run another one from the PC: `sh /mnt/jffs2/hotspot.sh stop`.
+The watchdog counts each time in a setting of the Pluto that does nothing else: the
+phase of a test tone that is off (`out_altvoltage3_TX1_Q_F2_phase`). So another
+program that switches the transmitter off does not pass for it. Every hotspot does
+that when it connects, and so cuts another one's transmissions. If one is installed on
+the Pluto, stop it before you run another one from the PC:
+`sh /mnt/jffs2/hotspot.sh stop`.
 
 It stops a transmission when no samples have arrived for half a second, or after
 185 s. That also applies to other programs that transmit with this Pluto.
+
+After the USB link was lost, the Pluto holds on to the connections of before, and
+nobody can transmit until it gives them up. The watchdog shortens that from about 15
+minutes to half a minute (`tcp_retries2`). It applies to all connections to the
+Pluto, until it restarts.
 
 The Pluto runs `/mnt/jffs2/autorun.sh` at every start. See first whether there is
 one already, and what is in it (the usual password is `analog`):
@@ -118,8 +126,8 @@ while :; do /mnt/jffs2/tx-watchdog.sh; sleep 1; done </dev/null >/dev/null 2>&1 
 
 Run it again to update. If the watchdog was installed before there was this script,
 its line in the file is replaced, so there is nothing to edit. All other lines stay
-as they are. An older watchdog works with a newer hotspot too, but nothing starts it
-again, and it writes a line into the log after every transmission.
+as they are. Update the watchdog together with the hotspot: with an older one, the
+hotspot does not transmit, and says so.
 
 To remove the watchdog, delete its line there and the script, and reboot.
 

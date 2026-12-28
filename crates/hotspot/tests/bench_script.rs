@@ -1,5 +1,6 @@
-//! Runs device/bench/limits.sh, which transmits, with imitations of the board and
-//! of all programs. Whatever ends it, the transmitter has to be off afterwards.
+//! Runs device/bench/limits.sh and pull.sh, which transmit, with imitations of the
+//! board and of all programs. Whatever ends them, the transmitter has to be off
+//! afterwards.
 
 use std::{
     fs,
@@ -43,6 +44,7 @@ impl Board {
         board.put("ssh", SSH);
         let armv7 = "target/armv7-unknown-linux-gnueabihf/release";
         board.put(&format!("{armv7}/hotspot"), HOTSPOT);
+        board.put("target/release/hotspot", HOTSPOT);
         for idle in [
             &format!("{armv7}/m17-tunnel"),
             "target/release/m17-tunnel",
@@ -69,10 +71,13 @@ impl Board {
         text.trim().into()
     }
 
-    fn start(&self, args: &[&str]) -> Child {
-        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../device/bench/limits.sh");
+    fn start(&self, script: &str, args: &[&str]) -> Child {
+        let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../../device/bench");
         let mut command = Command::new("sh");
-        command.arg(script).args(args).env("BOARD", &self.0);
+        command
+            .arg(Path::new(folder).join(script))
+            .args(args)
+            .env("BOARD", &self.0);
         command.env("SSH", self.0.join("ssh"));
         command.env("CARGO_TARGET_DIR", self.0.join("target"));
         command.stdout(Stdio::null()).stderr(Stdio::null());
@@ -100,7 +105,15 @@ fn does_nothing_without_saying_what_is_on_the_port_and_who_transmits() {
         &["AB1CD"],
         &["cable", "N0CALL"],
     ] {
-        let status = board.start(args).wait().unwrap();
+        let status = board.start("limits.sh", args).wait().unwrap();
+        assert_eq!(status.code(), Some(2), "{args:?}");
+    }
+    for args in [
+        &["antenna", "AB1CD", "hand"][..],
+        &["cable", "N0CALL", "hand"],
+        &["cable", "AB1CD"],
+    ] {
+        let status = board.start("pull.sh", args).wait().unwrap();
         assert_eq!(status.code(), Some(2), "{args:?}");
     }
     assert_eq!(board.get("calls"), "");
@@ -111,7 +124,7 @@ fn switches_off_whatever_ends_it() {
     // The second one cannot be caught: the board notices by itself.
     for signal in ["TERM", "KILL"] {
         let board = Board::new(&format!("bench-{signal}"));
-        let mut script = board.start(&["cable", "AB1CD"]);
+        let mut script = board.start("limits.sh", &["cable", "AB1CD"]);
         wait_until("transmitting", || {
             board.get("bench/times").contains("overs")
         });
@@ -133,4 +146,23 @@ fn switches_off_whatever_ends_it() {
         // The installed one is back, once, and without --transmit.
         assert_eq!(board.get("store/orders"), "stop\nstart");
     }
+}
+
+#[test]
+fn the_cable_test_switches_off_when_it_is_stopped() {
+    let board = Board::new("bench-pull");
+    let mut script = board.start("pull.sh", &["cable", "AB1CD", "hand"]);
+    wait_until("transmitting", || board.get(GAIN) == "-40");
+    assert!(board.get("config").contains("gain_db = -40.0"));
+
+    let pid = script.id().to_string();
+    let sent = Command::new("kill").arg(pid).status();
+    assert!(sent.unwrap().success());
+    assert!(!script.wait().unwrap().success());
+    assert_eq!(
+        (board.get(LO), board.get(GAIN)),
+        ("1".into(), "-89.75".into())
+    );
+    assert!(!board.0.join("bench").exists());
+    assert_eq!(board.get("store/orders"), "stop\nstart");
 }

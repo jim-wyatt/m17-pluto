@@ -26,12 +26,14 @@ impl Fake {
     fn new(name: &str) -> Self {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
         let _ = fs::remove_dir_all(&root);
-        for (n, device) in ["xadc", "ad9361-phy"].iter().enumerate() {
+        for (n, device) in DEVICES.iter().enumerate() {
             let dir = root.join(format!("sys/bus/iio/devices/iio:device{n}"));
             fs::create_dir_all(&dir).unwrap();
             fs::write(dir.join("name"), format!("{device}\n")).unwrap();
         }
-        fs::create_dir_all(root.join("proc")).unwrap();
+        put(&root, MARK, "358000\n");
+        fs::create_dir_all(root.join("proc/sys/net/ipv4")).unwrap();
+        put(&root, RETRIES, "15\n");
         fs::create_dir_all(root.join("bin")).unwrap();
         for (name, text) in [("sleep", SLEEP), ("logger", LOGGER)] {
             fs::write(root.join("bin").join(name), text).unwrap();
@@ -110,11 +112,19 @@ impl Fake {
         read(POWERDOWN).trim() == "1" && gain(0).trim() == "-89.75" && gain(1).trim() == "-89.75"
     }
 
+    fn mark(&self) -> u32 {
+        let text = fs::read_to_string(self.root.join(MARK)).unwrap();
+        text.trim().parse().unwrap()
+    }
+
     fn log(&self) -> String {
         fs::read_to_string(self.root.join("log")).unwrap_or_default()
     }
 }
 
+const DEVICES: [&str; 3] = ["xadc", "ad9361-phy", "cf-ad9361-dds-core-lpc"];
+const RETRIES: &str = "proc/sys/net/ipv4/tcp_retries2";
+const MARK: &str = "sys/bus/iio/devices/iio:device2/out_altvoltage3_TX1_Q_F2_phase";
 const PHY: &str = "sys/bus/iio/devices/iio:device1";
 const POWERDOWN: &str = "out_altvoltage1_TX_LO_powerdown";
 
@@ -197,6 +207,39 @@ fn a_proof_leaves_no_line_in_the_log() {
     }
 }
 
+/// It counts what it did itself, and nothing else, and whatever it finds there.
+#[test]
+fn it_leaves_a_mark_each_time_it_switches_off() {
+    let mut fake = Fake::new("mark");
+    for (found, left) in [
+        (None, 359_000),
+        (None, 0),
+        (Some("90000"), 91_000),
+        (Some("4995"), 5995),
+        (Some("-7"), 1000),
+        (Some("1.5"), 1000),
+        (Some(""), 1000),
+    ] {
+        if let Some(text) = found {
+            put(&fake.root, MARK, &format!("{text}\n"));
+        }
+        switch_on(&fake.root);
+        fake.starve();
+        assert_eq!(fake.mark(), left, "{found:?}");
+        // Off, and another program switches off in time.
+        fake.pass(500, false);
+        switch_on(&fake.root);
+        fake.pass(20, true);
+        put(&fake.root, &format!("{PHY}/{POWERDOWN}"), "1\n");
+        fake.pass(500, false);
+        assert_eq!(fake.mark(), left, "{found:?}");
+    }
+    // A board without that file is watched all the same.
+    fs::remove_file(fake.root.join(MARK)).unwrap();
+    switch_on(&fake.root);
+    assert!((50..100).contains(&fake.starve()));
+}
+
 /// The hotspot stops after 180 s, and is not to be cut short.
 #[test]
 fn stops_a_transmission_that_is_too_long() {
@@ -211,4 +254,11 @@ fn stops_a_transmission_that_is_too_long() {
         fake.pass(20, true);
     }
     assert_eq!(fake.log().matches("on for too long").count(), 2);
+}
+
+#[test]
+fn lost_connections_are_given_up_soon() {
+    let fake = Fake::new("retries");
+    let set = fs::read_to_string(fake.root.join(RETRIES)).unwrap();
+    assert_eq!(set.trim(), "6");
 }

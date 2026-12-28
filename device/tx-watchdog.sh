@@ -11,6 +11,13 @@
 # oscillator to this script, to see that it still works. That is not worth a line
 # in the log, so a line there means that something else was the matter.
 #
+# Each time, it also adds a degree to the phase of a test tone. The tones are off
+# whenever the hotspot transmits, so nobody hears that, and nothing else counts
+# there. So the hotspot can tell this script from another program that switches
+# the transmitter off.
+#
+# It also makes the Pluto forget lost connections sooner, see below.
+#
 # Programs that repeat one buffer for ever make no progress that is visible here,
 # so their transmissions are cut as well.
 #
@@ -21,14 +28,24 @@ limit=${LIMIT_CS:-18500} # hundredths of a second, like all times here
 stalled=50
 
 phy=
+mark=
 for name in "$root"/sys/bus/iio/devices/*/name; do
-    read -r n <"$name" && [ "$n" = ad9361-phy ] && phy=${name%/name}
+    read -r n <"$name"
+    case $n in
+    ad9361-phy) phy=${name%/name} ;;
+    cf-ad9361-dds-core-lpc) mark=$(echo "${name%/name}"/out_altvoltage3_*phase) ;;
+    esac
 done
 if [ -z "$phy" ]; then
     echo "tx-watchdog: no ad9361-phy" >&2
     exit 1
 fi
 power=$phy/out_altvoltage1_TX_LO_powerdown
+
+# When the USB link was lost, the Pluto keeps the connections of before, and nobody
+# can transmit until it gives them up. That takes 15 minutes, and with this about 25 s.
+retries=$root/proc/sys/net/ipv4/tcp_retries2
+[ ! -e "$retries" ] || echo 6 >"$retries"
 
 off() {
     echo 1 >"$power"
@@ -40,6 +57,13 @@ off() {
         case $db in -89.75*) ;; *) quiet= ;; esac
         echo -89.75 >"$gain"
     done
+    # Only now, so that it does not touch a signal. In thousandths of a degree.
+    if [ -e "$mark" ]; then
+        read -r phase <"$mark"
+        # A shell that cannot calculate ends.
+        case $phase in '' | *[!0-9]*) phase=0 ;; esac
+        echo $(((phase + 1000) % 360000)) >"$mark"
+    fi
     [ -n "$quiet" ] || logger -t tx-watchdog "transmitter switched off: $1" 2>/dev/null
     on= # whatever is on the next time is a new transmission
 }
