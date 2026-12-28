@@ -67,6 +67,7 @@ Used only for fuzzing (`fuzz/Cargo.lock`), in addition:
 |---|---|---|
 | [OpenRTX fork](https://github.com/sp5wwp/OpenRTX), branch `rt950pro-next` | GPL-3.0-or-later | optional submodule `firmware/rt950pro/OpenRTX`, the test radio's firmware |
 | `firmware/rt950pro/tx-signal/stubs/peripherals/gpio.h` | GPL-3.0-or-later | carries the OpenRTX contributors' notice |
+| `firmware/rt950pro/rx-check/openrtx.cpp` | GPL-3.0-or-later | two functions follow OpenRTX's |
 
 ## Test data
 

@@ -6,3 +6,4 @@
 # Downloads and output of firmware/rt950pro/build.sh
 /firmware/rt950pro/*/
 !/firmware/rt950pro/tx-signal/
+!/firmware/rt950pro/rx-check/

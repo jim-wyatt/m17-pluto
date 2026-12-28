@@ -29,7 +29,7 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - A script that checks on a real Pluto that its transmitter always stops:
   `device/bench/limits.sh`. It transmits, into a cable or a dummy load.
 - IQ recordings can be used in place of the radio, and the transmit signal can be
-  written to a file.
+  written to a file. OpenRTX's M17 receiver decodes that file, in software.
 - The hotspot can run on the Pluto itself, start at power-up, and reach a
   reflector through the computer it is plugged into (`m17-tunnel`).
 - A simulated reflector, to try the hotspot without the internet.
