@@ -18,8 +18,8 @@ def items(encoded):
 
 
 def part(variant, body):
-    """A Part: its place among the five kinds, spread over 32 bits."""
-    return struct.pack("<I", -(-(variant << 32) // 5)) + body
+    """A Part: its place among the seven kinds, spread over 32 bits."""
+    return struct.pack("<I", -(-(variant << 32) // 7)) + body
 
 
 def frame(sync, symbols):
@@ -37,7 +37,17 @@ def over(frames, skip=0, keep=0xFFFF, damage=()):
 
 
 def silence(forty_samples):
-    return part(4, bytes([forty_samples]))
+    return part(6, bytes([forty_samples]))
+
+
+def packet(frames, tail=191):
+    """Frames as (byte to fill it with, whether it is the last, counter)."""
+    body = items(struct.pack("<BBB", *f) for f in frames)
+    return part(3, bytes(28) + body + bytes([tail]))
+
+
+def right_packet(data):
+    return part(4, items(bytes([b]) for b in data))
 
 
 def seed(parts, offset=0):
@@ -53,6 +63,9 @@ SEEDS = {
     "damaged": seed([over(6, damage=[(i * 97, 3) for i in range(12)])]),
     "frames": seed([real(1, 0), real(0, 0), real(0, 1), real(0, 0x8002, keep=90)]),
     "noise": seed([frame(s, [SYMBOLS[i * i % 7 % 4] for i in range(184)]) for s in (0, 2)]),
+    "packet": seed([right_packet(b"\x05Hello\0"), silence(50), right_packet(range(100))]),
+    "packet-frames": seed([packet([(1, 0, 0), (2, 0, 1), (3, 1, 20)]), over(3)]),
+    "packet-after-voice": seed([over(3, keep=4 * 192), right_packet(range(60))]),
 }
 
 folder = Path(sys.argv[1])

@@ -18,6 +18,7 @@ use m17_phy::{filter, mixer::Mixer};
 use m17_radio::file;
 use m17_radio::pluto::{Gain, Pluto, SAMPLE_RATE, Settings, tuning};
 use m17_sys::StreamFrame;
+use m17_sys::packet::{describe, text};
 use std::error::Error;
 use std::fs::File;
 use std::io::{self, Write};
@@ -279,6 +280,10 @@ fn run() -> Result<(), Box<dyn Error>> {
                 } => totals
                     .get_or_insert_with(Totals::default)
                     .add(&frame, synced, &signal),
+                Event::PacketFrame { .. } => {}
+                Event::Packet(packet) => {
+                    println!("  packet, {}: {:?}", describe(&packet), text(&packet));
+                }
                 Event::End { timed_out } => {
                     totals.take().unwrap_or_default().report();
                     println!("  {}", if timed_out { "signal lost" } else { "end" });

@@ -28,6 +28,10 @@ enum Op {
         count: u16,
         synced: bool,
     },
+    Packet {
+        frames: u8,
+        packet: Vec<u8>,
+    },
     End {
         timed_out: bool,
     },
@@ -72,6 +76,15 @@ fuzz_target!(|input: (u16, Vec<Op>)| {
                         signal,
                     })
                     .collect()
+            }
+            Op::Packet { frames, packet } => {
+                let frame = Event::PacketFrame {
+                    synced: true,
+                    signal,
+                };
+                let mut events = vec![frame; frames.into()];
+                events.push(Event::Packet(packet));
+                events
             }
             Op::End { timed_out } => vec![Event::End { timed_out }],
         };

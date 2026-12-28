@@ -161,7 +161,9 @@ impl Air {
     /// Something from the radio.
     pub fn heard(&mut self, now: Instant, event: &Event) {
         match event {
-            Event::Lsf(_) | Event::Frame { .. } => self.heard = Some(now),
+            Event::Lsf(_) | Event::Frame { .. } | Event::PacketFrame { .. } | Event::Packet(_) => {
+                self.heard = Some(now)
+            }
             Event::End { .. } => {
                 self.heard = None;
                 // Not sooner than after our own transmission.

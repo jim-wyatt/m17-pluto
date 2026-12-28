@@ -21,6 +21,19 @@ pub fn voice_symbols(lsf: &Lsf, payloads: &[[u8; 16]]) -> Result<Vec<i8>, Error>
     Ok(out)
 }
 
+/// Symbols of a complete packet transmission. `packet` is its type and contents,
+/// without the CRC. `None` if it is empty or too long. To test the receiver with:
+/// the hotspot does not transmit packets.
+pub fn packet_symbols(lsf: &Lsf, packet: &[u8]) -> Option<Vec<i8>> {
+    let frames = m17_sys::packet::frames(packet)?;
+    let mut out = Vec::with_capacity((frames.len() + 3) * m17_sys::FRAME_SYMBOLS);
+    out.extend(m17_sys::preamble());
+    out.extend(m17_sys::lsf_frame(lsf));
+    out.extend(frames.iter().flatten());
+    out.extend(m17_sys::eot());
+    Some(out)
+}
+
 /// Continuous-phase 4FSK modulator with unit-amplitude output at `IQ_RATE`.
 pub struct Modulator {
     shape: Interpolator,

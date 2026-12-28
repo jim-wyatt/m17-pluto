@@ -33,6 +33,14 @@ enum Part {
         keep: u16,
         damage: Vec<(u16, i8)>,
     },
+    /// The start of a packet, then frames of any contents and order.
+    Packet {
+        lsd: [u8; 28],
+        frames: Vec<(u8, bool, u8)>,
+        tail: u8,
+    },
+    /// A right one.
+    RightPacket(Vec<u8>),
     Iq(Vec<(f32, f32)>),
     Silence(u8),
 }
@@ -51,9 +59,10 @@ fuzz_target!(|input: Input| {
     for part in input.parts.iter().take(6) {
         match part {
             Part::Frame { sync, symbols } => {
-                let sync = match sync % 4 {
+                let sync = match sync % 5 {
                     0 => m17_sys::lsf_sync(),
                     1 => m17_sys::eot_sync(),
+                    2 => m17_sys::packet_sync(),
                     _ => m17_sys::stream_sync(),
                 };
                 modulator.modulate(&sync, &mut iq);
@@ -91,6 +100,23 @@ fuzz_target!(|input: Input| {
                 symbols.truncate(usize::from(*keep));
                 modulator.modulate(&symbols, &mut iq);
             }
+            Part::Packet { lsd, frames, tail } => {
+                let mut lsd = *lsd;
+                lsd[13] &= !1;
+                modulator.modulate(&m17_sys::lsf_frame(&Lsf::from_lsd(&lsd)), &mut iq);
+                for &(fill, last, counter) in frames.iter().take(40) {
+                    let frame = m17_sys::packet_frame(&[fill; 25], last, counter % 32);
+                    modulator.modulate(&frame.unwrap(), &mut iq);
+                }
+                modulator.modulate(&m17_sys::eot()[..usize::from(*tail) % 192], &mut iq);
+            }
+            Part::RightPacket(packet) => {
+                let lsf = Lsf::new("N0CALL", "@ALL", 0).unwrap();
+                let packet = &packet[..packet.len().min(200)];
+                if let Some(symbols) = tx::packet_symbols(&lsf, packet) {
+                    modulator.modulate(&symbols, &mut iq);
+                }
+            }
             Part::Iq(samples) => iq.extend(samples.iter().map(|&(re, im)| Complex32 { re, im })),
             Part::Silence(n) => iq.extend(vec![Complex32::default(); usize::from(*n) * 40]),
         }
@@ -114,10 +140,19 @@ fuzz_target!(|input: Input| {
         events.len()
     );
 
+    let packets = events.iter().filter_map(|e| match e {
+        Event::Packet(packet) => Some(packet.len()),
+        _ => None,
+    });
+    assert!(packets.into_iter().all(|len| (1..=823).contains(&len)));
+
     events.clear();
     receiver.process(&vec![Complex32::default(); 384 * 700], &mut events);
     assert!(
-        !matches!(events.last(), Some(Event::Frame { .. })),
+        !matches!(
+            events.last(),
+            Some(Event::Frame { .. } | Event::PacketFrame { .. } | Event::Packet(_))
+        ),
         "never ends"
     );
     events.clear();
@@ -129,6 +164,19 @@ fuzz_target!(|input: Input| {
     modulator.flush(&mut clean);
     clean.extend(vec![Complex32::default(); 384 * 40]);
     receiver.process(&clean, &mut events);
+    // And a packet after it.
+    let packet = [0x5A; 60];
+    let lsf_of_packet = Lsf::new("W1AW", "@ALL", 0).unwrap();
+    let (mut after, mut modulator) = (Vec::new(), tx::Modulator::default());
+    let symbols = tx::packet_symbols(&lsf_of_packet, &packet).unwrap();
+    modulator.modulate(&symbols, &mut after);
+    modulator.flush(&mut after);
+    after.extend(vec![Complex32::default(); 384 * 40]);
+    let mut later = Vec::new();
+    receiver.process(&after, &mut later);
+    assert_eq!(later.first(), Some(&Event::Lsf(lsf_of_packet)));
+    assert!(later.contains(&Event::Packet(packet.to_vec())));
+    assert_eq!(later.last(), Some(&Event::End { timed_out: false }));
     let got: Vec<_> = events
         .iter()
         .filter_map(|e| match e {

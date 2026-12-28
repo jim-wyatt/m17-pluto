@@ -41,7 +41,7 @@ What to know before you start:
   it. You can still receive.
 - Nothing has been transmitted into an antenna, and harmonics and frequency
   accuracy have not been measured.
-- Voice only. No packet mode.
+- Voice only. Packets are received and logged, but not passed on or sent.
 <!-- /site:warnings -->
 
 More in [Status and limits](#status-and-limits).
@@ -412,7 +412,7 @@ Not done or not measured:
 Limits:
 
 <!-- site:limits -->
-- Voice only, no packet mode.
+- Voice only. Packets are received and logged, but not passed on or sent.
 - Traffic from the reflector falls at most 2 s behind while the channel is busy.
   After that, beginnings are lost.
 - There are about 1.4 s between two transmissions, because the hotspot first waits

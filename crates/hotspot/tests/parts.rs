@@ -91,6 +91,50 @@ fn relays_only_listed_callsigns_with_plain_voice() {
     }
 }
 
+/// Whoever sent it. It is logged, and nothing goes to the reflector.
+#[test]
+fn a_packet_is_not_relayed() {
+    let signal = Signal {
+        offset_hz: 0.0,
+        deviation_hz: 2400.0,
+    };
+    let from = lsf("W1AW", 0);
+    let mut relay = Relay::new(&["W1AW".into()], 6);
+    let mut out = Vec::new();
+    for event in [
+        Event::Lsf(from),
+        Event::PacketFrame {
+            synced: true,
+            signal,
+        },
+        Event::PacketFrame {
+            synced: false,
+            signal,
+        },
+        Event::Packet(b"\x05Hi\0".to_vec()),
+        Event::End { timed_out: false },
+        // The next one is relayed as ever.
+        Event::Lsf(lsf("W1AW", TYPE_VOICE_STREAM)),
+        heard(LAST_FRAME, true),
+    ] {
+        relay.process(&event, &mut out);
+    }
+    let totals = Totals {
+        frames: 2,
+        lost: 1,
+        timed_out: false,
+    };
+    assert_eq!(
+        out[..3],
+        [
+            Action::Start(from, Err(Refusal::NotVoice)),
+            Action::Packet(b"\x05Hi\0".to_vec()),
+            Action::End(totals),
+        ]
+    );
+    assert_eq!(sent(&out), [LAST_FRAME]);
+}
+
 #[test]
 fn frames_that_were_not_received_become_gaps() {
     let last = 4 | LAST_FRAME;

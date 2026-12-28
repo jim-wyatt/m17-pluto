@@ -6,6 +6,7 @@
 
 use m17_phy::{IQ_RATE, mixer::Mixer, resample::Resampler, rx::Event, rx::Receiver};
 use m17_radio::file::{self, Format};
+use m17_sys::packet::{describe, text};
 use std::{error::Error, fs::File, io::BufReader};
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -53,6 +54,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                         frame.frame_number,
                         if synced { "" } else { "  no sync" }
                     );
+                }
+                Event::PacketFrame { .. } => {}
+                Event::Packet(packet) => {
+                    println!("PACKET {}: {:?}", describe(&packet), text(&packet));
                 }
                 Event::End { timed_out } => {
                     println!("END{}", if timed_out { "   timed out" } else { "" });

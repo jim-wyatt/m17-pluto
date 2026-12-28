@@ -15,7 +15,7 @@ use m17_net::{
     link::Link,
 };
 use m17_phy::rx::Event;
-use m17_sys::Lsf;
+use m17_sys::{Lsf, packet::describe};
 use std::{
     hash::{BuildHasher, RandomState},
     io,
@@ -203,7 +203,9 @@ pub fn run(
                     if let Some((air, _)) = &mut air {
                         air.heard(now, &event);
                     }
-                    if let Event::Frame { synced, signal, .. } = event {
+                    if let Event::Frame { synced, signal, .. }
+                    | Event::PacketFrame { synced, signal } = event
+                    {
                         pending.push((actions.len(), Report::RfFrame { synced, signal }));
                     }
                     relay.process(&event, &mut actions);
@@ -302,6 +304,7 @@ pub fn run(
                         }
                     }
                 }
+                Action::Packet(packet) => log(format!("RF: packet, {}", describe(&packet))),
                 Action::Cut(why) => log(format!("RF: stopped relaying{}", refusal(why))),
                 Action::End(totals) => {
                     if let Some((lsf, payloads)) = echo.take()
