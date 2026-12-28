@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+  <svg class="mark" viewBox="0 0 32 32" width="40" height="40" aria-hidden="true">
+    <path d="M4 26 12 6 20 20 28 12"/>
+    <circle cx="4" cy="26" r="3"/><circle cx="12" cy="6" r="3"/>
+    <circle cx="20" cy="20" r="3"/><circle cx="28" cy="12" r="3"/>
+  </svg>
+  <p class="name"><span class="label">M17 hotspot in Rust</span> <a href="index.html">ADALM-Pluto</a></p>
+  <p class="readout"><span class="label">Experimental</span> 4FSK · 4800 sym/s</p>
+</header>
+<nav aria-label="Site">
+<ul>
+{{nav}}
+<li><a href="{{repo}}">GitHub</a></li>
+</ul>
+</nav>
+<main id="main" tabindex="-1">
+{{content}}
+</main>
+<footer>
+<p>GPL-3.0-or-later, see <a href="{{repo}}/LICENSE">LICENSE</a>. Version in the source: {{version}}.</p>
+<p>Not affiliated with Analog Devices, the M17 Project, OpenRTX or Radtel.</p>
+<p>No scripts, no cookies, nothing loaded from other hosts by these pages.</p>
+</footer>
+</body>
+</html>

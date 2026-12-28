@@ -1,0 +1,32 @@
+<!-- title: Contribute · M17 hotspot -->
+<!-- description: Ways to help the M17 hotspot: Rust, measurements on real hardware, and preparing the FPGA work. -->
+<h1>Contribute</h1>
+<p class="lead">Bug reports, ideas and pull requests are welcome. One maintainer decides what goes in, and reviews may be slow.</p>
+
+<h2 id="measure">Measure something</h2>
+<p>These have not been done, and need hardware more than code:</p>
+<ul>
+<li>receive a real M17 handheld, and say which radio and firmware;</li>
+<li>check the transmitter with an independent receiver;</li>
+<li>measure harmonics and frequency accuracy;</li>
+<li>see what happens to a transmission when the USB link is lost;</li>
+<li>try another Linux system, or the PlutoSky R1.</li>
+</ul>
+<p class="warning">Never test a transmitter without an amateur radio licence that covers it. Use a dummy load, or enough attenuation. Never connect a handheld's antenna socket straight to an SDR input: it will destroy the input.</p>
+
+<h2 id="rust">Rust</h2>
+<p><code>cargo test</code> needs no radio. Start with <a href="{{repo}}/CONTRIBUTING.md#build-and-test">build and test</a>, then <a href="{{repo}}/CONTRIBUTING.md#pull-requests">send a pull request</a>. The <a href="{{repo}}/fuzz/README.md">fuzzers</a> feed hostile input to everything that reads from the network or the air.</p>
+
+<h2 id="fpga">FPGA</h2>
+<p><span class="state planned">◇ Planned</span> No FPGA work has started, and the software hotspot must work fully first. What can usefully be done now is the groundwork: measuring what each processing block costs on the board, and writing fixed-point Rust models of the blocks that may move. See the <a href="fpga.html">FPGA roadmap</a>.</p>
+
+<h2 id="rules">Rules that matter</h2>
+<ul>
+<li>Do not weaken a transmit limit: off by default, the frequency list, the time limit, the power cap and the watchdog.</li>
+<li>A loopback test alone proves nothing, because an encoder and a decoder can share a mistake. Check against libm17, the M17 specification or a recording made by another program.</li>
+<li>Treat everything from the radio and the network as hostile.</li>
+</ul>
+<p>All of them are in <a href="{{repo}}/CONTRIBUTING.md#rules-for-changes">CONTRIBUTING.md</a>.</p>
+
+<h2>Where to write</h2>
+<p>Open an issue in the <a href="https://github.com/jim-wyatt/m17-pluto/issues">issue tracker</a>. Leave your callsign and any password out of what you attach. Report security problems privately, see <a href="{{repo}}/SECURITY.md">SECURITY.md</a>.</p>

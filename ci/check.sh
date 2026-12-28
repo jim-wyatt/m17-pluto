@@ -7,6 +7,7 @@
 #        check.sh cross [TARGET]    the programs for the boards, all by default
 #        check.sh deny              known holes and licences of the crates
 #        check.sh fuzz [SECONDS]    see fuzz/README.md
+#        check.sh site [--draft]    the website, into target/site; needs only Python
 set -eu
 cd "$(dirname "$0")/.."
 PATH=$PATH:$HOME/.cargo/bin:$HOME/.local/bin
@@ -37,6 +38,10 @@ deny)
     ;;
 fuzz)
     fuzz/run.sh "${2:-60}"
+    ;;
+site)
+    shift
+    python3 site/build.py "$@"
     ;;
 *)
     sed -n 's/^# usage: /usage: /p; s/^#        check/       check/p' "$0" >&2

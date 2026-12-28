@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 520" role="img" aria-labelledby="verification-title verification-desc" font-size="13">
+<title id="verification-title">How a block would be proved</title>
+<desc id="verification-desc">The same input goes to four versions of a block. The software of today is the reference. A fixed-point model is compared with it by tolerance and by frame error rate. The simulated hardware must equal the fixed-point model bit for bit. The block on the board must equal the simulation bit for bit. Only the first version exists.</desc>
+<defs>
+<marker id="verification-head" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path class="d-arrow" d="M0 0 10 4 0 8z"/></marker>
+</defs>
+
+<rect class="d-lane" x="10" y="10" width="200" height="500" rx="6"/>
+
+<text class="d-text" x="110" y="42" font-size="15" font-weight="600" text-anchor="middle">The same input</text>
+<text class="d-dim" x="110" y="80" text-anchor="middle">recordings made by</text>
+<text class="d-dim" x="110" y="97" text-anchor="middle">other programs</text>
+<text class="d-dim" x="110" y="131" text-anchor="middle">recordings from</text>
+<text class="d-dim" x="110" y="148" text-anchor="middle">the air</text>
+<text class="d-dim" x="110" y="182" text-anchor="middle">simulated noise,</text>
+<text class="d-dim" x="110" y="199" text-anchor="middle">carrier and clock error</text>
+<text class="d-dim" x="110" y="233" text-anchor="middle">the list of filter</text>
+<text class="d-dim" x="110" y="250" text-anchor="middle">moves, by sample</text>
+<text class="d-dim" x="110" y="267" text-anchor="middle">number</text>
+
+<path class="d-line" marker-end="url(#verification-head)" d="M210 45H290"/>
+<path class="d-line" marker-end="url(#verification-head)" d="M210 188H290"/>
+<path class="d-line" marker-end="url(#verification-head)" d="M210 331H290"/>
+<path class="d-line" marker-end="url(#verification-head)" d="M210 474H290"/>
+
+<rect class="d-box" x="290" y="12" width="460" height="66" rx="4"/>
+<text class="d-text" x="520" y="39" font-size="15" font-weight="600" text-anchor="middle">Today's software, 32-bit floating point</text>
+<text class="d-dim" x="520" y="61" text-anchor="middle">✓ exists; writing out each step is ◇ planned</text>
+<path class="d-line d-accent" marker-end="url(#verification-head)" d="M340 155V78"/>
+<text class="d-accent-text" x="356" y="112" font-size="14">close enough?</text>
+<text class="d-text" x="356" y="132">agreed tolerance, and no worse frame error rate</text>
+
+<rect class="d-box d-planned" x="290" y="155" width="460" height="66" rx="4"/>
+<text class="d-text" x="520" y="182" font-size="15" font-weight="600" text-anchor="middle">Fixed-point model in Rust</text>
+<text class="d-dim" x="520" y="204" text-anchor="middle">◇ planned; writes the test vectors</text>
+<path class="d-line d-accent" marker-end="url(#verification-head)" d="M340 298V221"/>
+<text class="d-accent-text" x="356" y="255" font-size="14">equal, bit for bit?</text>
+<text class="d-text" x="356" y="275">every output word</text>
+
+<rect class="d-box d-planned" x="290" y="298" width="460" height="66" rx="4"/>
+<text class="d-text" x="520" y="325" font-size="15" font-weight="600" text-anchor="middle">Hardware description (HDL), simulated</text>
+<text class="d-dim" x="520" y="347" text-anchor="middle">◇ planned; no board needed</text>
+<path class="d-line d-accent" marker-end="url(#verification-head)" d="M340 441V364"/>
+<text class="d-accent-text" x="356" y="398" font-size="14">equal, bit for bit?</text>
+<text class="d-text" x="356" y="418">the vectors, played through the real block</text>
+
+<rect class="d-box d-planned" x="290" y="441" width="460" height="66" rx="4"/>
+<text class="d-text" x="520" y="468" font-size="15" font-weight="600" text-anchor="middle">On the board</text>
+<text class="d-dim" x="520" y="490" text-anchor="middle">◇ planned; then real signals and the long tests again</text>
+</svg>

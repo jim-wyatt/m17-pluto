@@ -1,0 +1,48 @@
+<!-- title: M17 hotspot for the ADALM-Pluto, in Rust -->
+<!-- description: An experimental M17 amateur digital voice hotspot in Rust, with an ADALM-Pluto as the radio. Try it on a recording, without a radio. -->
+<h1>An M17 hotspot with an ADALM-Pluto as the radio</h1>
+<div class="intro">
+<div>
+<p class="lead">M17 is digital voice for amateur radio. This program, written in Rust, listens for it on an ADALM-Pluto, logs who is talking, and can relay the callsigns you list to a reflector.</p>
+<div class="warning">
+<p class="kicker">Status</p>
+<!-- readme: experimental -->
+</div>
+<p class="next"><a class="button" href="start.html#recording">Decode the recording: no radio needed</a> <span>A recording comes with the source.</span></p>
+</div>
+<figure class="shot">
+<a href="status-page.png"><img src="status-page.png" width="1060" height="915" alt="The status page: N0CALL is being heard on the radio, with frames lost, carrier offset and deviation; below are the reflector link, the radio, the transmitter and the last stations heard."></a>
+<figcaption>The status page, shown with made-up example data.</figcaption>
+</figure>
+</div>
+
+<h2>The signal</h2>
+<div class="pair">
+<figure class="diagram">
+<!-- diagram: eye -->
+<figcaption>Simulated with no noise, using the project's own modulator and matched filter.</figcaption>
+</figure>
+<div class="prose">
+<p>M17 sends two bits at a time as one of four frequencies: 800 Hz or 2400 Hz above or below the carrier.</p>
+<p>The drawing lays many short stretches of signal over each other. Where the receiver takes its sample, they meet at those four levels.</p>
+<p><a href="chain.html">How the receive and transmit chains work</a></p>
+</div>
+</div>
+
+<h2>Before you start</h2>
+<div class="warning">
+<!-- readme: warnings -->
+<p>More in <a href="status.html">status and limits</a>.</p>
+</div>
+
+<h2>Where to go from here</h2>
+<table>
+<thead><tr><th scope="col">You want to</th><th scope="col">You also need</th></tr></thead>
+<tbody>
+<tr><th scope="row"><a href="start.html#recording">Try it on a recording</a></th><td>Only a computer with Ubuntu 26.04, or Windows with WSL2 running it</td></tr>
+<tr><th scope="row"><a href="start.html#receive">Receive your own radio</a></th><td>An ADALM-Pluto and an M17 radio</td></tr>
+<tr><th scope="row"><a href="start.html#transmit">Transmit</a></th><td>An amateur radio licence, a dummy load or a filter and antenna, and the transmit watchdog</td></tr>
+<tr><th scope="row"><a href="contribute.html">Help build it</a></th><td>Rust, some FPGA experience, or test equipment</td></tr>
+</tbody>
+</table>
+<p>The hotspot has no voice codec: it passes the voice frames through unchanged. Moving parts of the signal processing into the Pluto's FPGA is <a href="fpga.html">on the roadmap</a> and has not started.</p>

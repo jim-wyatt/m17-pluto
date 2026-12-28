@@ -89,6 +89,10 @@ of a release, and Dependabot raises them.
 | actions/attest | 4.2.2 | 4.2.2 |
 | github/codeql-action | 4.39.7 | 4.39.7 |
 | ossf/scorecard-action | 2.6.0 | 2.6.0 |
+| actions/upload-pages-artifact | 5.0.1 | 5.0.1 |
+| actions/deploy-pages | 5.0.1 | 5.0.1 |
+
+The website is built by `site/build.py` with the Python 3 of the machine.
 
 To check the workflows and scripts on the PC, from their makers' releases:
 

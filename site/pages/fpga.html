@@ -1,0 +1,320 @@
+<!-- title: FPGA roadmap: moving signal processing into the FPGA -->
+<!-- description: A proposal for moving parts of the M17 hotspot's signal processing into the FPGA, block by block: order, reasons, proof, risks, and what has to be measured first. No FPGA work has started. -->
+<h1>Moving signal processing into the FPGA</h1>
+
+<div class="warning">
+<p class="kicker">Not started</p>
+<p><strong>No FPGA work has started.</strong> The software-only hotspot must work fully first, and
+it does not yet. This page is a proposal. The order may change when there are measurements.</p>
+</div>
+
+<p class="lead">The chip in the Pluto is a processor and an FPGA in one. An FPGA is logic that can be
+wired up for one job, such as a filter, and then does that job without the processor. Today our
+<a href="chain.html">signal processing</a> runs on the processor. This page says which parts could
+move, in what order, and how each would be proved.</p>
+
+<h2 id="labels">What the labels mean</h2>
+<dl class="legend">
+<dt><span class="state done">✓ Done</span></dt><dd>It exists.</dd>
+<dt><span class="state measured">● Measured</span></dt><dd>A number from a run on a real Pluto.</dd>
+<dt><span class="state planned">◇ Planned</span></dt><dd>Intended. It does not exist.</dd>
+<dt><span class="state undecided">? Undecided</span></dt><dd>May or may not happen.</dd>
+</dl>
+
+<h2 id="gate">First, the software</h2>
+
+<p>The gate for all FPGA work is a hotspot that works fully in software. The software is also the
+reference that every FPGA block is compared with. An error in it would be copied into hardware.</p>
+
+<ul>
+<li><span class="state done">✓ Done</span> The whole chain runs in software, on a PC and on the
+Pluto. It has passed long tests with the Pluto's transmitter cabled to its own receiver. See the
+<a href="status.html">status page</a>.</li>
+<li><span class="state planned">◇ Planned</span> Receive a real M17 handheld.</li>
+<li><span class="state planned">◇ Planned</span> Have our transmission decoded by a receiver that is
+not ours.</li>
+<li><span class="state planned">◇ Planned</span> Measure harmonics and frequency accuracy.</li>
+<li><span class="state planned">◇ Planned</span> Transmit into an antenna, through a filter.</li>
+<li><span class="state planned">◇ Planned</span> Test what a transmission does when the USB link is
+lost.</li>
+</ul>
+
+<h2 id="today">What is known today</h2>
+
+<ul>
+<li><span class="state done">✓ Done</span> The FPGA already does one step each way: it lowers the
+receive rate, and raises the transmit rate, by eight. That is
+<a href="https://github.com/analogdevicesinc/hdl/tree/main/projects/pluto">Analog Devices'
+design</a> and their work, not ours. Our part starts and ends at 384 kS/s.</li>
+<li><span class="state measured">● Measured</span> The whole hotspot uses about 43 % of the Pluto's
+processor and 3 MB of memory.</li>
+<li><span class="state planned">◇ Planned</span> A split of that 43 % by block. <strong>Nobody has
+measured which block costs how much</strong>, so nobody knows how much a move would save.</li>
+</ul>
+
+<p>What can be counted without a board is the multiplications that the code asks for. It is a hint
+where the work is, not a measurement: a processor also spends time on moving data, on searching and
+on waiting for memory.</p>
+
+<div class="scroll" role="region" tabindex="0" aria-label="Table: multiplications per second by block">
+<table>
+<caption>Multiplications of real numbers per second. Counted by hand from the source code, not
+measured.</caption>
+<thead><tr><th scope="col">Block</th><th scope="col">How it is counted</th><th scope="col">Million/s</th></tr></thead>
+<tbody>
+<tr><th scope="row">Receive: mixer</th><td>7 for each of 384,000 samples</td><td>2.7</td></tr>
+<tr><th scope="row">Receive: first filter</th><td>28 taps, I and Q, 96,000 results</td><td>5.4</td></tr>
+<tr><th scope="row">Receive: channel filter</th><td>96 complex taps, 4 each, 48,000 results</td><td>18.4</td></tr>
+<tr><th scope="row">Receive: matched filter</th><td>81 taps, 48,000 results</td><td>3.9</td></tr>
+<tr><th scope="row">Transmit: pulse shaping</th><td>9 taps used per result, 48,000 results</td><td>0.4</td></tr>
+<tr><th scope="row">Transmit: interpolator</th><td>13 taps used per result, 384,000 results</td><td>5.0</td></tr>
+<tr><th scope="row">Transmit: phase and level</th><td>6 for each of 384,000 samples</td><td>2.3</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>Not in the table: the discriminator, with 48,000 arc tangents a second, the sync search and the
+decoder. The sync search runs all the time while nobody is heard. While the hotspot transmits,
+the receiver rests, all but its mixer, so the two halves of the table do not add up.</p>
+
+<h2 id="split">The proposed split</h2>
+
+<figure class="diagram">
+<div class="scroll" role="region" tabindex="0" aria-label="Drawing: proposed split between FPGA and processor">
+<!-- diagram: fpga-split -->
+</div>
+<figcaption>Solid boxes exist today. Dashed boxes are proposals. The numbers are the order. Receive
+goes down on the left, transmit goes up on the right. The next section says the same in
+words.</figcaption>
+</figure>
+
+<h2 id="order">The order, and why</h2>
+
+<p>Three rules lead to it. Move first what handles the most samples. Prefer blocks through which data
+flows in one direction only. Leave for last, or for never, what makes decisions.</p>
+
+<h3>0. Groundwork</h3>
+<p><span class="state planned">◇ Planned</span> Nothing moves before this is there:</p>
+<ul>
+<li>the time each block takes, measured on the Pluto;</li>
+<li>a way to write out the result of each step. Today the receiver only hands over finished
+frames;</li>
+<li>a model in Rust, in whole numbers of fixed width, of the block that is to move. All our signal
+processing is in 32-bit floating point today, and FPGA multipliers work on whole numbers;</li>
+<li>a firmware image that we built ourselves from Analog Devices' sources, unchanged, and that
+behaves like the original.</li>
+</ul>
+
+<h3>1. Receive: mixer and first filter</h3>
+<p><span class="state planned">◇ Planned</span> 384 kS/s in, 96 kS/s out.</p>
+<ul>
+<li>It is the simplest useful block: 28 fixed taps, one setting for the frequency shift, and nothing
+that comes back from later steps.</li>
+<li>The processor gets a quarter of the samples. So does the USB cable, if the hotspot runs on a
+PC.</li>
+<li>It fits behind Analog Devices' decimator, which stays as it is.</li>
+</ul>
+
+<h3>2. Receive: channel filter</h3>
+<p><span class="state planned">◇ Planned</span> 96 kS/s in, 48 kS/s out. By count this is the largest
+block, and with it the processor gets an eighth of today's samples. It is second and not first
+because of one difficulty: <a href="#moving-filter">the filter moves</a>.</p>
+
+<h3>3. Transmit: from symbols to I/Q</h3>
+<p><span class="state planned">◇ Planned</span> 4800 symbols/s in, 384 kS/s out. Pulse shaping,
+interpolator, phase accumulator and level go together, because every cut between them would mean more
+data to hand over. Data flows in one direction. It comes after receive because a mistake here goes on
+the air, and because it changes what the <a href="#watchdog">transmit watchdog</a> can see.</p>
+
+<h3>4. Receive: discriminator and matched filter</h3>
+<p><span class="state planned">◇ Planned</span> 48 kS/s in and out, but one number per sample and no
+longer two. By count the gain is small. An arc tangent needs a method of its own in an FPGA (CORDIC is
+the usual one). If steps 1 and 2 free enough of the processor, this step may be dropped.</p>
+
+<h3>Maybe: the sync search</h3>
+<p><span class="state undecided">? Undecided</span> The search compares every sample position with two
+known patterns, which suits an FPGA. But it is tied to what follows: a candidate is checked by
+decoding it, and a wrong one sends the search back to earlier samples. A measurement of where the
+time goes has to show first that the search costs enough to matter.</p>
+
+<h2 id="stays">What stays on the processor</h2>
+
+<div class="scroll" role="region" tabindex="0" aria-label="Table: what stays on the processor">
+<table>
+<thead><tr><th scope="col">Part</th><th scope="col">Why it stays</th></tr></thead>
+<tbody>
+<tr><th scope="row">Symbol fit</th><td>It works on a whole frame at once, three times over, 25 times a
+second. That is easy in software and awkward in logic.</td></tr>
+<tr><th scope="row">Decoder and frame builder</th><td>They are libm17, the M17 Project's own C code. A
+second version of it would be one more place for mistakes, for 25 frames a second.</td></tr>
+<tr><th scope="row">Relay rules, reflector, status page</th><td>Decisions, network and text. Nothing for
+an FPGA.</td></tr>
+<tr><th scope="row">Every transmit limit</th><td>The channel list, the power cap, the 180 s limit and
+the off-by-default rule must stay easy to read and to test. An FPGA may add a limit of its own. It must
+not replace one.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="proof">How each block is proved</h2>
+
+<p><span class="state planned">◇ Planned</span> A filter in an FPGA cannot give exactly the results of
+one in floating point. So there is a step in between, and only from there on can the comparison be bit
+for bit.</p>
+
+<figure class="diagram">
+<div class="scroll" role="region" tabindex="0" aria-label="Drawing: how a block would be proved">
+<!-- diagram: verification -->
+</div>
+<figcaption>Four versions of the same block, with the same input. The list below says the same in
+words.</figcaption>
+</figure>
+
+<ol>
+<li><strong>Input.</strong> Recordings, first of all
+<a href="{{repo}}/crates/m17-radio/tests/data/README.md">those made by other programs</a>, and
+simulated signals with noise, carrier error and clock error.</li>
+<li><strong>Today's software is the reference.</strong> For this it has to write out the result of each
+step.</li>
+<li><strong>Fixed-point model.</strong> It is compared with the reference in two ways: every sample
+within a tolerance that is agreed beforehand, and the
+<a href="{{repo}}/crates/m17-radio/examples/fer.rs">frame error rate against noise</a> no worse than
+an agreed amount. The model then writes the test vectors.</li>
+<li><strong>HDL in a simulator.</strong> HDL is the language that describes the logic. Its output must
+equal the vectors bit for bit. This needs no board.</li>
+<li><strong>On the board.</strong> The same vectors are played through the real block, and must come
+back the same. Then the recordings, the cable tests and the long runs are repeated.</li>
+</ol>
+
+<div class="scroll" role="region" tabindex="0" aria-label="Table: what is special about proving each block">
+<table>
+<caption>What each block needs besides that.</caption>
+<thead><tr><th scope="col">Block</th><th scope="col">Its own test</th></tr></thead>
+<tbody>
+<tr><th scope="row">1. Mixer, first filter</th><td>Shifts above and below 0 Hz, and hours of samples: the
+phase must not drift. Strong signals beside the channel must not overflow.</td></tr>
+<tr><th scope="row">2. Channel filter</th><td>The limits that <a
+href="{{repo}}/crates/m17-phy/src/filter.rs">today's tests</a> set for the pass band and the neighbours,
+and a list of filter moves with their sample numbers as part of the input.</td></tr>
+<tr><th scope="row">3. Transmit</th><td>The deviation test of the M17 specification, the spectrum, a
+decoder that is not ours, and what goes out when symbols stop coming. First into a file, then into a
+dummy load.</td></tr>
+<tr><th scope="row">4. Discriminator, matched filter</th><td>Very weak signals, where the angle is mostly
+noise, and the jump from +180 to -180 degrees.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="measure">What to measure before deciding</h2>
+
+<ul>
+<li><span class="state planned">◇ Planned</span> The time each block takes on the Pluto.
+<a href="{{repo}}/crates/m17-radio/examples/load.rs">load.rs</a> times the whole of receive and the
+whole of transmit, and is the place to start.</li>
+<li><span class="state planned">◇ Planned</span> What fetching the samples costs, apart from
+calculating with them.</li>
+<li><span class="state planned">◇ Planned</span> How many bits each step needs before the frame error
+rate suffers.</li>
+<li><span class="state planned">◇ Planned</span> How much of the FPGA Analog Devices' design leaves
+free.</li>
+<li><span class="state planned">◇ Planned</span> How much later the filter may move without losing
+frames.</li>
+</ul>
+
+<p>If that measurement shows that better software would do, that is the better answer.</p>
+
+<h2 id="room">Room in the two chips</h2>
+
+<div class="scroll" role="region" tabindex="0" aria-label="Table: size of the two chips">
+<table>
+<caption>Totals of each chip, from the data sheet <a
+href="https://docs.amd.com/v/u/en-US/ds190-Zynq-7000-Overview">DS190, Zynq-7000 SoC Data Sheet:
+Overview</a>, version 1.11.1, table 1.</caption>
+<thead><tr><th scope="col">Programmable logic</th><th scope="col">Zynq-7010</th><th scope="col">Zynq-7020</th></tr></thead>
+<tbody>
+<tr><th scope="row">Logic cells</th><td>28K</td><td>85K</td></tr>
+<tr><th scope="row">Look-up tables</th><td>17,600</td><td>53,200</td></tr>
+<tr><th scope="row">Flip-flops</th><td>35,200</td><td>106,400</td></tr>
+<tr><th scope="row">Block RAM (36 Kb each)</th><td>60</td><td>140</td></tr>
+<tr><th scope="row">DSP slices (multipliers)</th><td>80</td><td>220</td></tr>
+</tbody>
+</table>
+</div>
+
+<p>The ADALM-Pluto has the Zynq-7010. The PlutoSky R1 has the Zynq-7020, says
+<a href="https://github.com/OpenSourceSDRLab/PlutoSky-R1">its maker</a>; this project has not run on one. These are totals, not what is free. Analog Devices' design takes its share,
+and how large that is must be read from a build report.
+<span class="state undecided">? Undecided</span> Whether all four steps fit into the Zynq-7010 beside
+it.</p>
+
+<h2 id="gains">Possible gains</h2>
+
+<p><span class="state undecided">? Undecided</span> None of these is certain. Each has to be shown by a
+measurement before and after:</p>
+<ul>
+<li>more of the processor free for other work;</li>
+<li>less data to move, so a busy processor or USB cable loses samples less easily;</li>
+<li>a transmitter that is steadier, because the processor has to keep up with 4800 symbols a second and
+not with 384,000 samples.</li>
+</ul>
+<p>Better reception is not on the list. The FPGA would do the same calculation, with fewer bits.</p>
+
+<h2 id="risks">Costs and risks</h2>
+
+<h3 id="firmware">Our own firmware</h3>
+<p>Today the Pluto keeps Analog Devices' firmware, and the hotspot is a program on top of it. An FPGA
+block needs a firmware image of our own: to build with AMD's Vivado, to keep up to date and to flash. A
+bad image can leave a board unable to start. A Pluto's image must never go onto a PlutoSky R1, which
+has a different chip and needs its own. The hotspot must go on working with the original firmware, in
+software. The licences of Analog Devices' FPGA sources have to be checked before an image is
+published.</p>
+
+<h3 id="watchdog">The transmit watchdog</h3>
+<p>Today <a href="{{repo}}/device/tx-watchdog.sh">tx-watchdog.sh</a> watches the counter of blocks of
+samples sent to the converter. No new block for half a second means that the hotspot is gone, and the
+transmitter goes off. The FPGA would change two things:</p>
+<ul>
+<li>Blocks would carry symbols and not samples. They must still come often enough, and be counted where
+the watchdog looks.</li>
+<li>Our phase accumulator would go on making a carrier for ever when no symbols come. It must send
+nothing instead.</li>
+</ul>
+<p>So step 3 may not go on the air before three things are shown to work with it. The hotspot is killed in
+the middle of a transmission, and the transmitter goes off. A transmission is cut off at 180 s. The
+watchdog itself cuts off after 185 s. A cut-off inside the FPGA can come on top.</p>
+
+<h3 id="moving-filter">The filter that moves</h3>
+<p>The channel filter is narrow, so the receiver moves its middle to where the signal is. It learns that
+from the decoded frames, and moves the filter after nearly every one. In software, this happens at an
+exact sample. With the filter in the FPGA and the decision on the processor, the order to move would
+arrive a little later, and never at the same sample twice. Then no two runs would be equal, and nothing
+could be compared bit for bit.</p>
+<p><span class="state undecided">? Undecided</span> There are two ways out, to be tried in the model
+first:</p>
+<ul>
+<li>the order carries a sample number, far enough ahead, at which the FPGA moves the filter. The software
+reference waits just as long;</li>
+<li>the filter stays on the processor, and step 2 is dropped. Step 1 is useful without it.</li>
+</ul>
+
+<h3 id="time">Time</h3>
+<p>One maintainer does all this, and every block in the FPGA exists twice from then on: the software
+version remains, as the reference and for boards without our firmware.</p>
+
+<h2 id="help">Where you could help today</h2>
+
+<p>None of this needs FPGA work, and most of it needs no Pluto:</p>
+<ul>
+<li>help the software through <a href="#gate">the gate</a>, above all with recordings of real M17
+handhelds;</li>
+<li>measure the time each block takes on a Pluto, starting from
+<a href="{{repo}}/crates/m17-radio/examples/load.rs">load.rs</a>;</li>
+<li>let <a href="{{repo}}/crates/m17-phy/src/rx.rs">the receiver</a> and
+<a href="{{repo}}/crates/m17-phy/src/tx.rs">the modulator</a> write out the result of each step;</li>
+<li>write a fixed-point model of <a href="{{repo}}/crates/m17-phy/src/mixer.rs">the mixer</a> and the
+<a href="{{repo}}/crates/m17-phy/src/filter.rs">first filter</a>;</li>
+<li>build Analog Devices' unchanged Pluto design, and report how much of the chip it uses;</li>
+<li>say what is wrong with this plan.</li>
+</ul>
+<p>Please open an <a href="https://github.com/jim-wyatt/m17-pluto/issues">issue</a> before you start on
+something large. <a href="contribute.html">Contribute</a> has the rules.</p>

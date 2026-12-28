@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 595" role="img" aria-labelledby="tx-chain-title tx-chain-desc" font-size="13">
+<title id="tx-chain-title">The transmit chain today</title>
+<desc id="tx-chain-desc">In software: the hotspot decides what goes on the air, libm17 builds frames of 192 symbols, a pulse shaping filter raises 4800 symbols a second to 48 thousand samples a second, an interpolator to 384 thousand, a phase accumulator makes the FM signal, and its level is set. Analog Devices' FPGA design raises the rate by eight to 3.072 million a second, and the AD9363 radio chip transmits on the channel. A watchdog script on the board can switch the transmit oscillator off.</desc>
+<defs>
+<marker id="tx-chain-head" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path class="d-arrow" d="M0 0 10 4 0 8z"/></marker>
+</defs>
+
+<rect class="d-lane" x="10" y="10" width="740" height="250" rx="6"/>
+<rect class="d-lane" x="10" y="305" width="355" height="130" rx="6"/>
+<rect class="d-lane" x="375" y="305" width="375" height="130" rx="6"/>
+<rect class="d-lane" x="10" y="480" width="740" height="105" rx="6"/>
+
+<text class="d-dim" x="24" y="31">Processor: this project's software</text>
+
+<rect class="d-box" x="30" y="44" width="170" height="78" rx="4"/>
+<text class="d-text" x="115" y="69" font-size="15" font-weight="600" text-anchor="middle">Hotspot</text>
+<text class="d-dim" x="115" y="89" text-anchor="middle">what goes on the air,</text>
+<text class="d-dim" x="115" y="106" text-anchor="middle">when, how long</text>
+<path class="d-line" marker-end="url(#tx-chain-head)" d="M200 83H295"/>
+<text class="d-text" x="244" y="74" text-anchor="middle">25 frames/s</text>
+<rect class="d-box" x="295" y="44" width="170" height="78" rx="4"/>
+<text class="d-text" x="380" y="69" font-size="15" font-weight="600" text-anchor="middle">Frame builder</text>
+<text class="d-dim" x="380" y="89" text-anchor="middle">libm17: 192 symbols</text>
+<text class="d-dim" x="380" y="106" text-anchor="middle">every 40 ms</text>
+<path class="d-line" marker-end="url(#tx-chain-head)" d="M465 83H560"/>
+<text class="d-text" x="510" y="74" text-anchor="middle">4800 sym/s</text>
+<rect class="d-box" x="560" y="44" width="170" height="78" rx="4"/>
+<text class="d-text" x="645" y="69" font-size="15" font-weight="600" text-anchor="middle">Pulse shaping ×10</text>
+<text class="d-dim" x="645" y="89" text-anchor="middle">RRC, 81 taps</text>
+
+<path class="d-line" marker-end="url(#tx-chain-head)" d="M645 122V146H115V170"/>
+<text class="d-text" x="380" y="140" text-anchor="middle">48 kS/s, frequency</text>
+
+<rect class="d-box" x="30" y="170" width="170" height="78" rx="4"/>
+<text class="d-text" x="115" y="195" font-size="15" font-weight="600" text-anchor="middle">Interpolator ×8</text>
+<text class="d-dim" x="115" y="215" text-anchor="middle">97 taps</text>
+<path class="d-line" marker-end="url(#tx-chain-head)" d="M200 209H295"/>
+<text class="d-text" x="245" y="200" text-anchor="middle">384 kS/s</text>
+<rect class="d-box" x="295" y="170" width="170" height="78" rx="4"/>
+<text class="d-text" x="380" y="195" font-size="15" font-weight="600" text-anchor="middle">Phase accumulator</text>
+<text class="d-dim" x="380" y="215" text-anchor="middle">32 bits, table of</text>
+<text class="d-dim" x="380" y="232" text-anchor="middle">1024 points</text>
+<path class="d-line" marker-end="url(#tx-chain-head)" d="M465 209H560"/>
+<text class="d-text" x="510" y="200" text-anchor="middle">384 kS/s</text>
+<rect class="d-box" x="560" y="170" width="170" height="78" rx="4"/>
+<text class="d-text" x="645" y="195" font-size="15" font-weight="600" text-anchor="middle">Level</text>
+<text class="d-dim" x="645" y="215" text-anchor="middle">2 ms rise and fall,</text>
+<text class="d-dim" x="645" y="232" text-anchor="middle">then ×0.7</text>
+
+<path class="d-line" marker-end="url(#tx-chain-head)" d="M645 248V285H115V341"/>
+<text class="d-text" x="380" y="279" text-anchor="middle">384 kS/s, 16-bit I and Q</text>
+
+<text class="d-dim" x="135" y="326">FPGA: Analog Devices' design</text>
+<text class="d-dim" x="389" y="326">Radio chip</text>
+<rect class="d-box" x="30" y="341" width="170" height="80" rx="4"/>
+<text class="d-text" x="115" y="367" font-size="15" font-weight="600" text-anchor="middle">Interpolator ×8</text>
+<text class="d-dim" x="115" y="387" text-anchor="middle">fills in the samples</text>
+<text class="d-dim" x="115" y="404" text-anchor="middle">between</text>
+<path class="d-line" marker-end="url(#tx-chain-head)" d="M200 381H470"/>
+<text class="d-text" x="282" y="372" text-anchor="middle">3.072 MS/s</text>
+<rect class="d-box" x="470" y="341" width="170" height="80" rx="4"/>
+<text class="d-text" x="555" y="367" font-size="15" font-weight="600" text-anchor="middle">AD9363</text>
+<text class="d-dim" x="555" y="387" text-anchor="middle">tuned to the channel,</text>
+<text class="d-dim" x="555" y="404" text-anchor="middle">ppm corrected</text>
+<path class="d-line" marker-end="url(#tx-chain-head)" d="M640 381H738"/>
+<text class="d-text" x="688" y="372" text-anchor="middle">antenna</text>
+
+<path class="d-line d-accent" marker-end="url(#tx-chain-head)" d="M555 507V421"/>
+<text class="d-accent-text" x="565" y="464">oscillator off</text>
+<text class="d-dim" x="24" y="501">On the board, a program of its own</text>
+<rect class="d-box" x="295" y="507" width="435" height="64" rx="4"/>
+<text class="d-text" x="512" y="533" font-size="15" font-weight="600" text-anchor="middle">Transmit watchdog</text>
+<text class="d-dim" x="512" y="554" text-anchor="middle">acts when no samples move for 0.5 s, or after 185 s</text>
+</svg>
