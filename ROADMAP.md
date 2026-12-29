@@ -33,7 +33,7 @@ may start before the stages it waits for are done, but it cannot be called done.
 | 14. PlutoSky R1 | ◇ Planned | Move the hotspot to the R1, and make the Pluto the test radio | See [below](#plutosky-r1-stage-14) | 8, the board, attenuators |
 | 15. Link data in full | ◐ Started | Pass on every kind of stream and its metadata, and show it | See [features](docs/features.md): voice with data, text and position metadata, signatures and the channel access number are passed on unchanged where the rules allow, and shown on the status page | 7, 12 |
 | 16. Packet mode | ◐ Started | Receive, relay and transmit M17 packets | See [below](#packet-mode-stage-16) | 7, 12, 15 |
-| 17. A second radio | ◇ Planned | The same hotspot on a Raspberry Pi with an SX1255 board | Stages 3, 8, 10 and 11 are repeated with that radio, with a transmit watchdog of its own | 16, the board |
+| 17. A second radio | ◐ Started | The same hotspot on a Raspberry Pi with an SX1255 board | Stages 3, 8, 10 and 11 are repeated with that radio, with a transmit watchdog of its own; see [below](#a-second-radio-stage-17) | 16, the board |
 | 18. FPGA | ◇ Planned | Move signal processing into the FPGA, one block at a time | Each block equals the software bit for bit: see the [FPGA plan](https://jim-wyatt.github.io/m17-pluto/fpga.html) | 1 to 16 |
 
 **No FPGA work starts before stages 1 to 16 are done.** The software is the
@@ -136,6 +136,23 @@ Done when all of these hold:
 - **Reflector.** A packet sent to a reflector's parrot comes back with the same type
   and contents. This works with a simulated reflector, which treats packets as a
   recorded real one did.
+
+## A second radio (stage 17)
+
+The board is the M17 Project's [SX1255 HAT](https://github.com/M17-Project/SX1255_HAT-hw),
+which has no transmit amplifier. The parts that need no board come first. The hotspot
+cannot use this radio yet, and none of this has been tried on a chip.
+
+- **Setting the chip up to receive (done in software).** The registers are checked against
+  the datasheet, with a simulated chip that can fail at every step. Another program's
+  transmission decodes from samples in the chip's format. Nothing in this part can switch
+  the transmitter on.
+- **The wires on Linux.** SPI, the reset pin and the samples, which arrive like sound from a
+  sound card. The hotspot can then receive with this radio, chosen in its configuration.
+- **Transmitting, with a watchdog.** The same ten channels, time limits, power limit and
+  off-by-default rule as for the Pluto. A program of its own switches the chip off when
+  the hotspot hangs or ends.
+- **On the board.** Stages 3, 8, 10 and 11, repeated.
 
 ## M17 features
 
