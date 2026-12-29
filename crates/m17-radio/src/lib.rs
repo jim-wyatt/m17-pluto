@@ -10,3 +10,4 @@ pub mod file;
 pub mod hardware;
 pub mod pluto;
 pub mod sim;
+pub mod sx1255;
