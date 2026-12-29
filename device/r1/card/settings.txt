@@ -1,0 +1,13 @@
+# Settings of this PlutoSky R1. It reads them when it starts.
+#
+# It takes its address from the router. For a fixed one, which has no way to the
+# Internet, remove the # of these two:
+# ipaddr_eth = 192.168.1.10
+# netmask_eth = 255.255.255.0
+#
+# Its name on the network:
+hostname = m17-r1
+#
+# iiod is for programs on another computer that use the radio, such as SDRangel. It asks
+# for no password: everybody on the network can then use the radio, also to transmit.
+# iiod = 1

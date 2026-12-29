@@ -26,6 +26,19 @@ There is no package manager: ADI releases the whole system as one image.
 | glibc | 2.40 | not checked | sets the oldest system our ARM build must run on |
 | Transmit watchdog | `device/tx-watchdog.sh` | ours | installed in `/mnt/jffs2` |
 
+## PlutoSky R1
+
+Read from the maker's files. No board has been used yet.
+
+| Component | In use | Latest | Notes |
+|---|---|---|---|
+| Maker's firmware for the memory card | v0.38 port, release v1.0 | v1.0 (13 Nov 2026) | Made from ADI's v0.38. ADI has v0.40 for the Pluto, which must not go onto this board |
+| Linux | 5.15.0 | not checked | |
+| iiod | 0.25 | 1.0.0 | Off on [our card](device/r1/README.md) |
+| Dropbear (SSH) | 2022.83 | 2026.95 | |
+| BusyBox | 1.36.1 | 1.38.0 | |
+| glibc | 2.25 | not checked | the oldest that our ARM build runs on |
+
 ## PC
 
 | Component | In use | Latest |

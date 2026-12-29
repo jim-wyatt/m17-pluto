@@ -56,12 +56,11 @@ receiver by the same authors can share a mistake.
 The steps are in order, and one that fails stops the ones after it. Each is passed
 when all of it holds:
 
-- **1. Prepare, without the board.** A memory card starts the R1 with our watchdog and
-  hotspot on it, and nothing is written to the board's internal flash, so taking the
-  card out undoes everything. The install scripts, which only know the Pluto's internal
-  storage today, can put the programs on that card. SDRangel decodes a file made by our
-  transmitter, and we decode one made by SDRangel
-  ([done](docs/bench-tests.md#sdrangel)).
+- **1. Prepare, without the board.** A [memory card](device/r1/README.md) starts the R1
+  with our watchdog and hotspot on it (done in an emulator), and nothing is written to
+  the board's internal flash, so taking the card out undoes everything. The install
+  scripts can put the programs on that card (done there too). SDRangel decodes a file made
+  by our transmitter, and we decode one made by SDRangel ([done](docs/bench-tests.md#sdrangel)).
 - **2. Bring-up, receiving only.** Loads are on both transmit ports. The download
   matches the maker's checksum, and the board starts from the card. It has its own
   password, SSH identity and network address, and nobody on the network can reach the
@@ -97,7 +96,7 @@ v0.38 for the memory card. Nothing here has been tried on a board.
 | The firmware is Analog Devices' for the Pluto, adapted. The names of the radio's parts, the filter that divides the rate by 8 and the address of the transmit path are the same | The hotspot and the watchdog should run unchanged. Step 2 shows it |
 | The board says it is an "Analog Devices PlutoSDR", and every board has the same serial number | Programs cannot tell it from a Pluto. Tell them apart by address |
 | **It contains `update_from_github.sh`, which fetches Analog Devices' own firmware and writes it to the flash** | Never run it on an R1. That firmware is for a different chip and can leave the board unable to start |
-| Password, SSH identity, address and the start-up script are kept in the internal flash, even when the board starts from the card | Our card has to bring its own |
+| Password, SSH identity, address and the start-up script are kept in the internal flash, even when the board starts from the card | [Our card](device/r1/README.md) has its own |
 | On the network socket it takes an address from the router. The radio service, `iiod`, asks for no password | Set a password and close `iiod` before the socket is connected: anyone who reaches it can transmit |
 | Over USB it has the Pluto's address, 192.168.2.1 | Connect the R1 through its network socket and power it from its DEBUG socket. Then both can be in use |
 | Two receivers and two transmitters are switched on | The hotspot already uses only the first and turns down both transmitters. Step 3 measures it |

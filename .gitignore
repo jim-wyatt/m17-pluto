@@ -3,6 +3,8 @@
 *.sigmf-data
 /recordings
 /hotspot.toml
+/card
+__pycache__
 # Downloads and output of firmware/rt950pro/build.sh
 /firmware/rt950pro/*/
 !/firmware/rt950pro/tx-signal/

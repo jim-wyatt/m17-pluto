@@ -202,7 +202,7 @@ for target in $targets; do
         cp crates/iio/libiio/COPYING.txt "$folder/licences/libiio.txt"
         cp crates/iio/libiio/COPYING_MIT.txt "$folder/licences/libiio-mit.txt"
     fi
-    [ "$arch" != armv7 ] || cp --parents device/*.sh device/README.md "$folder"
+    [ "$arch" != armv7 ] || cp -R --parents device/*.sh device/r1 device/README.md "$folder"
     cp "${CARGO_TARGET_DIR:-target}/$triple/release/hotspot" \
         "${CARGO_TARGET_DIR:-target}/$triple/release/m17-tunnel" "$folder"
     # The build must not carry the folder names of who made it.

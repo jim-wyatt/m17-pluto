@@ -45,6 +45,7 @@ test)
         start "$name" --test "$name"
     done
     bad=0
+    python3 device/r1/test_make_card.py || bad=1
     for job in $running; do
         wait "${job#*:}" || bad=1
         cat "$logs/${job%:*}"
