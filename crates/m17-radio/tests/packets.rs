@@ -151,6 +151,33 @@ fn noise_costs_packets_but_never_makes_a_wrong_one() {
     assert!(bad < fair && good == 30, "{bad} {fair} {good}");
 }
 
+/// One lost frame costs the whole packet. As for voice, the carrier is known from the
+/// frames before: believing each sync word alone loses 10 of these.
+#[test]
+fn long_packets_arrive_in_noise() {
+    let packet = packet(MAX_BYTES);
+    let iq = &iq(&sent(&packet));
+    let arrived = std::thread::scope(|s| {
+        let threads = [0, 1, 2, 3].map(|thread| {
+            let packet = &packet;
+            s.spawn(move || {
+                let arrives = |seed: &u64| {
+                    let channel = Channel {
+                        snr_db: Some(8.0),
+                        seed: *seed,
+                        ..CLEAN
+                    };
+                    packets(&receive(&channel.apply(iq), 4096)) == [packet.clone()]
+                };
+                (thread * 25 + 1..=thread * 25 + 25).filter(arrives).count()
+            })
+        });
+        threads.map(|t| t.join().unwrap()).iter().sum::<usize>()
+    });
+    println!("{arrived} of 100");
+    assert!(arrived >= 96, "{arrived} of 100");
+}
+
 #[test]
 fn block_size_does_not_change_the_result() {
     let channel = Channel {
