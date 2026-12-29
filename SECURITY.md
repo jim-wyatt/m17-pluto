@@ -32,8 +32,8 @@ One person maintains this project, in spare time.
 - The web status page: reading it without the password or under a host name that
   is not listed, changing anything through it, or using it to disturb the
   hotspot.
-- The transmit limits. A way round the frequency list, the 180 s time limit or
-  the power cap counts as a vulnerability.
+- The transmit limits. A way round the frequency list, the 180 s time limit, the
+  limit of 10 minutes in any 15 or the power cap counts as a vulnerability.
 
 ## What does not
 

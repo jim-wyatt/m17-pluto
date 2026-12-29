@@ -431,12 +431,12 @@ fn the_transmitter_says_who() {
     let get_tx = |p: &Page| get(&p.json(900, 0, &Load::default()), "d['tx']");
     assert_eq!(
         get_tx(&p),
-        "{'mode': 'off', 'on_air': True, 'who': 'N0CALL', 'since_ms': 700, 'refused': False}"
+        "{'mode': 'off', 'on_air': True, 'who': 'N0CALL', 'since_ms': 700, 'refused': False, 'resting': False}"
     );
     p.at(800, tx(false, ""));
     assert_eq!(
         get_tx(&p),
-        "{'mode': 'off', 'on_air': False, 'who': None, 'since_ms': None, 'refused': False}"
+        "{'mode': 'off', 'on_air': False, 'who': None, 'since_ms': None, 'refused': False, 'resting': False}"
     );
 }
 
@@ -675,16 +675,16 @@ fn a_lost_report_does_not_hide_the_transmitter() {
 }
 
 #[test]
-fn a_refused_transmitter_is_known_without_a_report() {
+fn a_transmitter_that_stays_off_is_known_without_a_report() {
     let reporter = Reporter::none();
     let mut page = Page::new();
-    for refused in [true, false] {
+    for (refused, resting) in [(true, false), (false, true), (false, false)] {
         reporter.set_refused(refused);
+        reporter.set_resting(resting);
         page.status.set_refused(reporter.refused());
+        page.status.set_resting(reporter.resting());
         let json = page.json(1000, 0, &Load::default());
-        assert!(
-            json.contains(&format!(r#""refused":{refused}}}"#)),
-            "{json}"
-        );
+        let wanted = format!(r#""refused":{refused},"resting":{resting}}}"#);
+        assert!(json.contains(&wanted), "{json}");
     }
 }

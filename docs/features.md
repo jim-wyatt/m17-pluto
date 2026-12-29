@@ -52,6 +52,7 @@ with a real radio.
 | Lost frames | Never passed on as received. On the air, replaced by silence | Done |
 | Metadata changing during a stream, also from text to position | Passed to the reflector as it changes | Done |
 | Streams longer than 180 s | Cut off, in both directions | Done |
+| Many streams one after the other | On the air for at most 10 minutes in any 15 | Done |
 
 ## Metadata (META)
 

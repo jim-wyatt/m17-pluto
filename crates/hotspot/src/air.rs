@@ -8,6 +8,7 @@ use crate::playout::{FRAME_PERIOD, Step};
 use m17_net::packet::LAST_FRAME;
 use m17_phy::rx::Event;
 use m17_sys::{Error, Frame, Lsf, TYPE_ENCRYPTION, TYPE_META_CALLSIGNS, TYPE_VOICE_STREAM};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// Codec2 3200 silence, twice. An encoder fed with zeros settles on it: `c2enc
@@ -37,6 +38,15 @@ const MAX_INTERRUPTIONS: u32 = 3;
 const MAX_SILENCE: u32 = 25;
 /// Pause after a transmission that was cut off at the time limit.
 const REST: Duration = Duration::from_secs(10);
+/// The reflector link proves nothing about who sends, so anybody could keep the
+/// transmitter on, 180 s at a time. In any `WINDOW` it is on for this long at most.
+pub const MAX_ON_AIR: Duration = Duration::from_secs(10 * 60);
+pub const WINDOW: Duration = Duration::from_secs(15 * 60);
+/// What has to be free of that before it starts again, so that it does not go on in
+/// small pieces. This makes the rest 6 minutes at most.
+pub const FREE: Duration = Duration::from_secs(60);
+/// The transmitter goes off a moment after its last order.
+const RUN_OUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Order {
@@ -93,8 +103,12 @@ pub struct Air {
     heard: Option<Instant>,
     clear_at: Option<Instant>,
     deaf_until: Option<Instant>,
-    /// From `Key` until `finished`.
-    on_air: bool,
+    /// When the transmission started. From `Key` until `finished`.
+    on_air: Option<Instant>,
+    /// Start and end of those before, as far as they count for `MAX_ON_AIR`.
+    past: VecDeque<(Instant, Instant)>,
+    /// `MAX_ON_AIR` is used up.
+    resting: bool,
     /// The transmitter would refuse to start.
     refused: bool,
     /// The transmission was cut off at the time limit.
@@ -116,7 +130,9 @@ impl Air {
             heard: None,
             clear_at: None,
             deaf_until: None,
-            on_air: false,
+            on_air: None,
+            past: VecDeque::new(),
+            resting: false,
             refused: false,
             cut: false,
             sent: None,
@@ -128,12 +144,12 @@ impl Air {
 
     /// Whether to ignore the receiver, which hears our own signal.
     pub fn deaf(&self, now: Instant) -> bool {
-        self.on_air || self.deaf_until.is_some_and(|t| now < t)
+        self.on_air.is_some() || self.deaf_until.is_some_and(|t| now < t)
     }
 
     /// Nothing on the air, and nothing waiting for it.
     pub fn idle(&self) -> bool {
-        !self.on_air && self.echo.is_none()
+        self.on_air.is_none() && self.echo.is_none()
     }
 
     /// Whether the transmitter refuses to start. What was to be sent meanwhile is
@@ -142,6 +158,42 @@ impl Air {
         self.refused = refused;
         if refused {
             self.echo = None;
+        }
+    }
+
+    /// Whether nothing is sent because there was too much of it lately.
+    pub fn resting(&self) -> bool {
+        self.resting
+    }
+
+    /// How long the transmitter was on during the last `WINDOW`.
+    fn used(&self, now: Instant) -> Duration {
+        let since = self.on_air.map(|start| (start, now));
+        let all = self.past.iter().copied().chain(since);
+        all.map(|(start, end)| (end - start).min(WINDOW.saturating_sub(now - end)))
+            .sum()
+    }
+
+    fn worn_out(&self, now: Instant) -> bool {
+        self.used(now) + RUN_OUT >= MAX_ON_AIR
+    }
+
+    /// Starts and ends the rest.
+    fn rest(&mut self, now: Instant, out: &mut Vec<Order>) {
+        if self.resting {
+            if self.used(now) + FREE <= MAX_ON_AIR {
+                self.resting = false;
+                out.push(Order::Note("TX: rested, transmitting goes on".into()));
+            }
+        } else if self.sending.is_none() && self.worn_out(now) {
+            self.resting = true;
+            // Nobody waits minutes for it.
+            self.echo = None;
+            out.push(Order::Note(
+                "TX: on the air for 10 of the last 15 minutes, so nothing is sent for up to \
+                 6 minutes"
+                    .into(),
+            ));
         }
     }
 
@@ -172,7 +224,10 @@ impl Air {
 
     /// The transmitter has stopped, as ordered or because it failed.
     pub fn finished(&mut self, now: Instant) {
-        self.on_air = false;
+        if let Some(start) = self.on_air.take() {
+            self.past.retain(|(_, end)| now - *end < WINDOW);
+            self.past.push_back((start, now));
+        }
         let pause = if std::mem::take(&mut self.cut) {
             REST
         } else {
@@ -225,6 +280,7 @@ impl Air {
             Step::Frame(packet) => {
                 if self.sending.is_none()
                     && !self.refused
+                    && !self.resting
                     && let Some(packet) = packet
                     && let Some(Net {
                         lsf: Some(lsf),
@@ -235,18 +291,18 @@ impl Air {
                     && self.clear(now)
                 {
                     // Perhaps in the middle, if the channel was busy before.
-                    self.begin(Origin::Net, lsf, packet.frame_number, frames, out);
+                    self.begin(now, Origin::Net, lsf, packet.frame_number, frames, out);
                 }
                 if self.sending_from(Origin::Net) {
                     let last = packet.is_some_and(|p| p.is_last());
-                    self.frame(packet.map(|p| p.payload), last, out);
+                    self.frame(now, packet.map(|p| p.payload), last, out);
                 }
             }
             Step::End => {
                 if self.sending_from(Origin::Net) {
                     // The end marker was lost. The frame before is gone, so
                     // carry the flag in one more.
-                    self.frame(None, true, out);
+                    self.frame(now, None, true, out);
                 }
                 self.net = None;
             }
@@ -256,7 +312,7 @@ impl Air {
     /// Send somebody's own transmission back to them. `None` for frames that
     /// were not received.
     pub fn echo(&mut self, now: Instant, heard: &Lsf, payloads: Vec<Option<[u8; 16]>>) {
-        if self.refused || payloads.is_empty() || unfit(heard).is_some() {
+        if self.refused || self.resting || payloads.is_empty() || unfit(heard).is_some() {
             return;
         }
         let from = heard.0[6..12].try_into().unwrap();
@@ -270,6 +326,7 @@ impl Air {
 
     /// Call it every few milliseconds.
     pub fn poll(&mut self, now: Instant, out: &mut Vec<Order>) {
+        self.rest(now, out);
         while let Some(echo) = &self.echo
             && echo.due <= now
         {
@@ -278,7 +335,7 @@ impl Air {
                     return;
                 }
                 let lsf = echo.lsf;
-                self.begin(Origin::Echo, lsf, 0, 0, out);
+                self.begin(now, Origin::Echo, lsf, 0, 0, out);
                 self.echo.as_mut().unwrap().due = now;
             }
             let echo = self.echo.as_mut().unwrap();
@@ -286,7 +343,7 @@ impl Air {
             echo.next += 1;
             echo.due += FRAME_PERIOD;
             let last = echo.next == echo.payloads.len();
-            self.frame(payload, last, out);
+            self.frame(now, payload, last, out);
             if last {
                 self.echo = None;
             }
@@ -294,7 +351,7 @@ impl Air {
     }
 
     fn clear(&self, now: Instant) -> bool {
-        !self.on_air
+        self.on_air.is_none()
             && self.heard.is_none_or(|t| now >= t + STALE)
             && self.clear_at.is_none_or(|t| now >= t)
     }
@@ -319,8 +376,16 @@ impl Air {
         Lsf::from_lsd(&lsd)
     }
 
-    fn begin(&mut self, origin: Origin, lsf: Lsf, number: u16, before: u32, out: &mut Vec<Order>) {
-        self.on_air = true;
+    fn begin(
+        &mut self,
+        now: Instant,
+        origin: Origin,
+        lsf: Lsf,
+        number: u16,
+        before: u32,
+        out: &mut Vec<Order>,
+    ) {
+        self.on_air = Some(now);
         self.sent = Some(lsf);
         self.sending = Some(Sending {
             origin,
@@ -343,12 +408,14 @@ impl Air {
     }
 
     /// Send one stream frame, and the end marker after the last one.
-    fn frame(&mut self, payload: Option<[u8; 16]>, last: bool, out: &mut Vec<Order>) {
+    fn frame(&mut self, now: Instant, payload: Option<[u8; 16]>, last: bool, out: &mut Vec<Order>) {
+        let worn_out = self.worn_out(now);
         let Some(s) = &mut self.sending else {
             return;
         };
         // This frame and the end marker have to fit.
-        let cut = !last && s.frames + 2 >= MAX_FRAMES;
+        let too_long = s.frames + 2 >= MAX_FRAMES;
+        let cut = !last && (too_long || worn_out);
         s.substituted += u32::from(payload.is_none());
         s.silence = payload.map_or(s.silence + 1, |_| 0);
         // An echo has short gaps only, and ends by itself.
@@ -370,8 +437,10 @@ impl Air {
             "TX: end, {:.1} s, {} frames replaced by silence{}",
             f64::from(s.frames + 1) * 0.04,
             s.substituted,
-            if cut {
+            if cut && too_long {
                 ", cut off at 180 s"
+            } else if cut {
+                ", cut off after 10 minutes on the air in 15"
             } else if quiet {
                 ", nothing arrives any more"
             } else {
