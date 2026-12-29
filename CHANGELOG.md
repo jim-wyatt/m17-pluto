@@ -77,7 +77,8 @@ not been tried with a real handheld, and has transmitted only through a cable.
   (`device/bench/limits.sh`), also when the USB cable is pulled
   (`device/bench/pull.sh`). They transmit, into a cable or a dummy load.
 - IQ recordings can be used in place of the radio, and the transmit signal can be
-  written to a file. OpenRTX's M17 receiver decodes that file, in software.
+  written to a file. The M17 receivers of OpenRTX and SDRangel decode that file, in
+  software.
 - The hotspot can run on the Pluto itself, start at power-up, and reach a
   reflector, by name, IPv4 or IPv6 address, through the computer it is plugged
   into (`m17-tunnel`). It takes less than half of the 896 KB of storage that a Pluto

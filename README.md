@@ -392,10 +392,11 @@ transmitter cabled to its own receiver at -40 dB:
   about half a minute.
 - An earlier version on the Pluto reached a public reflector through the PC.
 
-Decoding signals made by other M17 programs (jancona/m17 and OpenRTX) is tested
-in software. The other way round, OpenRTX's receiver has
-[decoded this transmitter's signal](firmware/rt950pro/README.md#check-the-hotspots-transmitter)
-in software, but no radio has yet.
+Decoding signals made by other M17 programs (jancona/m17, OpenRTX and SDRangel) is
+tested in software. The other way round, OpenRTX's receiver has
+[decoded this transmitter's signal](firmware/rt950pro/README.md#check-the-hotspots-transmitter),
+and so has [SDRangel's](docs/bench-tests.md#sdrangel): the callsigns, the end, 11.7 s of
+speech and a text message. That was in software, and no radio has yet.
 <!-- /site:measured -->
 
 Not done or not measured:

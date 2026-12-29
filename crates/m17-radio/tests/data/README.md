@@ -37,6 +37,26 @@ does not use libm17.
 
 It is a generated signal, not an off-air recording.
 
+## sdrangel_voice_48k.cs16
+
+A 30-frame voice transmission of silence, N0CALL to @ALL, as 16-bit little-endian
+interleaved IQ at 48 kS/s.
+
+Made on 28 December 2026 by SDRangel 8.4.0 (https://github.com/f4exb/sdrangel,
+GPL-3.0-or-later), from the maker's package for Ubuntu 26.04. Its M17 modulator wrote to
+its file output, driven by `device/bench/sdrangel.py`. It does not use libm17: its M17
+code comes from m17-cxx-demod. The outer deviation is about 2310 Hz. The last frame lacks
+the bit that says so, and only the end marker follows.
+
+It is a generated signal, not an off-air recording.
+
+## sdrangel_text_48k.cs16
+
+A text message in packet mode, made in the same way: "73 from SDRangel. This text needs
+more than one frame."
+
+It is a generated signal, not an off-air recording.
+
 ## openrtx_tx_48k.s16
 
 A 20-frame voice transmission with the same addresses and payload as above, as

@@ -87,6 +87,47 @@ fn decode(iq: &[Complex32]) -> Vec<Event> {
     events
 }
 
+/// SDRangel, through its own FM modulator. See tests/data/README.md.
+#[test]
+fn decodes_sdrangel() {
+    let bytes = include_bytes!("data/sdrangel_voice_48k.cs16");
+    let recording = file::read(&mut bytes.as_slice(), Format::Cs16, usize::MAX / 8).unwrap();
+    let mut clean = Vec::new();
+    Resampler::new(48_000, IQ_RATE as u32).process(&recording, &mut clean);
+    let noisy = Channel {
+        sample_rate: f64::from(IQ_RATE),
+        snr_db: Some(14.0),
+        frequency_error_hz: 1000.0,
+        clock_error_ppm: 50.0,
+        seed: 1,
+    };
+    for iq in [noisy.apply(&clean), clean] {
+        let events = decode(&iq);
+        let Event::Lsf(lsf) = &events[0] else {
+            panic!("{:?}", events[0]);
+        };
+        assert_eq!((lsf.src().as_str(), lsf.dst().as_str()), ("N0CALL", "@ALL"));
+        assert_eq!(lsf.type_field(), m17_sys::TYPE_VOICE_STREAM);
+        let frames = events.iter().filter_map(|event| match event {
+            Event::Frame { frame, synced, .. } => Some((frame, synced)),
+            _ => None,
+        });
+        let mut numbers = Vec::new();
+        for (frame, synced) in frames {
+            assert!(synced);
+            // Silence, as Codec2 has it. It takes a few frames to settle.
+            if frame.frame_number > 5 {
+                let half = frame.payload.as_chunks::<8>().0;
+                assert_eq!(half, [[1, 0, 9, 0x43, 0x9c, 0xe4, 0x21, 8]; 2]);
+            }
+            numbers.push(frame.frame_number);
+        }
+        // The last frame does not say that it is the last. Only the end marker does.
+        assert_eq!(numbers, (0..30).collect::<Vec<_>>());
+        assert_eq!(events.last(), Some(&Event::End { timed_out: false }));
+    }
+}
+
 /// Scales that give 2400 Hz outer deviation.
 const OPENRTX_TX_HZ: f32 = 0.0968;
 const OPENRTX_REFERENCE_HZ: f32 = 0.3537;
