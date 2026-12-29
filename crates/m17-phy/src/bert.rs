@@ -3,7 +3,7 @@
 //! comes with it, and it never goes to a reflector. The hotspot does not use this.
 
 use crate::SPS;
-use crate::baseband::{Baseband, FRAME, Signal, Sync, TRACK_THRESHOLD, TRACK_WINDOW};
+use crate::baseband::{Baseband, FRAME, Fit, Signal, Sync, TRACK_THRESHOLD, TRACK_WINDOW};
 use m17_sys::{BERT_BITS, BertContents, Decoder};
 use num_complex::Complex32;
 
@@ -198,7 +198,8 @@ impl Receiver {
         while self.baseband.holds(at + SPS) {
             if self.baseband.fit(at, Sync::Bert).plausible() {
                 let best = self.baseband.peak(at, at + SPS - 1, Sync::Bert);
-                let frame = self.decode(best, true);
+                let fit = self.baseband.fit(best, Sync::Bert);
+                let frame = self.decode(best, fit, true);
                 if plausible(&frame.contents) {
                     self.baseband.tune(frame.signal.offset_hz);
                     events.extend([Event::Start, Event::Frame(frame)]);
@@ -220,7 +221,7 @@ impl Receiver {
         let best = self.baseband.peak(lo, hi, Sync::Bert);
         let fit = self.baseband.fit(best, Sync::Bert);
         if fit.rho >= TRACK_THRESHOLD && fit.gain > 0.0 {
-            let frame = self.decode(best, true);
+            let frame = self.decode(best, self.baseband.steady(fit), true);
             self.baseband.follow_carrier(frame.signal);
             events.extend(self.held.drain(..).map(Event::Frame));
             events.push(Event::Frame(frame));
@@ -237,18 +238,13 @@ impl Receiver {
             self.state = State::Search(nominal + SPS);
             return true;
         }
-        let frame = self.decode(nominal, false);
+        let frame = self.decode(nominal, self.baseband.blind(), false);
         self.held.push(frame);
         self.state = State::Track(nominal + FRAME);
         true
     }
 
-    fn decode(&mut self, at: usize, synced: bool) -> Frame {
-        let fit = if synced {
-            self.baseband.fit(at, Sync::Bert)
-        } else {
-            self.baseband.blind()
-        };
+    fn decode(&mut self, at: usize, fit: Fit, synced: bool) -> Frame {
         let (symbols, signal) = self.baseband.symbols(at, fit);
         let (contents, metric) = self.decoder.bert(&symbols);
         Frame {

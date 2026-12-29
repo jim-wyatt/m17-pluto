@@ -81,15 +81,12 @@ fn nothing_is_wrong_with_carrier_and_clock_errors() {
     }
 }
 
-/// Errors come in bursts, and in a bad one the specification has the receiver stop
-/// counting. Until then it counts every one. Over all it says too little, but no
-/// nonsense.
-#[test]
-fn counts_what_is_wrong() {
-    let count = 1500;
+/// The bits that are wrong, compared with what was sent, and what is counted without
+/// knowing that.
+fn count(snr_db: f64, count: usize) -> (u64, Checker) {
     let channel = Channel {
         seed: 5,
-        ..channel(Some(8.0))
+        ..channel(Some(snr_db))
     };
     let events = receive(&channel.apply(&transmission(count)), 4096);
     assert_eq!(events.last(), Some(&Event::End { timed_out: false }));
@@ -97,19 +94,27 @@ fn counts_what_is_wrong() {
     // It begins with a frame that is good enough, and leaves none out after that.
     let skipped = count - frames.len();
     assert!(skipped < 5, "{skipped}");
-    let mut checker = Checker::default();
-    // Compared with what was sent, which the checker does not know.
-    let (mut errors, mut exact) = (0, 0);
+    let (mut errors, mut checker) = (0, Checker::default());
     for (frame, sent) in frames.iter().zip(&sent(count)[skipped..]) {
         errors += wrong(&frame.contents, sent);
         checker.frame(&frame.contents);
-        if checker.lost == 0 {
-            assert_eq!(checker.errors, errors);
-            exact = errors;
-        }
     }
-    assert!(exact > 10, "{exact}");
-    assert!(checker.lost > 0);
+    (errors, checker)
+}
+
+#[test]
+fn counts_what_is_wrong() {
+    let (errors, checker) = count(8.0, 1500);
+    assert!(errors > 10, "{errors}");
+    assert_eq!((checker.errors, checker.lost), (errors, 0));
+}
+
+/// Errors come in bursts, and in a bad one the specification has the receiver stop
+/// counting. So it says too little about a bad signal, but no nonsense.
+#[test]
+fn counts_too_little_when_it_is_bad() {
+    let (errors, checker) = count(5.0, 1000);
+    assert!(checker.lost > 5, "{}", checker.lost);
     let share = checker.errors as f64 / errors as f64;
     assert!((0.4..1.0).contains(&share), "{share}");
 }

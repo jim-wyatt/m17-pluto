@@ -212,7 +212,7 @@ impl Receiver {
         }
 
         if synced {
-            let frame = self.decode_stream(best, fit);
+            let frame = self.decode_stream(best, self.baseband.steady(fit));
             self.advance(best, frame, true, 0, events);
             return true;
         }
@@ -233,7 +233,7 @@ impl Receiver {
         let fit = self.baseband.fit(best, Sync::Packet);
         let synced = fit.rho >= TRACK_THRESHOLD && fit.gain > 0.0;
         let (at, fit, missed) = if synced {
-            (best, fit, 0)
+            (best, self.baseband.steady(fit), 0)
         } else if let Some(more) = self.gap(nominal, missed, events) {
             return more;
         } else {

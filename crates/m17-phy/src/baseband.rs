@@ -23,6 +23,9 @@ pub(crate) const TRACK_WINDOW: usize = 2;
 /// Baseband samples between looks at what has arrived. A fixed number, so that
 /// the size of the blocks the caller uses never changes the result.
 const STEP: usize = 48;
+/// How wrong a sync word may be about the carrier, in units of `HZ_PER_UNIT`. Symbols
+/// are two units apart, so one that is off by a whole unit is lost.
+const MAX_DOUBT: f32 = 0.7;
 /// Share of each frame's measured carrier error that goes into the tuning.
 const TUNING_SHARE: f32 = 0.25;
 
@@ -131,6 +134,18 @@ impl Baseband {
             rho: 0.0,
             gain: 1.0,
             offset: self.tuning_hz / HZ_PER_UNIT,
+        }
+    }
+
+    /// Correct what a sync word says about the carrier by what is known of it. In noise,
+    /// eight symbols can be so wrong that the whole frame is taken for its neighbours.
+    /// They are still believed if the carrier has moved far away.
+    pub(crate) fn steady(&self, fit: Fit) -> Fit {
+        let known = self.tuning_hz / HZ_PER_UNIT;
+        let (lo, hi) = (fit.offset - MAX_DOUBT, fit.offset + MAX_DOUBT);
+        Fit {
+            offset: known.max(lo).min(hi),
+            ..fit
         }
     }
 

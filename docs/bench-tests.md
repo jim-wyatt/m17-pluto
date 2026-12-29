@@ -159,8 +159,8 @@ far; the count begins anew after an end marker. `--file` counts in a recording m
   were wrong before, which still tells signals apart that both arrive without an error.
 - "No error in 98000 bits" means a rate below about 3 in 98000, not zero.
 - In a bad burst the specification has the receiver stop counting and find its place
-  again. So with a bad signal the true rate is higher, in simulation by half. The program
-  says how often it happened.
+  again. So with a bad signal the true rate is higher, in simulation up to twice as high. The
+  program says how often it happened.
 
 ## Feeding the hotspot from a simulated reflector
 

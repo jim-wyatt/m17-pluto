@@ -91,20 +91,68 @@ fn a_carrier_error_costs_little_in_noise() {
                 seed,
                 ..CLEAN
             };
-            let events = receive(&channel.apply(&iq), 4096);
-            let exact = |event: &&Event| match event {
-                Event::Frame { frame, .. } => {
-                    data.get(usize::from(frame.frame_number & 0x7FFF)) == Some(&frame.payload)
-                }
-                _ => false,
-            };
-            events.iter().filter(exact).count()
+            right(&receive(&channel.apply(&iq), 4096), &data)
         };
         (1..=10).map(received).sum::<usize>()
     };
     for hz in [-1000.0, 0.0, 1000.0] {
         let good = good(hz);
         assert!(good > 930, "{hz} Hz: {good} of 1000");
+    }
+}
+
+/// Frames that arrive as they were sent.
+fn right(events: &[Event], data: &[[u8; 16]]) -> usize {
+    let exact = |event: &&Event| match event {
+        Event::Frame { frame, .. } => {
+            data.get(usize::from(frame.frame_number & 0x7FFF)) == Some(&frame.payload)
+        }
+        _ => false,
+    };
+    events.iter().filter(exact).count()
+}
+
+/// In noise a sync word can be wrong about the carrier by hundreds of Hz. The frames
+/// before it know better. Believing the sync word alone loses 17 of these.
+#[test]
+fn the_carrier_is_known_from_the_frames_before() {
+    let data = payloads(1000, 11);
+    let iq = &transmission(&data);
+    let lost = std::thread::scope(|s| {
+        let threads = [1, 2, 3, 4].map(|seed| {
+            let channel = Channel {
+                snr_db: Some(8.0),
+                frequency_error_hz: 700.0,
+                seed,
+                ..CLEAN
+            };
+            let data = &data;
+            s.spawn(move || data.len() - right(&receive(&channel.apply(iq), 4096), data))
+        });
+        threads.map(|t| t.join().unwrap()).iter().sum::<usize>()
+    });
+    assert!(lost <= 2, "{lost} of 4000 lost");
+}
+
+/// But they are not believed for ever if the carrier jumps.
+#[test]
+fn a_jump_of_the_carrier_costs_a_moment() {
+    let data = payloads(60, 12);
+    let clean = transmission(&data);
+    for hz in [-2000.0, -1200.0, 600.0, 1200.0, 2000.0] {
+        // In the middle of a frame.
+        let jump = 15_360 * 20 + 15_360 / 2;
+        let mut iq = clean.clone();
+        for (i, z) in iq[jump..].iter_mut().enumerate() {
+            let turns = (hz * i as f64 / f64::from(IQ_RATE)).fract();
+            *z *= Complex32::from_polar(1.0, (turns * std::f64::consts::TAU) as f32);
+        }
+        let channel = Channel {
+            snr_db: Some(15.0),
+            ..CLEAN
+        };
+        let right = right(&receive(&channel.apply(&iq), 4096), &data);
+        assert!(right >= 58, "{hz} Hz: {right} of 60");
     }
 }
 
