@@ -1,5 +1,6 @@
 //! Transmitter: symbols to IQ.
 
+use crate::bert::Prbs9;
 use crate::filter::{Interpolator, lowpass};
 use crate::mixer::{circle, phasor};
 use crate::{BASEBAND_RATE, HZ_PER_UNIT, IQ_RATE, RATE_RATIO, SPS};
@@ -32,6 +33,19 @@ pub fn packet_symbols(lsf: &Lsf, packet: &[u8]) -> Option<Vec<i8>> {
     out.extend(frames.iter().flatten());
     out.extend(m17_sys::eot());
     Some(out)
+}
+
+/// Symbols of a bit error rate test of `frames` frames. To test the receiver with:
+/// the hotspot does not transmit it.
+pub fn bert_symbols(frames: usize) -> Vec<i8> {
+    let mut out = Vec::with_capacity((frames + 2) * m17_sys::FRAME_SYMBOLS);
+    out.extend(m17_sys::bert_preamble());
+    let mut generator = Prbs9::default();
+    for _ in 0..frames {
+        out.extend(m17_sys::bert_frame(&generator.contents()));
+    }
+    out.extend(m17_sys::eot());
+    out
 }
 
 /// Continuous-phase 4FSK modulator with unit-amplitude output at `IQ_RATE`.

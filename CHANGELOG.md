@@ -58,6 +58,8 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - `radio.can` relays and echoes only one channel access number.
 - `reflector.legacy_destination` is for reflectors that run urfd, or mrefd before
   version 1.0. They pass on only what is addressed to them.
+- A bench tool that receives M17's bit error rate test, from the Pluto or a recording,
+  and [counts the wrong bits](docs/bench-tests.md#bit-error-rate).
 - The log no longer promises an echo of a transmission with data, which never came.
 - The status page no longer shows less load for the whole system than for the hotspot.
 - When the hotspot starts to hear a transmission in the middle, it knows who is talking

@@ -1,11 +1,11 @@
 //! Hostile radio signals. Whatever came before, the receiver has to get the next
-//! ordinary transmission.
+//! ordinary transmission, and the one for bit error rate tests the next test.
 #![no_main]
 
 use arbitrary::Arbitrary;
 use libfuzzer_sys::fuzz_target;
 use m17_phy::{
-    Complex32,
+    Complex32, bert,
     rx::{Event, Receiver},
     tx,
 };
@@ -41,6 +41,11 @@ enum Part {
     },
     /// A right one.
     RightPacket(Vec<u8>),
+    /// Frames of a bit error rate test, then the end marker or a part of it.
+    Test {
+        frames: Vec<Option<[u8; 25]>>,
+        tail: u8,
+    },
     Iq(Vec<(f32, f32)>),
     Silence(u8),
 }
@@ -59,10 +64,11 @@ fuzz_target!(|input: Input| {
     for part in input.parts.iter().take(6) {
         match part {
             Part::Frame { sync, symbols } => {
-                let sync = match sync % 5 {
+                let sync = match sync % 6 {
                     0 => m17_sys::lsf_sync(),
                     1 => m17_sys::eot_sync(),
                     2 => m17_sys::packet_sync(),
+                    3 => m17_sys::bert_sync(),
                     _ => m17_sys::stream_sync(),
                 };
                 modulator.modulate(&sync, &mut iq);
@@ -117,6 +123,16 @@ fuzz_target!(|input: Input| {
                     modulator.modulate(&symbols, &mut iq);
                 }
             }
+            Part::Test { frames, tail } => {
+                let mut sequence = bert::Prbs9::default();
+                for contents in frames.iter().take(40) {
+                    // Any contents, or what belongs there.
+                    let right = sequence.contents();
+                    let frame = m17_sys::bert_frame(&contents.unwrap_or(right));
+                    modulator.modulate(&frame, &mut iq);
+                }
+                modulator.modulate(&m17_sys::eot()[..usize::from(*tail) % 192], &mut iq);
+            }
             Part::Iq(samples) => iq.extend(samples.iter().map(|&(re, im)| Complex32 { re, im })),
             Part::Silence(n) => iq.extend(vec![Complex32::default(); usize::from(*n) * 40]),
         }
@@ -126,6 +142,8 @@ fuzz_target!(|input: Input| {
     for (i, z) in iq.iter_mut().enumerate() {
         *z *= Complex32::from_polar(level, (turn * i as f32) % std::f32::consts::TAU);
     }
+
+    bit_errors(&iq);
 
     let mut receiver = Receiver::default();
     let mut events = Vec::new();
@@ -188,3 +206,54 @@ fuzz_target!(|input: Input| {
     assert_eq!(got, payloads);
     assert_eq!(events.last(), Some(&Event::End { timed_out: false }));
 });
+
+fn bit_errors(iq: &[Complex32]) {
+    let mut receiver = bert::Receiver::default();
+    let mut checker = bert::Checker::default();
+    let mut events = Vec::new();
+    for piece in iq.chunks(8192) {
+        receiver.process(piece, &mut events);
+    }
+    let seconds = iq.len() as f32 / m17_phy::IQ_RATE;
+    assert!(
+        events.len() as f32 <= 3.0 * seconds * 25.0 + 8.0,
+        "{} events",
+        events.len()
+    );
+    // Without a signal it ends.
+    receiver.process(&vec![Complex32::default(); 384 * 400], &mut events);
+    let mut running = false;
+    for event in &events {
+        match event {
+            bert::Event::Start => {
+                assert!(!running);
+                running = true;
+            }
+            bert::Event::Frame(frame) => {
+                assert!(running);
+                checker.frame(&frame.contents);
+            }
+            bert::Event::End { .. } => {
+                assert!(running);
+                running = false;
+            }
+        }
+    }
+    assert!(!running, "never ends");
+    assert!(checker.errors <= checker.bits);
+
+    let (mut clean, mut modulator) = (Vec::new(), tx::Modulator::default());
+    modulator.modulate(&tx::bert_symbols(4), &mut clean);
+    modulator.flush(&mut clean);
+    clean.extend(vec![Complex32::default(); 384 * 40]);
+    events.clear();
+    receiver.process(&clean, &mut events);
+    let mut sequence = bert::Prbs9::default();
+    let frames = events.iter().filter_map(|event| match event {
+        bert::Event::Frame(frame) => Some(frame.contents),
+        _ => None,
+    });
+    assert!(frames.eq((0..4).map(|_| sequence.contents())));
+    assert_eq!(events.first(), Some(&bert::Event::Start));
+    assert_eq!(events.last(), Some(&bert::Event::End { timed_out: false }));
+}

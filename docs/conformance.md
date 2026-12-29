@@ -16,8 +16,6 @@ if it is out of date.
   come without a crash.
 - **Skipped, inside libm17:** the coding steps between the data and the frames. We call
   libm17 for whole frames, and those are compared bit for bit.
-- **Skipped, bit error rate tests:** the receiver must not take them for voice or a
-  packet, which is checked where it is given a signal.
 
 Some of layer 5 is a tolerance test: a signal that is off frequency, too fast, too
 strong, noisy or upside down. There a receiver may lose something but deliver nothing
@@ -26,7 +24,8 @@ and at 15 dB of signal to noise. It rejects a signal that is upside down. Packet
 clock is off by 2000 ppm are lost, but none is delivered wrong, as their CRC fails.
 
 The hotspot receives packets but does not send any. The vectors for sending them test
-the part that will.
+the part that will. Bit error rate tests are received by a bench tool of their own, and
+nothing sends one yet. None of the three kinds of transmission is taken for another.
 
 The transmitter is measured in software, before the Pluto: its deviation, its shape and
 the power beside the channel.
@@ -48,14 +47,14 @@ The vectors for version 2.2.0 of the specification.
 | 1 | `golay24_decode` | | | | 42: a step inside libm17, never used by itself |
 | 1 | `golay24_encode` | | | | 16: a step inside libm17, never used by itself |
 | 1 | `interleave` | | | | 369: a step inside libm17, never used by itself |
-| 1 | `prbs9` | | | | 1: bit error rate tests are not supported |
+| 1 | `prbs9` | 1 | | | |
 | 1 | `puncture` | | | | 12: a step inside libm17, never used by itself |
 | 1 | `randomize` | | | | 3: a step inside libm17, never used by itself |
 | 1 | `symbols_to_bits` | | | | 7: a step inside libm17, never used by itself |
 | 1 | `viterbi_decode` | | | | 24: a step inside libm17, never used by itself |
-| 2 | `bert_encode` | | | | 1: bit error rate tests are not supported |
-| 2 | `bert_frame_decode` | | | | 5: bit error rate tests are not supported |
-| 2 | `bert_frame_encode` | | | | 5: bit error rate tests are not supported |
+| 2 | `bert_encode` | 1 | | | |
+| 2 | `bert_frame_decode` | 5 | | | |
+| 2 | `bert_frame_encode` | 5 | | | |
 | 2 | `eot` | 1 | | | |
 | 2 | `lsf_decode` | 20 | | | |
 | 2 | `lsf_encode` | 20 | | | |
@@ -63,18 +62,18 @@ The vectors for version 2.2.0 of the specification.
 | 2 | `packet_encode` | 11 | | | |
 | 2 | `packet_frame_decode` | 22 | | | |
 | 2 | `packet_frame_encode` | 22 | | | |
-| 2 | `preamble` | 1 | | | 1: bit error rate tests are not supported |
+| 2 | `preamble` | 2 | | | |
 | 2 | `sms_encode` | 5 | | | |
 | 2 | `stream_decode` | 19 | | | |
 | 2 | `stream_encode` | 19 | | | |
-| 3 | `tx_decode` | 11 | | | 1: bit error rate tests are not supported |
-| 3 | `tx_encode` | 8 | | | 1: bit error rate tests are not supported |
-| 4 | `bert_receive` | | | | 8: bit error rate tests are not supported |
+| 3 | `tx_decode` | 12 | | | |
+| 3 | `tx_encode` | 9 | | | |
+| 4 | `bert_receive` | 8 | | | |
 | 4 | `lsf_decode` | 22 | | | |
 | 4 | `packet_frame_decode` | 8 | | | |
 | 4 | `stream_decode` | 7 | | | |
 | 4 | `tx_decode` | 12 | | 3 | |
-| 5 | `baseband_decode` | 104 | 4 | | 12: bit error rate tests are not supported |
-| 5 | `baseband_encode` | 2 | | | 1: bit error rate tests are not supported |
-| | **All** | **443** | **4** | **5** | **534** |
+| 5 | `baseband_decode` | 116 | 4 | | |
+| 5 | `baseband_encode` | 3 | | | |
+| | **All** | **479** | **4** | **5** | **498** |
 <!-- /table -->
