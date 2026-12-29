@@ -30,7 +30,7 @@ may start before the stages it waits for are done, but it cannot be called done.
 | 11. Heard by a radio | ◇ Planned | A real radio and a real reflector both ways | The handheld plays back its own ECHO; a reflector's parrot comes back on the air; an hour of live reflector traffic plays without a fault | 9, 10 |
 | 12. First release | ◇ Planned | Programs to download for x86_64 and the Pluto | Stages 6 to 11 are done; the release's files pass the checks in SECURITY.md | 11 |
 | 13. Into an antenna | ◇ Planned | Transmit over the air, legally and cleanly | A 70 cm filter is in line and the harmonics behind it are measured; a limit over several transmissions exists; the identification question in the README is settled | 9, 11, a 70 cm filter |
-| 14. PlutoSky R1 | ◇ Planned | The same program on the second board | Stages 3, 4, 8 and 10 are repeated on the R1, and its second transmitter is shown to stay silent | 8, the board |
+| 14. PlutoSky R1 | ◇ Planned | Move the hotspot to the R1, and make the Pluto the test radio | See [below](#plutosky-r1-stage-14) | 8, the board, attenuators |
 | 15. Link data in full | ◐ Started | Pass on every kind of stream and its metadata, and show it | See [features](docs/features.md): voice with data, text and position metadata, signatures and the channel access number are passed on unchanged where the rules allow, and shown on the status page | 7, 12 |
 | 16. Packet mode | ◐ Started | Receive, relay and transmit M17 packets | See [below](#packet-mode-stage-16) | 7, 12, 15 |
 | 17. A second radio | ◇ Planned | The same hotspot on a Raspberry Pi with an SX1255 board | Stages 3, 8, 10 and 11 are repeated with that radio, with a transmit watchdog of its own | 16, the board |
@@ -44,6 +44,67 @@ Stages 8 to 11, 13, 14 and 17 need hardware. The steps for 8 to 11 are in
 [bench tests](docs/bench-tests.md). If you have it, a measurement is
 the most useful thing you can send: see
 [Contribute](https://jim-wyatt.github.io/m17-pluto/contribute.html).
+
+## PlutoSky R1 (stage 14)
+
+At the end of this stage the hotspot runs on the R1, on its own network socket. The
+ADALM-Pluto becomes the test radio: it runs
+[SDRangel](https://github.com/f4exb/sdrangel), whose M17 transmitter and receiver
+are not ours. Until now the Pluto has mostly heard itself, and a transmitter and a
+receiver by the same authors can share a mistake.
+
+The steps are in order, and one that fails stops the ones after it. Each is passed
+when all of it holds:
+
+- **1. Prepare, without the board.** A memory card starts the R1 with our watchdog and
+  hotspot on it, and nothing is written to the board's internal flash, so taking the
+  card out undoes everything. The install scripts, which only know the Pluto's internal
+  storage today, can put the programs on that card. SDRangel decodes a file made by our
+  transmitter, and we decode one made by SDRangel.
+- **2. Bring-up, receiving only.** Loads are on both transmit ports. The download
+  matches the maker's checksum, and the board starts from the card. It has its own
+  password, SSH identity and network address, and nobody on the network can reach the
+  radio without a password. The hotspot reads back the rates it needs, 3.072 MS/s and
+  384 kS/s, on the first receiver. The watchdog switches the transmitter off after a
+  start. A dry run and an hour of receiving have no gap or overrun.
+- **3. Bring-up, transmitting into a load.** Stage 8 is repeated, with the network cable
+  pulled instead of the USB cable. The second transmit port stays silent while the first
+  one sends. Level and frequency are measured as in stage 9.
+- **4. The two radios together.** They are joined through attenuators, never a plain
+  cable: at least 30 dB in each direction, and more for an R1 with transmit amplifiers.
+  SDRangel on the Pluto shows the right callsign and clear speech from the R1. The R1
+  decodes ten of ten transmissions from SDRangel, with no frame lost, and also a text
+  message and a bit error rate test. The R1 can send a text message only after
+  stage 16.
+- **5. Cutover.** Steps 1 to 4 have passed, and stage 10 has been repeated on the R1. It
+  comes up by itself after ten power cuts, with the transmitter off each time. It has
+  run for a week, linked to a reflector, without an unplanned restart. Going back has
+  been tried once: the Pluto, with its installed hotspot, takes over again.
+
+**After the cutover** a new version stays on the R1 only if it and SDRangel on the Pluto
+have heard each other, as in step 4. Otherwise the one before goes back. The Pluto stays a supported radio: each
+release is started on it too, and the program for it stays the same file.
+
+### What the maker's files say
+
+Read on 28 December 2026 in the
+[maker's repository](https://github.com/OpenSourceSDRLab/PlutoSky-R1), with firmware
+v0.38 for the memory card. Nothing here has been tried on a board.
+
+| Finding | What follows |
+|---|---|
+| The firmware is Analog Devices' for the Pluto, adapted. The names of the radio's parts, the filter that divides the rate by 8 and the address of the transmit path are the same | The hotspot and the watchdog should run unchanged. Step 2 shows it |
+| The board says it is an "Analog Devices PlutoSDR", and every board has the same serial number | Programs cannot tell it from a Pluto. Tell them apart by address |
+| **It contains `update_from_github.sh`, which fetches Analog Devices' own firmware and writes it to the flash** | Never run it on an R1. That firmware is for a different chip and can leave the board unable to start |
+| Password, SSH identity, address and the start-up script are kept in the internal flash, even when the board starts from the card | Our card has to bring its own |
+| On the network socket it takes an address from the router. The radio service, `iiod`, asks for no password | Set a password and close `iiod` before the socket is connected: anyone who reaches it can transmit |
+| Over USB it has the Pluto's address, 192.168.2.1 | Connect the R1 through its network socket and power it from its DEBUG socket. Then both can be in use |
+| Two receivers and two transmitters are switched on | The hotspot already uses only the first and turns down both transmitters. Step 3 measures it |
+| The standard version has amplifiers behind the transmit ports. There is one without | An R1 with amplifiers sends far more than the settings say |
+| The maker's test designs for the FPGA transmit as soon as they start | Loads on both ports before trying one |
+
+SDRangel's documentation says that its M17 parts exist only on Linux. Version 8.4.0
+has a package for Ubuntu 26.04.
 
 ## Packet mode (stage 16)
 
