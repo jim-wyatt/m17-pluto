@@ -309,7 +309,8 @@ remove it, where its log is, and how to let it transmit.
 Do not flash ADALM-Pluto firmware onto a PlutoSky R1. It is built for a
 different chip and can leave the board unable to start. The R1's own firmware has a
 script that does exactly that, `update_from_github.sh`: never run it there. The
-[roadmap](ROADMAP.md#plutosky-r1-stage-14) has the plan for that board.
+[roadmap](ROADMAP.md#plutosky-r1-stage-14) has the plan for that board, and
+[device/r1](device/r1/README.md) makes a memory card for it.
 
 ### Internet for a Pluto
 
