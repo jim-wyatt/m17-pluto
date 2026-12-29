@@ -18,7 +18,7 @@ may start before the stages it waits for are done, but it cannot be called done.
 | Stage | State | Goal | Done when | Waits for |
 |---|---|---|---|---|
 | 1. Modem in software | ✓ Done | Turn an M17 frame into a radio signal and back | Frames made by libm17 come back unchanged through noise, a carrier error of 1 kHz either way and clock drift; the frame error rate against noise is reported | nothing |
-| 2. Other programs' signals | ✓ Done | Decode what we did not make | Signals made by jancona/m17 and OpenRTX decode to the callsigns and frames that were sent | 1 |
+| 2. Other programs' signals | ✓ Done | Decode what we did not make | Signals made by jancona/m17, OpenRTX and SDRangel decode to the callsigns and frames that were sent | 1 |
 | 3. Hotspot over a cable | ✓ Done | Receive, transmit, echo and relay with one Pluto, its transmitter cabled to its receiver | Long runs both ways with a simulated reflector lose no frame; ECHO returns every frame; the 180 s limit and the watchdog stop the transmitter | 2 |
 | 4. On the Pluto itself | ✓ Done | The same program runs on the Pluto's processor and starts at power-up | It runs there for the long tests of stage 3 without overruns | 3 |
 | 5. Transmit guard under test | ✓ Done | Every step that switches the transmitter is tested without a radio, and our signal is decoded by a receiver that is not ours | Removing a guard fails a test; OpenRTX's receiver decodes our transmit file as well as its own encoder's signal, in software | 3 |
@@ -60,7 +60,8 @@ when all of it holds:
   hotspot on it, and nothing is written to the board's internal flash, so taking the
   card out undoes everything. The install scripts, which only know the Pluto's internal
   storage today, can put the programs on that card. SDRangel decodes a file made by our
-  transmitter, and we decode one made by SDRangel.
+  transmitter, and we decode one made by SDRangel
+  ([done](docs/bench-tests.md#sdrangel)).
 - **2. Bring-up, receiving only.** Loads are on both transmit ports. The download
   matches the maker's checksum, and the board starts from the card. It has its own
   password, SSH identity and network address, and nobody on the network can reach the
@@ -115,7 +116,7 @@ Done when all of these hold:
   CRC, a missing or extra frame, or a transmission cut short, nothing is
   delivered.
 - **Transmit.** A receiver that is not ours decodes our packet transmit file
-  exactly, in software, and the conformance vectors for encoding pass. Then a
+  exactly, in software, and the conformance vectors for encoding pass (both done). Then a
   real radio shows a text message sent through the hotspot.
 - **Relay.** From the radio, only packets from the callsigns in `relay_from` go
   to the reflector, unchanged (done in software). From the reflector, a packet goes on the air only

@@ -1,5 +1,9 @@
 # Bench checks
 
+`sdrangel.py` exchanges files with SDRangel and uses no radio: see
+[bench tests](../../docs/bench-tests.md#sdrangel). The rest of this page is about the
+two scripts that transmit.
+
 **`limits.sh` transmits with a Pluto,** for about four minutes in all, under the
 callsign you give it. You need an amateur radio licence that covers that. The tests
 of `cargo test` use a pretended radio. This checks the same on a real one, by the

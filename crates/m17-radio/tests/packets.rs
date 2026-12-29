@@ -72,16 +72,13 @@ fn expect_exact(events: &[Event], want: &[u8]) {
     assert_eq!(events[frames + 2], Event::End { timed_out: false });
 }
 
-/// It shares no code with ours or libm17. See tests/data/README.md.
-#[test]
-fn a_packet_from_another_program_arrives() {
-    let bytes = include_bytes!("data/jancona_packet_125k.cs16");
-    let recording = file::read(&mut bytes.as_slice(), Format::Cs16, usize::MAX / 8).unwrap();
+/// A recording at `rate` of one text message, clean and with errors of the channel.
+fn expect_text(bytes: &[u8], rate: u32, snr_db: f64, want: &str) {
+    let recording = file::read(&mut &*bytes, Format::Cs16, usize::MAX / 8).unwrap();
     let mut iq = Vec::new();
-    Resampler::new(125_000, IQ_RATE as u32).process(&recording, &mut iq);
-    // The recording is at half scale, so this is 12 dB.
+    Resampler::new(rate, IQ_RATE as u32).process(&recording, &mut iq);
     let noisy = Channel {
-        snr_db: Some(18.0),
+        snr_db: Some(snr_db),
         frequency_error_hz: 1000.0,
         clock_error_ppm: 50.0,
         ..CLEAN
@@ -92,12 +89,35 @@ fn a_packet_from_another_program_arrives() {
             panic!("{:?}", events[0]);
         };
         assert_eq!((lsf.src().as_str(), lsf.dst().as_str()), ("N0CALL", "@ALL"));
-        let want = "73 from another M17 program. This text needs a few packet frames, \
-                    and the last one is not full.";
         let packets = packets(&events);
         assert_eq!((packets.len(), text(&packets[0])), (1, Some(want)));
         assert_eq!(events.last(), Some(&Event::End { timed_out: false }));
     }
+}
+
+/// It shares no code with ours or libm17. See tests/data/README.md.
+#[test]
+fn a_packet_from_another_program_arrives() {
+    let want = "73 from another M17 program. This text needs a few packet frames, \
+                and the last one is not full.";
+    // The recording is at half scale, so this is 12 dB.
+    expect_text(
+        include_bytes!("data/jancona_packet_125k.cs16"),
+        125_000,
+        18.0,
+        want,
+    );
+}
+
+/// Nor does this one.
+#[test]
+fn a_packet_from_sdrangel_arrives() {
+    expect_text(
+        include_bytes!("data/sdrangel_text_48k.cs16"),
+        48_000,
+        12.0,
+        "73 from SDRangel. This text needs more than one frame.",
+    );
 }
 
 #[test]

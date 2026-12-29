@@ -162,6 +162,66 @@ far; the count begins anew after an end marker. `--file` counts in a recording m
   again. So with a bad signal the true rate is higher, in simulation up to twice as high. The
   program says how often it happened.
 
+## SDRangel
+
+[SDRangel](https://github.com/f4exb/sdrangel) has an M17 transmitter and receiver that
+are not ours. It can check the hotspot's signal, and make signals for it, in files and
+without a radio. On Ubuntu 26.04, use the package from its release page: its
+documentation says that the M17 parts exist only on Linux.
+
+**It plays what it receives. Turn the sound down first.** Start it with its log in a
+file, and use another terminal in the same folder:
+
+```bash
+sdrangel --scratch -a 127.0.0.1 -p 8091 >sdrangel.log 2>&1
+```
+
+Let it receive the hotspot's answer to an echo, `reply.cs16` from
+[the README](../README.md#first-into-a-file):
+
+```bash
+device/bench/sdrangel.py rx reply.cs16 384000
+```
+
+A line with `decode_lsf` has your callsign, and `EOS` is the end. Let it transmit, and
+decode that:
+
+```bash
+device/bench/sdrangel.py text sdrangel.cs16 384000 YOURCALL "" "Hello"
+cargo run --release -p m17-radio --example replay -- sdrangel.cs16 cs16 384000
+```
+
+`generate` makes speech, text messages and bit error rate tests to receive with it:
+
+```bash
+cargo run --release -p m17-radio --example generate -- text.cs16 384000 "text:Hello" YOURCALL @ALL
+```
+
+Done on 28 December 2026 with SDRangel 8.4.0, both ways:
+
+| Sent | By the hotspot's code, received by SDRangel | By SDRangel, received by ours |
+|---|---|---|
+| Voice | Callsigns, checksum and end are right. 11.7 s of speech, sent back by the hotspot, sound as from the reference decoder all the way | 125 frames, none lost |
+| Text message | Word for word | Word for word |
+| Bit error rate test | Recognised. It shows the count only in its window, which was not looked at | No error in 24,607 bits |
+
+"Sound as" means that the energy in bands of 200 Hz follows that of `c2dec`, Codec2's own
+decoder, with a correlation of 0.86. The same speech shifted by 2 s has 0.25.
+
+What to know about version 8.4.0:
+
+- It ends (`Assertion 'synced' failed`) when it takes noise for a bit error rate test,
+  often within seconds. A squelch prevents that, but then it can miss the first frame,
+  and with it a text message.
+- It turns the destination `@ALL` into ` ALL`. Leave it empty to call everyone.
+- Its last voice frame does not say that it is the last. The hotspot takes the end marker
+  that follows.
+- Its outer deviation is about 2310 Hz in place of 2400.
+- It has no channel list and no time limit. Before it transmits with a Pluto, put a load
+  or attenuators on the transmit port, and install the
+  [watchdog](../device/README.md#transmit-watchdog), which also stops SDRangel after
+  185 s.
+
 ## Feeding the hotspot from a simulated reflector
 
 In `hotspot.toml`, add:
