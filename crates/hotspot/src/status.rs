@@ -144,6 +144,7 @@ pub struct Reporter {
     /// A report of it can be lost, and this may not be wrong.
     on_air: Arc<AtomicBool>,
     refused: Arc<AtomicBool>,
+    resting: Arc<AtomicBool>,
     /// Passes of the main loop.
     passes: Arc<AtomicU64>,
 }
@@ -196,6 +197,15 @@ impl Reporter {
 
     pub fn refused(&self) -> bool {
         self.refused.load(Relaxed)
+    }
+
+    /// Whether the transmitter was on too much lately, and is left off for a while.
+    pub fn set_resting(&self, resting: bool) {
+        self.resting.store(resting, Relaxed);
+    }
+
+    pub fn resting(&self) -> bool {
+        self.resting.load(Relaxed)
     }
 
     pub fn dropped(&self) -> u64 {
@@ -421,6 +431,7 @@ pub struct Status {
     /// Who is on the air, and since when.
     tx: Option<(String, u64)>,
     refused: bool,
+    resting: bool,
     rf: Option<Talk>,
     /// Frames that came before it was known whose they are.
     early: Option<Tally>,
@@ -454,6 +465,7 @@ impl Status {
             dropped: Dropped::default(),
             tx: None,
             refused: false,
+            resting: false,
             rf: None,
             early: None,
             before: (0, 0),
@@ -619,6 +631,10 @@ impl Status {
         self.refused = refused;
     }
 
+    pub fn set_resting(&mut self, resting: bool) {
+        self.resting = resting;
+    }
+
     /// Appends to `out`. Log lines from number `since` on are included, or all
     /// if there is no such number yet: it is from before a restart.
     pub fn write_json(
@@ -670,6 +686,8 @@ impl Status {
         json::integer(out, self.tx.as_ref().map(|(_, since)| *since));
         out.push_str(",\"refused\":");
         json::boolean(out, self.refused);
+        out.push_str(",\"resting\":");
+        json::boolean(out, self.resting);
 
         out.push_str("},\"link\":");
         self.write_link(out);

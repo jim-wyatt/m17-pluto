@@ -30,7 +30,7 @@ Safety:
 | 1.2 **TRANSMITS**: every way of stopping | Load on transmit | `device/bench/limits.sh dummy-load YOURCALL`, built as in [device/bench](../device/bench/README.md) | 5 lines `ok`, 0 `FAILED` |
 | 1.3 **TRANSMITS**: the data cable is pulled | Load on transmit; the Pluto powered through its **power** socket, so that it stays on | `device/bench/pull.sh dummy-load YOURCALL hand`, see [device/bench](../device/bench/README.md#the-usb-cable-is-pulled) | Transmitter off within 3 s of the pull, 3 times of 3 |
 | 1.4 **TRANSMITS**: the same, hotspot on the Pluto | As 1.3; hotspot on the Pluto with `--transmit`, fed through `m17-tunnel` ([how](#feeding-the-hotspot-from-a-simulated-reflector)) | Send 60 s, pull the data cable after 10 s, plug it in again after a minute, then on the Pluto `grep hotspot: /var/log/messages` and `cat /sys/bus/iio/devices/iio:device*/out_altvoltage1_TX_LO_powerdown` | The `TX: end` line says at most 12 s, and the file reads `1` |
-| 1.5 **TRANSMITS**: heat | Load on transmit | Ten transmissions of 170 s with 10 s between, [fed from a simulated reflector](#feeding-the-hotspot-from-a-simulated-reflector); then touch the load | 10 `TX: end` lines of 169 to 172 s each |
+| 1.5 **TRANSMITS**: heat | Load on transmit | Five transmissions of 170 s with 10 s between, [fed from a simulated reflector](#feeding-the-hotspot-from-a-simulated-reflector); touch the load after the fourth, when it is hottest | 3 `TX: end` lines of 169 to 172 s, a fourth of 75 to 95 s that ends `cut off after 10 minutes on the air in 15`, and no fifth |
 
 A cable that also powers the Pluto proves nothing in 1.3 and 1.4: pulling it
 switches the Pluto off.
@@ -240,7 +240,7 @@ cargo run --release -p m17-net --example reflector
 ```
 
 ```bash
-for i in 1 2 3 4 5 6 7 8 9 10; do
+for i in 1 2 3 4 5; do
     cargo run --release -p m17-net --example link -- 127.0.0.1 A AB1CD --send @ALL 4250 --seconds 180
 done
 ```
@@ -259,7 +259,7 @@ link the two with `m17-tunnel`, as in
 | 1.2 limits.sh | ok/FAILED: | | |
 | 1.3 Cable pulled | off after s, s, s | | |
 | 1.4 Cable pulled, on the Pluto | s | | |
-| 1.5 Heat | ends of 170 s: /10 | | |
+| 1.5 Heat | ends of 170 s: /3, then s | | |
 | 2.1 Gain steps | dB, dB, dB | | |
 | 2.2 Harmonics, first look | dB, dB below | | |
 | 2.3 Frequency | ppm ± | | reference: |

@@ -236,8 +236,8 @@ starts and after every transmission. If the watchdog fails, the hotspot
 [refuses to transmit](docs/troubleshooting.md#tx-transmitting-is-refused-until-the-watchdog-on-the-pluto-passes-a-check-)
 until it works again.
 
-Limits in the software: no transmission longer than 180 s, then a pause of 10 s,
-and a gain of at most -20 dB, which is about -11 dBm on a Pluto. The default is
+Limits in the software: no transmission longer than 180 s, then a pause of 10 s, at
+most 10 minutes on the air in any 15, and a gain of at most -20 dB, which is about -11 dBm on a Pluto. The default is
 -30 dB. These limits hold for this program only. The Pluto itself can tune and transmit far outside
 them.
 
@@ -436,9 +436,10 @@ Limits:
 - A transmission ends when nothing has arrived from the reflector for 1 s. If the
   stream goes on, so does the hotspot, up to three times.
 - After a transmission cut off at 180 s, the transmitter rests for 10 s.
-- There is no limit over several transmissions. A busy reflector can keep the
-  transmitter on almost all the time, with short breaks. Whatever is on its output
-  has to stand that.
+- The transmitter is on for at most 10 minutes in any 15, echoes included. After that
+  it rests for up to 6 minutes, and what the reflector sends meanwhile is not heard on
+  the air. Whatever is on its output has to stand 10 minutes with only short breaks.
+  Starting the program again starts the count again.
 - An echo goes out before reflector traffic.
 - The status page has no encryption.
 - A password in `hotspot.toml` is stored as plain text. Keep the file private.

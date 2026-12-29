@@ -177,6 +177,11 @@ function txRows(t) {
       ['Is the Pluto connected, and does tx-watchdog.sh run on it? The log below says more. ' +
         'The hotspot checks again every 5 minutes, and transmits once the watchdog passes.']];
   }
+  if (t.resting) {
+    return [['Transmitter resting', 'big warn'],
+      ['It was on the air for 10 of the last 15 minutes, which is the limit.'],
+      ['It can send again after 6 minutes at most. Receiving goes on.']];
+  }
   if (t.mode === 'off') return [['Transmitter off', 'big off'], ['The hotspot only receives.']];
   return [['Not on the air', 'big'], ['Transmitter enabled, waiting.']];
 }
@@ -313,7 +318,7 @@ function announce() {
     d.rf ? d.rf.src + (d.rf.packet ? ' sending a packet' : ' talking') + ' on the radio' : '',
     d.net ? d.net.src + ' talking from the reflector' : '',
     'Radio ' + d.radio.state,
-    onAir(d.tx) ? 'Transmitter on the air' : d.tx.refused ? 'Transmitting refused' : 'Transmitter off the air',
+    onAir(d.tx) ? 'Transmitter on the air' : d.tx.refused ? 'Transmitting refused' : d.tx.resting ? 'Transmitter resting' : 'Transmitter off the air',
   ].filter(Boolean).join('. ');
   if ($('say').textContent !== text) $('say').textContent = text;
 }

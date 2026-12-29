@@ -1,7 +1,7 @@
 //! What goes on the air and when, without I/O.
 
 use hotspot::{
-    air::{Air, ECHO_DELAY, MAX_FRAMES, Order, SILENCE, TURNAROUND},
+    air::{Air, ECHO_DELAY, FREE, MAX_FRAMES, MAX_ON_AIR, Order, SILENCE, TURNAROUND, WINDOW},
     playout::Step,
 };
 use m17_net::packet::{LAST_FRAME, StreamPacket};
@@ -434,4 +434,180 @@ fn a_transmitter_that_refuses_is_left_alone() {
     let sent = b.received();
     assert_eq!(sent.len(), 1);
     assert_eq!(frames(&sent[0])[0].0, 100);
+}
+
+/// The hotspot with a transmitter that goes off 1 s after its last order.
+struct Day {
+    b: Bench,
+    /// Now, in frames of 40 ms.
+    tick: u32,
+    off_at: Option<u32>,
+    /// Of every tick, whether the transmitter was on.
+    on: Vec<bool>,
+    log: Vec<(u32, String)>,
+}
+
+impl Day {
+    fn new() -> Self {
+        Day {
+            b: Bench::new(),
+            tick: 0,
+            off_at: None,
+            on: Vec::new(),
+            log: Vec::new(),
+        }
+    }
+
+    fn pass(&mut self, step: Option<Step>) {
+        let ms = 40 * self.tick;
+        if let Some(step) = step {
+            self.b.step(ms, step);
+        }
+        self.b.poll(ms);
+        let mut on = self.on.last() == Some(&true);
+        for order in self.b.orders.drain(..) {
+            match order {
+                Order::Key => on = true,
+                Order::Unkey => self.off_at = Some(self.tick + 25),
+                Order::Note(text) => self.log.push((self.tick, text)),
+                _ => {}
+            }
+        }
+        if self.off_at.take_if(|at| *at == self.tick).is_some() {
+            self.b.air.finished(self.b.at(ms));
+            on = false;
+        }
+        self.on.push(on);
+        self.tick += 1;
+    }
+
+    fn stream(&mut self, frames: u32) {
+        self.pass(Some(Step::Start(talker(TYPE_VOICE_STREAM))));
+        for n in 0..frames {
+            let last = if n + 1 == frames { LAST_FRAME } else { 0 };
+            self.pass(Some(frame(n as u16 & !LAST_FRAME | last)));
+        }
+        self.pass(Some(Step::End));
+    }
+
+    fn quiet(&mut self, ticks: u32) {
+        (0..ticks).for_each(|_| self.pass(None));
+    }
+
+    fn times(&self, what: &str) -> Vec<u32> {
+        let found = self.log.iter().filter(|(_, text)| text.contains(what));
+        found.map(|(tick, _)| *tick).collect()
+    }
+
+    /// The most ticks on the air in any `WINDOW`.
+    fn busiest(&self) -> u32 {
+        let window = ticks(WINDOW) as usize;
+        let (mut sum, mut most) = (0, 0);
+        for (i, on) in self.on.iter().enumerate() {
+            sum += u32::from(*on);
+            sum -= u32::from(i >= window && self.on[i - window]);
+            most = most.max(sum);
+        }
+        most
+    }
+}
+
+fn ticks(t: Duration) -> u32 {
+    (t.as_millis() / 40) as u32
+}
+
+/// Whoever sends, and however it is cut into pieces.
+#[test]
+fn never_on_the_air_for_more_than_10_minutes_in_15() {
+    // Short ones, long ones, and one that never ends.
+    for (frames, pause) in [(50, 100), (700, 10), (4250, 250), (100_000, 10)] {
+        let mut day = Day::new();
+        while day.tick < ticks(Duration::from_secs(5400)) {
+            day.stream(frames);
+            day.quiet(pause);
+        }
+        let most = day.busiest();
+        assert!(most <= ticks(MAX_ON_AIR), "{frames}: {most}");
+        let (began, ended) = (day.times("nothing is sent"), day.times("rested"));
+        if frames == 50 {
+            // Half of the time is less than the limit.
+            assert_eq!((began.len(), ended.len()), (0, 0));
+            continue;
+        }
+        if frames < 100_000 {
+            assert!(most > ticks(MAX_ON_AIR) - 100, "{frames}: {most}");
+            assert!(began.len() >= 2, "{frames}: {began:?}");
+        }
+        for (began, ended) in began.iter().zip(&ended) {
+            // No longer than the log says, and not in small pieces.
+            assert!(ended - began <= ticks(Duration::from_secs(362)));
+            assert!(ended - began >= ticks(FREE));
+        }
+    }
+}
+
+#[test]
+fn the_rest_is_announced_once_and_ends_in_the_middle_of_a_stream() {
+    let mut day = Day::new();
+    for _ in 0..3 {
+        day.stream(4250);
+        day.quiet(250);
+    }
+    assert!(!day.b.air.resting());
+    day.stream(4250);
+    let cut = ", cut off after 10 minutes on the air in 15";
+    assert_eq!(day.times(cut).len(), 1);
+    assert_eq!(day.times("nothing is sent").len(), 1);
+    assert!(day.b.air.resting() && day.b.air.idle());
+    // Nothing waits for the end of it: neither a stream nor an echo.
+    let now = day.b.at(40 * day.tick);
+    assert!(!day.b.air.busy(now));
+    let lsf = Lsf::new("W1AW", "ECHO", TYPE_VOICE_STREAM).unwrap();
+    day.b.air.echo(now, &lsf, vec![Some([7; 16]); 50]);
+    assert!(day.b.air.idle());
+
+    let keyed = day.times("from the reflector").len();
+    assert_eq!(keyed, 4);
+    // The rest lasts until the first transmission is 60 s out of the window.
+    day.quiet(ticks(Duration::from_secs(170)));
+    day.stream(4250);
+    let (rested, again) = (day.times("rested"), day.times("from the reflector"));
+    assert_eq!((rested.len(), again.len()), (1, keyed + 1), "{:?}", day.log);
+    assert!((rested[0]..rested[0] + 2).contains(&again[keyed]));
+}
+
+#[test]
+fn echoes_count_for_the_limit_too() {
+    let mut day = Day::new();
+    let lsf = Lsf::new("W1AW", "ECHO", TYPE_VOICE_STREAM).unwrap();
+    for _ in 0..8 {
+        let now = day.b.at(40 * day.tick);
+        day.b.air.echo(now, &lsf, vec![Some([7; 16]); 2500]);
+        day.quiet(2600);
+    }
+    assert_eq!(day.times("W1AW, echo").len(), 6);
+    assert_eq!(day.times("nothing is sent").len(), 1);
+    assert!(day.busiest() <= ticks(MAX_ON_AIR));
+}
+
+/// It would come minutes late.
+#[test]
+fn an_echo_does_not_wait_for_the_end_of_the_rest() {
+    let mut day = Day::new();
+    for _ in 0..3 {
+        day.stream(4250);
+        day.quiet(250);
+    }
+    day.pass(Some(Step::Start(talker(TYPE_VOICE_STREAM))));
+    day.pass(Some(frame(0)));
+    let lsf = Lsf::new("W1AW", "ECHO", TYPE_VOICE_STREAM).unwrap();
+    let now = day.b.at(40 * day.tick);
+    day.b.air.echo(now, &lsf, vec![Some([7; 16]); 50]);
+    for n in 1..4000 {
+        day.pass(Some(frame(n)));
+    }
+    assert!(day.b.air.resting() && day.b.air.idle());
+    day.quiet(ticks(Duration::from_secs(400)));
+    assert_eq!(day.times("rested").len(), 1);
+    assert_eq!(day.times("W1AW, echo").len(), 0);
 }

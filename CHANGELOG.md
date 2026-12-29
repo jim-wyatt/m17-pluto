@@ -30,6 +30,8 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - Transmitting is off unless switched on in the configuration and on the command
   line. It is limited to ten channels, 180 seconds and about -11 dBm, with a
   watchdog on the Pluto that switches the transmitter off if the hotspot cannot.
+- The transmitter is on for at most 10 minutes in any 15, whoever sends. Then it rests
+  for up to 6 minutes, and the log and the status page say so.
 - After every transmission the hotspot sees whether the watchdog still works. If it
   does not, nothing is transmitted until it does, and the log and the status page
   say so. This leaves about 1.4 s between two transmissions. The watchdog leaves a

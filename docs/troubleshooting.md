@@ -233,6 +233,17 @@ lost on the way. The hotspot does not stay on the air for nothing.
 
 The time limit. The transmitter then rests for 10 s.
 
+### `TX: end, ..., cut off after 10 minutes on the air in 15`
+
+The transmitter is on for at most 10 minutes in any 15, whoever sends. Then the log
+says `TX: on the air for 10 of the last 15 minutes, so nothing is sent for up to 6
+minutes`, and the status page shows `Transmitter resting`. Receiving and relaying go
+on. `TX: rested, transmitting goes on` is the end of it.
+
+On a busy reflector module this is normal. If nobody you know of was talking, find out
+who keeps the module busy, or choose another one. The limit cannot be changed in the
+configuration.
+
 ### `TX: stopped: the radio took too long to start`
 
 The Pluto took longer than 0.9 s to start transmitting. That transmission is lost,

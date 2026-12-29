@@ -505,6 +505,7 @@ pub fn run(
             }
             air.set_refused(refused);
             reports.set_refused(refused);
+            reports.set_resting(air.resting());
             source.set_deaf(air.deaf(now));
         }
         // Give answers to the end of a recording time to come back.

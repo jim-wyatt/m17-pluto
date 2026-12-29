@@ -11,7 +11,7 @@
     "frequency_hz": 441150000,
     "overruns": 0
   },
-  "tx": { "mode": "off", "on_air": false, "who": null, "since_ms": null, "refused": false },
+  "tx": { "mode": "off", "on_air": false, "who": null, "since_ms": null, "refused": false, "resting": false },
   "link": {
     "state": "linked",
     "target": "host:17000",
