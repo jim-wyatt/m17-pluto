@@ -24,7 +24,8 @@ radio: try `iio_info -u ip:192.168.2.1`, and check the cable and the Pluto's USB
 - Use the IP address, not `pluto.local`. Name lookup of `.local` often fails in
   WSL.
 - Both ADALM-Pluto and PlutoSky R1 use 192.168.2.1 over USB by default, so two at
-  once clash.
+  once clash. An R1 also calls itself a Pluto, and all of them have the same serial
+  number, so only the address tells them apart.
 
 On Windows with WSL2:
 
