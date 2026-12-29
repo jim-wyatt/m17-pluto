@@ -82,6 +82,9 @@ not been tried with a real handheld, and has transmitted only through a cable.
   (`device/bench/pull.sh`). They transmit, into a cable or a dummy load.
 - `device/r1/make-card.py` makes a memory card that starts a PlutoSky R1 with the watchdog
   and the hotspot, and leaves the board's own flash alone. Tried in an emulator only.
+- The hotspot can receive with the M17 Project's SX1255 board on a Raspberry Pi
+  (`uri = "sx1255:"`). It has never been tried with a real board, and cannot transmit
+  with it.
 - IQ recordings can be used in place of the radio, and the transmit signal can be
   written to a file. The M17 receivers of OpenRTX and SDRangel decode that file, in
   software.

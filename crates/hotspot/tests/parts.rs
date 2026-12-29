@@ -4,6 +4,7 @@ use hotspot::{
     config::Config,
     playout::{FRAME_PERIOD, Playout, Step},
     relay::{Action, MAX_FRAMES, Recorder, Refusal, Relay, Totals},
+    transmitter::Permit,
 };
 use m17_net::packet::{LAST_FRAME, PacketDatagram, StreamPacket};
 use m17_phy::rx::{Event, Signal};
@@ -744,10 +745,69 @@ fn advice_fits_where_the_hotspot_runs() {
     assert!(usb.contains("iio_info -u ip:192.168.3.1") && usb.contains("driver"));
     let board = advice("local:");
     assert!(board.contains("iio_info -u local:") && !board.contains("driver"));
-    for text in [usb, board] {
+    let pi = advice("sx1255:");
+    assert!(pi.contains("arecord -l") && !pi.contains("Pluto"));
+    for text in [usb, board, pi] {
         assert!(text.contains("only one program"), "{text}");
         assert!(text.contains("docs/troubleshooting.md"), "{text}");
     }
+}
+
+#[test]
+fn an_sx1255_has_limits_of_its_own() {
+    let parse = |uri: &str, rest: &str| {
+        Config::parse(&format!(
+            "callsign = \"W1AW\"\n[radio]\nuri = \"{uri}\"\n{rest}"
+        ))
+    };
+    for (uri, rest, want) in [
+        ("sx1255", "", "radio.uri: \"sx1255\" must start with"),
+        ("sx1255:0", "", "radio.uri: \"sx1255:0\" must start with"),
+        (
+            "sx1255:",
+            "frequency_mhz = 400.01",
+            "radio.frequency_mhz must be 400.02 to 510, in MHz with an SX1255",
+        ),
+        (
+            "sx1255:",
+            "frequency_mhz = 510.1",
+            "radio.frequency_mhz must be 400.02 to 510, in MHz with an SX1255",
+        ),
+        (
+            "sx1255:",
+            "gain_db = -1.0",
+            "radio.gain_db must be 0 to 78 with an SX1255",
+        ),
+        (
+            "sx1255:",
+            "gain_db = 78.1",
+            "radio.gain_db must be 0 to 78 with an SX1255",
+        ),
+        ("ip:192.168.2.1", "gain_db = 74.0", "must be -10 to 73"),
+        (
+            "ip:192.168.2.1",
+            "frequency_mhz = 69.9",
+            "must be 70 to 6000, in MHz",
+        ),
+    ] {
+        let error = parse(uri, rest).unwrap_err();
+        assert!(error.contains(want), "{uri} {rest}: {error}");
+    }
+    parse("sx1255:", "frequency_mhz = 400.02\ngain_db = 78.0").unwrap();
+    parse("ip:192.168.2.1", "frequency_mhz = 145.0\ngain_db = -10.0").unwrap();
+}
+
+/// Not even into a file.
+#[test]
+fn an_sx1255_gets_no_permit() {
+    let config = |uri: &str| {
+        let text =
+            format!("callsign = \"W1AW\"\n[radio]\nuri = \"{uri}\"\n[transmit]\nenabled = true");
+        Config::parse(&text).unwrap()
+    };
+    assert!(Permit::new(&config("ip:192.168.2.1"), true).is_ok());
+    let refused = Permit::new(&config("sx1255:"), true).err().unwrap();
+    assert_eq!(refused, "this version only receives with an SX1255");
 }
 
 #[test]

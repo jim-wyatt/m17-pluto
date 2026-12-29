@@ -236,6 +236,28 @@ fn check_refuses_what_a_start_would_refuse() {
     assert!(hotspot(&[&path, "--check"]).0);
 }
 
+#[test]
+fn an_sx1255_only_receives() {
+    let text = "callsign = \"W1AW\"\n[radio]\nuri = \"sx1255:\"\n";
+    let path = config("sx1255", text);
+    let (ok, said, error) = hotspot(&[&path, "--check"]);
+    assert!(ok, "{error}");
+    assert!(said.contains("W1AW on 441.1500 MHz, radio at SPI and I2S, an SX1255\n"));
+    let off = "transmitter: off, this version only receives with an SX1255\n";
+    assert!(said.contains(off), "{said}");
+    // It ends at once, with or without a board.
+    let enabled = config("sx1255-tx", &format!("{text}[transmit]\nenabled = true\n"));
+    for options in [&["--transmit"][..], &["--transmit", "--tx-iq", "no"]] {
+        for check in [&[][..], &["--check"]] {
+            let (ok, _, error) = hotspot(&[&[enabled.as_str()], options, check].concat());
+            assert!(
+                !ok && error.contains("only receives with an SX1255"),
+                "{error}"
+            );
+        }
+    }
+}
+
 /// A recording takes the place of the radio, so this needs none.
 #[test]
 fn a_start_says_what_the_settings_mean() {

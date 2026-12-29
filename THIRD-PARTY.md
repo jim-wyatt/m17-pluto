@@ -28,7 +28,8 @@ with the LLVM exception), compiler support code (MIT) and the start-up code of g
 
 `ci/release.sh` puts the licence texts of all of this into each archive with
 programs, in `licences/`. It takes those of the crates from the crates themselves,
-and stops if one has none.
+and stops if one has none. Three come without: `gpiocdev`, `gpiocdev-uapi` and
+`ioctl-sys`. Their authors offer Apache-2.0, so the text of that is put with them.
 
 ## Rust crates
 
@@ -41,12 +42,13 @@ In the programs:
 |---|---|
 | bitflags, cfg-if, ctrlc, libc, num-complex, num-traits, serde, serde_core, serde_spanned, toml, toml_datetime, toml_parser, toml_writer | MIT or Apache-2.0 |
 | nix, winnow | MIT |
+| gpiocdev, gpiocdev-uapi, ioctl-sys, spidev, thiserror (not in the Pluto's program) | MIT or Apache-2.0 |
 
 Used only while building (bindings, compilers and macros):
 
 | Crates | Licence |
 |---|---|
-| autocfg, cc, cexpr, cmake, find-msvc-tools, glob, log, minimal-lexical, pkg-config, prettyplease, proc-macro2, quote, regex, regex-automata, regex-syntax, rustc-hash, serde_derive, shlex, syn | MIT or Apache-2.0 |
+| autocfg, cc, cexpr, cmake, find-msvc-tools, glob, log, minimal-lexical, pkg-config, prettyplease, proc-macro2, quote, regex, regex-automata, regex-syntax, rustc-hash, serde_derive, shlex, syn, thiserror-impl | MIT or Apache-2.0 |
 | memchr | MIT or Unlicense |
 | clang-sys | Apache-2.0 |
 | cfg_aliases, nom | MIT |

@@ -1,6 +1,6 @@
 [package]
 name = "m17-radio"
-description = "Radio backends: IQ files, a simulated channel, the Pluto and the start of one for the SX1255"
+description = "Radio backends: IQ files, a simulated channel, the Pluto and a receiver for the SX1255"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,6 +9,10 @@ publish.workspace = true
 [dependencies]
 iio.workspace = true
 num-complex.workspace = true
+
+[target.'cfg(not(target_arch = "arm"))'.dependencies]
+gpiocdev = "0.8"
+spidev = "0.7"
 
 [dev-dependencies]
 ctrlc = { version = "3", features = ["termination"] }
