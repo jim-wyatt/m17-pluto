@@ -46,7 +46,8 @@ cargo run --release -p m17-radio --example listen
 ```
 
 It can record what it hears (`--record`). That and `calibrate`, which measures
-`ppm`, are used in the [bench tests](docs/bench-tests.md).
+`ppm`, are used in the [bench tests](docs/bench-tests.md), and so is `bert`, which counts
+the errors of a bit error rate test.
 
 `m17-net` links to a reflector, and its tests run against a simulated one. To try
 it by hand, run [mrefd](https://github.com/n7tae/mrefd) or the simulated

@@ -26,6 +26,17 @@ Made on 28 December 2026 by the same program at commit 1d1d484, from `NewPacket`
 
 It is a generated signal, not an off-air recording.
 
+## mobilinkd_bert_48k.s16
+
+The first 2 seconds of a bit error rate test, as 16-bit little-endian mono baseband at
+48 kS/s: two preambles, then 47 whole frames, without an end. The tests FM-modulate it.
+
+Made on 28 December 2026 with `m17-mod --bert` from
+https://github.com/mobilinkd/m17-cxx-demod at commit 9b8cec2 (GPL-3.0-or-later), which
+does not use libm17.
+
+It is a generated signal, not an off-air recording.
+
 ## openrtx_tx_48k.s16
 
 A 20-frame voice transmission with the same addresses and payload as above, as

@@ -18,8 +18,8 @@ def items(encoded):
 
 
 def part(variant, body):
-    """A Part: its place among the seven kinds, spread over 32 bits."""
-    return struct.pack("<I", -(-(variant << 32) // 7)) + body
+    """A Part: its place among the eight kinds, spread over 32 bits."""
+    return struct.pack("<I", -(-(variant << 32) // 8)) + body
 
 
 def frame(sync, symbols):
@@ -37,7 +37,7 @@ def over(frames, skip=0, keep=0xFFFF, damage=()):
 
 
 def silence(forty_samples):
-    return part(6, bytes([forty_samples]))
+    return part(7, bytes([forty_samples]))
 
 
 def packet(frames, tail=191):
@@ -48,6 +48,12 @@ def packet(frames, tail=191):
 
 def right_packet(data):
     return part(4, items(bytes([b]) for b in data))
+
+
+def test(frames, tail=191):
+    """Frames of a bit error rate test: their contents, or None for the right ones."""
+    body = items(b"\0" if f is None else b"\1" + bytes(f) for f in frames)
+    return part(5, body + bytes([tail]))
 
 
 def seed(parts, offset=0):
@@ -65,6 +71,8 @@ SEEDS = {
     "noise": seed([frame(s, [SYMBOLS[i * i % 7 % 4] for i in range(184)]) for s in (0, 2)]),
     "packet": seed([right_packet(b"\x05Hello\0"), silence(50), right_packet(range(100))]),
     "packet-frames": seed([packet([(1, 0, 0), (2, 0, 1), (3, 1, 20)]), over(3)]),
+    "test": seed([test([None] * 8), silence(100), test([None] * 3, tail=0)], offset=20),
+    "test-wrong": seed([test([None, None, bytes(25), None, range(25), None]), over(3)]),
     "packet-after-voice": seed([over(3, keep=4 * 192), right_packet(range(60))]),
 }
 

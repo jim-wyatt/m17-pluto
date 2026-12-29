@@ -3,6 +3,8 @@
 //! Deterministic and block-based: the output depends only on the samples, not
 //! on how they are split into blocks. No I/O and no hardware access.
 
+mod baseband;
+pub mod bert;
 pub mod filter;
 pub mod mixer;
 pub mod resample;

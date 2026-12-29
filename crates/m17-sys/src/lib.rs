@@ -45,6 +45,10 @@ pub const TYPE_META_CALLSIGNS: u16 = ffi::M17_TYPE_META_EXT_CALL as u16;
 pub const TYPE_SIGNED: u16 = ffi::M17_TYPE_SIGNED as u16;
 
 pub type Frame = [i8; FRAME_SYMBOLS];
+/// Bits in a frame of a bit error rate test.
+pub const BERT_BITS: usize = 197;
+/// Those bits, the first one highest, and three zeros.
+pub type BertContents = [u8; 25];
 pub type PayloadSymbols = [f32; PAYLOAD_SYMBOLS];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,6 +189,14 @@ pub fn preamble() -> Frame {
     out
 }
 
+/// The preamble of a bit error rate test.
+pub fn bert_preamble() -> Frame {
+    let (mut out, mut n) = ([0; FRAME_SYMBOLS], 0);
+    // SAFETY: writes exactly FRAME_SYMBOLS symbols starting at index 0.
+    unsafe { ffi::gen_preamble_i8(out.as_mut_ptr(), &mut n, ffi::pream_t_PREAM_BERT) };
+    out
+}
+
 pub fn eot() -> Frame {
     let (mut out, mut n) = ([0; FRAME_SYMBOLS], 0);
     // SAFETY: writes exactly FRAME_SYMBOLS symbols starting at index 0.
@@ -202,8 +214,8 @@ fn frame(
     let raw = lsf.to_raw();
     let mut out = [0; FRAME_SYMBOLS];
     // SAFETY: only called for LSF frames, which ignore `data`, stream frames,
-    // which read 16 bytes of it, and packet frames, which read all 26. `out`
-    // holds a whole frame.
+    // which read 16 bytes of it, packet frames, which read all 26, and frames of a
+    // bit error rate test, which read 25. `out` holds a whole frame.
     let ret = unsafe {
         ffi::gen_frame_i8(
             out.as_mut_ptr(),
@@ -250,6 +262,14 @@ pub fn packet_frame(data: &[u8; 25], last: bool, counter: u8) -> Result<Frame, E
     frame(ffi::frame_t_FRAME_PKT, &bytes, &lsf, 0, 0)
 }
 
+/// A frame of a bit error rate test, with the first `BERT_BITS` bits of `contents`.
+pub fn bert_frame(contents: &BertContents) -> Frame {
+    let mut data = [0; 26];
+    data[..25].copy_from_slice(contents);
+    let lsf = Lsf([0; LSF_BYTES]);
+    frame(ffi::frame_t_FRAME_BERT, &data, &lsf, 0, 0).expect("such a frame has no LICH counter")
+}
+
 pub fn lsf_sync() -> [i8; SYNC_SYMBOLS] {
     // SAFETY: immutable constant array in libm17.
     unsafe { ffi::lsf_sync_symbols }
@@ -263,6 +283,14 @@ pub fn stream_sync() -> [i8; SYNC_SYMBOLS] {
 pub fn packet_sync() -> [i8; SYNC_SYMBOLS] {
     // SAFETY: immutable constant array in libm17.
     unsafe { ffi::pkt_sync_symbols }
+}
+
+pub fn bert_sync() -> [i8; SYNC_SYMBOLS] {
+    let (mut out, mut n) = ([0; SYNC_SYMBOLS], 0);
+    // SAFETY: the sync word is an immutable constant in libm17, and exactly
+    // SYNC_SYMBOLS symbols are written starting at index 0.
+    unsafe { ffi::gen_syncword_i8(out.as_mut_ptr(), &mut n, ffi::SYNC_BER) };
+    out
 }
 
 pub fn eot_sync() -> [i8; SYNC_SYMBOLS] {
@@ -366,6 +394,33 @@ impl Decoder {
     }
 }
 
+impl Decoder {
+    /// A frame of a bit error rate test, and its Viterbi metric. libm17 encodes
+    /// these but has no function to decode one.
+    pub fn bert(&mut self, symbols: &PayloadSymbols) -> (BertContents, u32) {
+        let mut soft = [0; 2 * PAYLOAD_SYMBOLS];
+        // As in libm17's own decoders: the first byte is there to flush.
+        let mut bytes = [0; 1 + 25];
+        // SAFETY: `soft` has the two soft bits per symbol that m17.h declares and
+        // the second call reads. The pattern is an immutable constant array, given
+        // with its length. 368 bits make 201 steps with it, so the output takes 205
+        // bits, which is 26 bytes. The context is valid and exclusive.
+        let metric = unsafe {
+            ffi::slice_derandomize_deinterleave(soft.as_mut_ptr(), symbols.as_ptr());
+            let pattern = &raw const ffi::puncture_pattern_2;
+            ffi::viterbi_decode_punctured_ctx(
+                &mut *self.0,
+                bytes.as_mut_ptr(),
+                soft.as_ptr(),
+                pattern.cast(),
+                soft.len() as u16,
+                size_of_val(&*pattern) as u16,
+            )
+        };
+        (bytes[1..].try_into().unwrap(), metric)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,6 +486,8 @@ mod tests {
             packet_frame(&[0; 25], false, 0).unwrap()[..8],
             packet_sync()
         );
+        assert_eq!(bert_sync(), [-3, 3, -3, -3, 3, 3, 3, 3]);
+        assert_eq!(bert_frame(&[0; 25])[..8], bert_sync());
         assert_eq!(eot()[..8], eot_sync());
     }
 
@@ -448,6 +505,8 @@ mod tests {
             let _ = dec.stream(&[v; PAYLOAD_SYMBOLS]);
             let _ = dec.lsf(&[v; PAYLOAD_SYMBOLS]);
             assert!(dec.packet(&[v; PAYLOAD_SYMBOLS]).counter <= 31);
+            // The padding is empty whatever was received.
+            assert_eq!(dec.bert(&[v; PAYLOAD_SYMBOLS]).0[24] & 7, 0);
         }
     }
 }

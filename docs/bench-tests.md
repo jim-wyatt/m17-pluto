@@ -139,6 +139,29 @@ Each file is named by date, frequency and gain, takes 92 MB a minute and stops a
 
 For every fault, keep the recording: it becomes a test.
 
+### Bit error rate
+
+A frame that is lost says little about how close the others were. M17 has a test for
+that: the transmitter sends a known sequence of bits, and the receiver counts the wrong
+ones. It needs a transmitter that can do this. `m17-mod --bert` of
+[m17-cxx-demod](https://github.com/mobilinkd/m17-cxx-demod) makes such a signal; whether
+a handheld can depends on its firmware. The hotspot itself cannot send it.
+
+```bash
+cargo run --release -p m17-radio --example bert -- 441.150 --gain 40
+```
+
+It never transmits. Every 5 seconds it prints the level in the channel and the count so
+far; the count begins anew after an end marker. `--file` counts in a recording made with
+`listen --record`.
+
+- The rate is what is left after error correction. The second line estimates how many bits
+  were wrong before, which still tells signals apart that both arrive without an error.
+- "No error in 98000 bits" means a rate below about 3 in 98000, not zero.
+- In a bad burst the specification has the receiver stop counting and find its place
+  again. So with a bad signal the true rate is higher, in simulation by half. The program
+  says how often it happened.
+
 ## Feeding the hotspot from a simulated reflector
 
 In `hotspot.toml`, add:

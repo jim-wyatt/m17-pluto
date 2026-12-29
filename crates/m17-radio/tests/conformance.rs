@@ -6,13 +6,14 @@
 
 use m17_phy::{
     BASEBAND_RATE, Complex32, IQ_RATE, SPS,
+    bert::{self, Checker, Prbs9},
     filter::Fir,
     resample::Resampler,
     rx::{Event, Receiver},
-    tx::{Modulator, packet_symbols, voice_symbols},
+    tx::{Modulator, bert_symbols, packet_symbols, voice_symbols},
 };
 use m17_sys::{
-    Decoder, FRAME_SYMBOLS, Lsf, PAYLOAD_SYMBOLS, SYNC_SYMBOLS,
+    BERT_BITS, BertContents, Decoder, FRAME_SYMBOLS, Lsf, PAYLOAD_SYMBOLS, SYNC_SYMBOLS,
     packet::{self, Assembler},
 };
 use serde_json::{Map, Value, json};
@@ -30,7 +31,6 @@ const VECTORS: &str = "tests/data/m17-conformance/vectors";
 type Answer = Result<Map<String, Value>, &'static str>;
 
 const INSIDE: &str = "a step inside libm17, never used by itself";
-const BERT: &str = "bit error rate tests are not supported";
 
 /// Vectors that we fail. docs/conformance.md says why that is left as it is.
 const KNOWN: [&str; 4] = [
@@ -45,9 +45,20 @@ fn hex(bytes: &[u8]) -> Value {
     json!({"hex": text, "bits": 8 * bytes.len()})
 }
 
+fn bert_hex(contents: &BertContents) -> Value {
+    let mut value = hex(contents);
+    value["bits"] = BERT_BITS.into();
+    value
+}
+
 fn bytes(value: &Value) -> Vec<u8> {
+    assert_eq!(value["bits"], 4 * value["hex"].as_str().unwrap().len());
+    padded(value)
+}
+
+/// The same, if the last byte may be filled up with zeros.
+fn padded(value: &Value) -> Vec<u8> {
     let text = value["hex"].as_str().unwrap();
-    assert_eq!(value["bits"], 4 * text.len(), "not whole bytes");
     let digits = text.as_bytes().chunks(2);
     digits
         .map(|d| u8::from_str_radix(std::str::from_utf8(d).unwrap(), 16).unwrap())
@@ -109,7 +120,7 @@ fn answer(op: &str, inputs: &Value, expected: &Value) -> Answer {
         "preamble" if inputs["next_sync"] == "lsf" => {
             json!({"symbols": m17_sys::preamble().as_slice()})
         }
-        "preamble" => return Err(BERT),
+        "preamble" => json!({"symbols": m17_sys::bert_preamble().as_slice()}),
         "eot" => {
             let eot = m17_sys::eot();
             json!({"symbols": eot.as_slice(), "bits": hex(&to_bytes(&eot))})
@@ -154,11 +165,7 @@ fn answer(op: &str, inputs: &Value, expected: &Value) -> Answer {
             }
             outputs
         }
-        "tx_encode" => match inputs["mode"].as_str().unwrap() {
-            "stream" => json!({"symbols": transmission(inputs)}),
-            "packet" => json!({"symbols": transmission(inputs)}),
-            _ => return Err(BERT),
-        },
+        "tx_encode" => json!({"symbols": transmission(inputs)}),
         "tx_decode" => {
             let mut iq = Vec::new();
             let mut modulator = Modulator::default();
@@ -167,10 +174,7 @@ fn answer(op: &str, inputs: &Value, expected: &Value) -> Answer {
             return received(iq, expected);
         }
         "baseband_decode" => return received(baseband(inputs), expected),
-        "baseband_encode" => match inputs["mode"].as_str().unwrap() {
-            "stream" | "packet" => measured(inputs, expected),
-            _ => return Err(BERT),
-        },
+        "baseband_encode" => measured(inputs, expected),
         "sms_encode" => match packet::text_message(inputs["text"].as_str().unwrap()) {
             Some(data) => json!({"data": hex(&data)}),
             None => json!({"rejected": "too long"}),
@@ -213,8 +217,42 @@ fn answer(op: &str, inputs: &Value, expected: &Value) -> Answer {
             }
             outputs
         }
-        "prbs9" => return Err(BERT),
-        _ if op.starts_with("bert_") => return Err(BERT),
+        "prbs9" => {
+            let count = inputs["count"].as_u64().unwrap() as usize;
+            let (mut sequence, mut bytes) = (Prbs9::default(), vec![0; count.div_ceil(8)]);
+            for i in 0..count {
+                bytes[i / 8] |= u8::from(sequence.bit()) << (7 - i % 8);
+            }
+            let mut bits = hex(&bytes);
+            bits["bits"] = count.into();
+            json!({"bits": bits})
+        }
+        "bert_encode" => {
+            let mut sequence = Prbs9::default();
+            let count = inputs["frames"].as_u64().unwrap();
+            let contents: Vec<_> = (0..count).map(|_| sequence.contents()).collect();
+            let frame = |c| hex(&to_bytes(&m17_sys::bert_frame(c)));
+            json!({
+                "contents": contents.iter().map(bert_hex).collect::<Vec<_>>(),
+                "frames": contents.iter().map(frame).collect::<Vec<_>>(),
+            })
+        }
+        "bert_frame_encode" => {
+            let contents = padded(&inputs["type1"]).try_into().unwrap();
+            frame_outputs(&m17_sys::bert_frame(&contents))
+        }
+        "bert_frame_decode" => {
+            let (contents, _) = Decoder::default().bert(&payload(&inputs["frame"]));
+            json!({"type1": bert_hex(&contents)})
+        }
+        "bert_receive" => {
+            let bytes = padded(&inputs["bits"]);
+            let mut checker = Checker::default();
+            for i in 0..inputs["bits"]["bits"].as_u64().unwrap() as usize {
+                checker.push(bytes[i / 8] >> (7 - i % 8) & 1 != 0);
+            }
+            json!({"synced": checker.synced(), "errors": checker.errors})
+        }
         "golay24_encode" | "golay24_decode" | "conv_encode" | "puncture" | "viterbi_decode"
         | "interleave" | "deinterleave" | "randomize" | "derandomize" | "bits_to_symbols"
         | "symbols_to_bits" => return Err(INSIDE),
@@ -227,6 +265,9 @@ fn answer(op: &str, inputs: &Value, expected: &Value) -> Answer {
 }
 
 fn transmission(inputs: &Value) -> Vec<i8> {
+    if inputs["mode"] == "bert" {
+        return bert_symbols(inputs["frames"].as_u64().unwrap() as usize);
+    }
     if inputs["mode"] == "packet" {
         return packet_symbols(&Lsf(array(&inputs["lsf"])), &bytes(&inputs["data"])).unwrap();
     }
@@ -283,20 +324,28 @@ fn received(mut iq: Vec<Complex32>, expected: &Value) -> Answer {
             Event::PacketFrame { .. } | Event::End { .. } => {}
         }
     }
+    let mut events = Vec::new();
+    bert::Receiver::default().process(&iq, &mut events);
+    let test = events.iter().filter_map(|event| match event {
+        bert::Event::Frame(frame) => Some(bert_hex(&frame.contents)),
+        _ => None,
+    });
+    let test: Vec<_> = test.collect();
     let nothing = numbers.is_empty();
     outputs["fns"] = json!(numbers);
     outputs["payloads"] = payloads.into();
     outputs["eos"] = end.into();
     outputs["packet_complete"] = packet.into();
     outputs["packet_crc_ok"] = packet.into();
-    // Not supported, but it must not be taken for voice. The rest of these vectors is
-    // judged by what it says about wrong data.
+    // The one is not taken for the other.
     let is = |name: &str| !expected[name].is_null();
     if is("bert_contents") {
         assert!(nothing && !packet && outputs["lsf"].is_null(), "{outputs}");
-        return Err(BERT);
+        assert_eq!(events.last(), Some(&bert::Event::End { timed_out: false }));
+        outputs["bert_contents"] = test.into();
+    } else {
+        assert!(events.is_empty(), "{events:?}");
     }
-    // The one is not taken for the other.
     let voice = expected["payloads"]
         .as_array()
         .is_some_and(|p| !p.is_empty());
@@ -599,6 +648,9 @@ fn a_wrong_answer_is_noticed() {
             "packet_data",
         ),
         ("packet/specifier-decode/80", "value"),
+        ("robust/bert-receive/window-25", "errors"),
+        ("bert/frame-decode/510", "type1"),
+        ("baseband/decode/bert-24k-span8-p050", "bert_contents"),
     ] {
         let vector = read(&format!("{id}.json"));
         let op = vector["op"].as_str().unwrap();
