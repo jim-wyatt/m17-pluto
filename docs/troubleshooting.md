@@ -282,6 +282,13 @@ ssh-keygen -R 192.168.2.1
 - The start-up summary says `web page: off`: add a `[web]` section.
 - `web: ...; trying again`: the port is in use, or the computer does not have
   that address.
+- `401 Unauthorized` in the browser: the user name is `m17`, and the password is in
+  `hotspot.toml`, below `[web]`. Reload the page to type them.
+- The browser never asks for the password: computers that a company manages can forbid
+  it for pages without encryption. In Edge, `edge://policy` then shows
+  `BasicAuthOverHttpEnabled` as `false`. Use the
+  [way through ssh](../device/README.md#web-page-on-the-pluto), which is encrypted and
+  needs no password for the page.
 - `421 Misdirected Request` in the browser: you used a name the page does not
   know. Add it to `hosts`.
 

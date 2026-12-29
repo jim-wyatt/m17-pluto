@@ -225,9 +225,18 @@ fn asks_for_the_password() {
         assert_eq!(challenge, Some("Basic realm=\"m17\", charset=\"UTF-8\""));
     }
     assert_eq!(server.get("/", &login(PASSWORD)).code, 200);
-    // One may come back meanwhile, or several on a busy machine.
+    // Says what to do, and the same to somebody who guesses.
     let wrong = login("correct horsf");
-    let refused = (0..40).find(|_| server.get("/", &wrong).code == 429);
+    let (nothing, guess) = (server.get("/", ""), server.get("/", &wrong));
+    assert_eq!((nothing.code, guess.code), (401, 401));
+    assert_eq!(nothing.body, guess.body);
+    let text = String::from_utf8(nothing.body).unwrap();
+    for words in ["User name: m17", "hotspot.toml", "Reload"] {
+        assert!(text.contains(words), "{text}");
+    }
+    // That was the first guess. One may come back meanwhile, or several on a busy
+    // machine.
+    let refused = (1..40).find(|_| server.get("/", &wrong).code == 429);
     assert!(refused.is_some_and(|n| n >= 5), "{refused:?}");
     sleep(SECOND + SECOND / 5);
     assert_eq!(server.get("/", &login(PASSWORD)).code, 200);

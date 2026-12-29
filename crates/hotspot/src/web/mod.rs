@@ -347,7 +347,7 @@ fn since(query: Option<&str>) -> Option<u64> {
 }
 
 fn refusal(code: u16, head_only: bool) -> Vec<u8> {
-    let text = format!("{code} {}\n", reason(code));
+    let text = format!("{code} {}\n{}", reason(code), advice(code));
     response(code, PLAIN, text.as_bytes(), head_only)
 }
 
@@ -373,6 +373,33 @@ fn response(code: u16, kind: &str, body: &[u8], head_only: bool) -> Vec<u8> {
         out.extend_from_slice(body);
     }
     out
+}
+
+/// For somebody who sees this in a browser. The same to everybody: it must not help
+/// with guessing.
+fn advice(code: u16) -> &'static str {
+    match code {
+        401 => {
+            "\n\
+             This page needs a user name and a password.\n\n\
+             User name: m17\n\
+             Password:  in hotspot.toml, below [web], after \"password =\"\n\n\
+             Reload this page to type them. If the browser never asks, the rules of this\n\
+             computer may forbid it, as this page has no encryption. device/README.md has a\n\
+             way through ssh, without a password: see \"Web page on the Pluto\".\n"
+        }
+        421 => {
+            "\n\
+             The hotspot does not know the name or address you typed. Use the one after\n\
+             \"listen =\" in hotspot.toml, or add yours to \"hosts\" there, below [web].\n"
+        }
+        429 => {
+            "\n\
+             Too many wrong passwords came from this computer. Wait a few seconds, then\n\
+             reload this page.\n"
+        }
+        _ => "",
+    }
 }
 
 fn reason(code: u16) -> &'static str {
