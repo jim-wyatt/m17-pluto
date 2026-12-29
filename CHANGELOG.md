@@ -20,6 +20,8 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - A read-only status page, off unless configured: the reflector link, who is
   talking, the radio, the transmitter, the last stations heard, the load and the
   log. It says so when the hotspot behind it is not responding.
+- Without the right password, the status page says which user name to use and where the
+  password is.
 - A log that cannot be written, because its reader has gone or the disk is full,
   does not stop the hotspot.
 - When a reflector refuses the link, the hotspot asks again after a minute, and

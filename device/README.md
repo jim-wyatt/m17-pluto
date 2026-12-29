@@ -61,7 +61,9 @@ password = "choose your own, 12 or more"
 
 Then open <http://192.168.2.1:8017/> and give the user name `m17`.
 
-Or on the Pluto's loopback address only, through ssh, with no password needed:
+Or on the Pluto's loopback address only, through ssh, with no password for the page.
+This also works where the browser never asks for one, as on some computers that a
+company manages:
 
 ```toml
 [web]
