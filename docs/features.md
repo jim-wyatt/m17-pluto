@@ -21,7 +21,7 @@ with a real radio.
 | 4FSK at 4800 symbols/s, RRC filter, deviation | Sent and received | Done. Measured on hardware: 9 |
 | Preamble, LSF and stream sync bursts, end-of-transmission marker | Sent and received | Done |
 | Packet sync burst | Received, after an LSF that announces a packet | Done. Sending: 16 |
-| BERT preamble and sync burst | Received by a bench tool. The hotspot ignores such a transmission | Done. Sending: 16 |
+| BERT preamble and sync burst | Received and sent by bench tools. The hotspot ignores such a transmission | Done |
 | Randomizer, interleaver, puncturing, convolutional code, Golay, CRC | libm17's, sent and received | Done. Agrees with [independent vectors](conformance.md) |
 | Fixed polarity | A signal of inverted polarity is rejected | Done |
 | Tolerances (carrier 1 kHz, symbol rate 100 ppm, deviation 5 %) | The receiver is tested with carrier and clock errors in simulation. Our transmitter is not measured | 9 |
@@ -91,7 +91,7 @@ with a real radio.
 | Feature | Today | Stage |
 |---|---|---|
 | Receiving a bit error rate test | A [bench tool](bench-tests.md#bit-error-rate) finds the place in the sequence and counts wrong bits, from the Pluto or a recording. Agrees with [independent vectors](conformance.md) and with a signal from another M17 program | Done. With a radio: 11 |
-| Transmitting one | None | 16, as a bench tool. Never from or to a reflector |
+| Transmitting one | A [bench tool](bench-tests.md#send-one-into-a-load), into a dummy load or a file. In a file, the preamble, the first four frames and the end marker equal [independent vectors](conformance.md), a test checks the other frames against the sequence in the specification, and SDRangel recognises it. Not tried with a radio | 16. Never from or to a reflector |
 
 ## Reflector link
 

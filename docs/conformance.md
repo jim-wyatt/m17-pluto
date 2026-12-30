@@ -25,7 +25,8 @@ clock is off by 2000 ppm are lost, but none is delivered wrong, as their CRC fai
 
 The hotspot receives packets but does not send any. The vectors for sending them test
 the part that will. Bit error rate tests are received by a bench tool of their own, and
-nothing sends one yet. None of the three kinds of transmission is taken for another.
+sent by another: a test finds the symbols of the vector with four frames in the file it
+writes. None of the three kinds of transmission is taken for another.
 
 The transmitter is measured in software, before the Pluto: its deviation, its shape and
 the power beside the channel.
