@@ -60,7 +60,7 @@ More in [Status and limits](#status-and-limits).
 
 | For | You need |
 |---|---|
-| Trying it on a recording | A computer with Ubuntu 26.04, or Windows with WSL2 running it |
+| Trying it on a recording | A computer with Ubuntu 26.04 on x86_64, or Windows with WSL2 running it |
 | Receiving | Also an ADALM-Pluto (tested with firmware v0.40), a dummy load for its transmit port, and an M17 radio |
 | Transmitting | Also an amateur radio licence, a dummy load, and the [transmit watchdog](device/README.md#transmit-watchdog) on the Pluto |
 
@@ -243,7 +243,7 @@ Transmitting needs all of these:
 `target/release/hotspot hotspot.toml --check` refuses an enabled transmitter on
 another frequency. It cannot check the watchdog; the hotspot does that when it
 starts and after every transmission. If the watchdog fails, the hotspot
-[refuses to transmit](docs/troubleshooting.md#tx-transmitting-is-refused-until-the-watchdog-on-the-pluto-passes-a-check-)
+[refuses to transmit](docs/troubleshooting.md#tx-transmitting-is-refused-until-the-transmit-watchdog-passes-a-check-)
 until it works again.
 
 Limits in the software: no transmission longer than 180 s, then a pause of 10 s, at
@@ -392,8 +392,8 @@ transmitter cabled to its own receiver at -40 dB:
 - An earlier version received 291 transmissions of 1 to 160 s whole: 37,044
   frames, none lost.
 - ECHO sent back all 75 frames of a test transmission.
-- The hotspot used about 41 % of the Pluto's processor and 3 MB of memory. An
-  open status page added under 1 %.
+- The hotspot used about 41 % of the Pluto's processor while receiving, and 3 to 4 MB of
+  memory. An open status page added under 1 %.
 - With the program killed while transmitting, the watchdog switched the
   transmitter off in about 1 s. A transmission of 196 s was cut off at 180 s. When
   a sender vanished, the transmitter was off after 2.6 s.
