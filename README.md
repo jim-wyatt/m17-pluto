@@ -41,8 +41,10 @@ What to know before you start:
   it. You can still receive.
 - Nothing has been transmitted into an antenna, and harmonics and frequency
   accuracy have not been measured.
-- Packets, such as text messages, go from the radio to the reflector, but not from the
-  reflector to the radio. The [status page](#status-page) shows them.
+- Packets, such as text messages, go from the radio to the reflector. The other way
+  they are only [shown](#status-page), unless you
+  [switch it on](docs/configuration.md#packets-from-the-reflector). No radio has
+  received one yet.
 <!-- /site:warnings -->
 
 More in [Status and limits](#status-and-limits).
@@ -233,7 +235,7 @@ Transmitting needs all of these:
 `target/release/hotspot hotspot.toml --check` refuses an enabled transmitter on
 another frequency. It cannot check the watchdog; the hotspot does that when it
 starts and after every transmission. If the watchdog fails, the hotspot
-[refuses to transmit](docs/troubleshooting.md#tx-transmitting-is-refused-until-the-watchdog-on-the-pluto-passes-a-check-)
+[refuses to transmit](docs/troubleshooting.md#tx-transmitting-is-refused-until-the-transmit-watchdog-passes-a-check-)
 until it works again.
 
 Limits in the software: no transmission longer than 180 s, then a pause of 10 s, at
@@ -422,8 +424,10 @@ Not done or not measured:
 Limits:
 
 <!-- site:limits -->
-- Packets, such as text messages, go from the radio to the reflector, but not from the
-  reflector to the radio. The [status page](#status-page) shows them.
+- Packets, such as text messages, go from the reflector to the radio only if you
+  [switch it on](docs/configuration.md#packets-from-the-reflector), and then at most 6
+  a minute. On a busy channel they are dropped after 30 s. A voice transmission that
+  begins during one can lose its beginning.
 - Traffic from the reflector falls at most 2 s behind while the channel is busy.
   After that, beginnings are lost.
 - There are about 1.4 s between two transmissions, because the hotspot first waits

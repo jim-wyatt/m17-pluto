@@ -146,10 +146,12 @@ fn transmit<H: Hardware>(
 mod tests {
     use super::*;
     use crate::{
-        air::Order,
+        air::{Air, Order},
         fake::{Fake, Fault},
+        packets::PacketRefusal,
         transmitter::Transmitter,
     };
+    use m17_net::packet::PacketDatagram;
     use std::time::{Duration, Instant};
 
     fn sink(fake: &Fake) -> Result<PlutoSink<Fake>, String> {
@@ -201,7 +203,7 @@ mod tests {
         wait(|| !t.on_air());
     }
 
-    fn wait(done: impl Fn() -> bool) {
+    fn wait(mut done: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !done() {
             assert!(Instant::now() < deadline);
@@ -238,6 +240,49 @@ mod tests {
         assert!(t.note().unwrap().contains("works again"));
         assert_eq!((t.note(), fake.board().on_air.len()), (None, 3));
         assert!(fake.board().is_off() && fake.board().mistakes.is_empty());
+    }
+
+    /// After a packet the watchdog is checked, as after every transmission. If that
+    /// fails, the next packet is not even queued.
+    #[test]
+    fn a_packet_ends_with_a_check_of_the_watchdog() {
+        let fake = Fake::new(1);
+        let sink = Box::new(sink(&fake).unwrap());
+        let t = Transmitter::with_limit(sink, Duration::from_secs(180));
+        let lsf = m17_sys::Lsf::new("N0CALL", "W1AW", 0).unwrap();
+        let packet = PacketDatagram::new(lsf, b"\x05Hi\0".to_vec()).unwrap();
+        for watchdog in [Some(Duration::from_millis(500)), None] {
+            // Another one each time, as nobody wants to wait for the gap here.
+            let mut air = Air::new("W1AW", None, 0).unwrap().with_packets(&[5], 1);
+            let sent = fake.board().on_air.len();
+            let bites = fake.board().bites;
+            fake.board().watchdog = watchdog;
+            assert!(air.packet(Instant::now(), &packet).is_ok());
+            let mut orders = Vec::new();
+            wait(|| {
+                air.poll(Instant::now(), &mut orders);
+                orders.contains(&Order::Unkey)
+            });
+            for order in orders {
+                if !matches!(order, Order::Note(_)) {
+                    t.send(order);
+                }
+            }
+            wait(|| !t.on_air());
+            // Without the proof it may have gone wrong.
+            assert_eq!(t.complete(), watchdog.is_some());
+            air.finished(Instant::now());
+            air.set_refused(t.refused());
+            let board = fake.board();
+            assert_eq!(board.on_air.len(), sent + 1);
+            assert!(board.is_off() && board.mistakes.is_empty());
+            assert_eq!(board.bites > bites, watchdog.is_some());
+            let next = air.packet(Instant::now(), &packet);
+            match watchdog {
+                Some(_) => assert!(next.is_ok()),
+                None => assert_eq!(next, Err(PacketRefusal::Watchdog)),
+            }
+        }
     }
 
     /// Two transmissions and a check, with each fault at each step. The next one is

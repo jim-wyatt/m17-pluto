@@ -17,6 +17,8 @@ Small letters in callsigns, `module` and `suffix` become capitals.
 | `transmit.enabled` | `false` | Allows transmitting; `--transmit` is needed too |
 | `transmit.gain_db` | `-30.0` | -89.75 to -20. An SX1255 begins at -39 |
 | `transmit.can` | `0` | Channel access number of what is transmitted, 0 to 15 |
+| `transmit.packets` | `false` | Transmits [packets from the reflector](#packets-from-the-reflector) too. `transmit.enabled` and `--transmit` are still needed |
+| `transmit.packet_types` | `[5, 2]` | Which types of packets: 5 is a text message, 2 is APRS |
 | `reflector` | no section | Without it the hotspot only listens to the radio |
 | `reflector.host` | required | Name or address of the reflector, without the port |
 | `reflector.port` | `17000` | Its UDP port |
@@ -34,6 +36,37 @@ Small letters in callsigns, `module` and `suffix` become capitals.
 
 Transmit channels, in MHz: 440.925, 440.950, 440.975, 441.025, 441.050, 441.075,
 441.100, 441.125, 441.150, 441.175.
+
+### Packets from the reflector
+
+With `packets = true` under `[transmit]`, the hotspot transmits packets that come from the
+reflector, such as text messages. **No radio has received one from it yet.** Without
+the setting they are only shown.
+
+Anybody who can reach the reflector can send packets, and they go out under your
+callsign. So few are let through:
+
+- only the types in `packet_types`. The numbers are those of the M17 specification, such
+  as 0 raw, 1 AX.25, 2 APRS, 3 6LoWPAN, 4 IPv4, 5 text message and 6 Winlink;
+- only from a callsign, only whole ones, and none that is marked as encrypted;
+- at most 6 in a minute, and the next one 3 s after the last at the earliest;
+- only while nobody is heard, and not before half a second after somebody was. Voice and
+  echoes go first.
+  Four packets can wait, for 30 s each. The rest are dropped.
+
+The time limits for the transmitter count packets too. The longest packet takes about
+1.5 s. If a voice transmission from the reflector begins during one, it can lose its
+beginning.
+
+**The hotspot does not check what is in a packet**, only the number of its type and the mark
+for encryption. Whoever sends one can put anything into it, and you answer for what your
+station transmits. Think twice before you list other types: raw data, IP and Winlink packets
+can hide their meaning, and in the USA 47 CFR 97.113(a)(4) does not allow messages that are
+encoded to do so.
+
+For each packet that was taken, the log and the status page say whether it went out, and
+[why not](troubleshooting.md#not-transmitted-). Of those that were refused at once, they show
+at most 20 in a minute. The log then says how many more there were.
 
 ### The SX1255 board
 

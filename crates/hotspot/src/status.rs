@@ -127,6 +127,14 @@ pub enum Report {
     NetPacket {
         lsf: Lsf,
         packet: Packet,
+        /// What becomes of it, if there is a transmitter.
+        fate: Option<&'static str>,
+        /// If that is not known yet: how `NetPacketFate` will call it.
+        number: Option<u32>,
+    },
+    NetPacketFate {
+        number: u32,
+        fate: &'static str,
     },
     Tx {
         on: bool,
@@ -290,11 +298,13 @@ struct Talk {
     pieces: meta::Text,
     /// The latest one.
     position: Option<Position>,
-    /// Only for the radio.
+    /// For the radio, and for packets.
     fate: Option<&'static str>,
     tally: Tally,
     /// For a packet, and what was in it once that is known.
     packet: Option<Option<Packet>>,
+    /// Of a packet from the reflector that waits for the transmitter.
+    number: Option<u32>,
 }
 
 impl Talk {
@@ -310,6 +320,7 @@ impl Talk {
             fate,
             tally,
             packet: is_packet(lsf).then_some(None),
+            number: None,
         };
         talk.meta(lsf);
         talk
@@ -569,12 +580,24 @@ impl Status {
                 }
             }
             Report::NetEnd => self.end_net(),
-            Report::NetPacket { lsf, packet } => {
+            Report::NetPacket {
+                lsf,
+                packet,
+                fate,
+                number,
+            } => {
                 let talk = Talk {
                     packet: Some(Some(packet)),
-                    ..Talk::new(&lsf, None, Tally::new(now))
+                    number,
+                    ..Talk::new(&lsf, fate, Tally::new(now))
                 };
                 self.remember(Origin::Net, talk);
+            }
+            Report::NetPacketFate { number, fate } => {
+                let mut heard = self.heard.iter_mut().map(|(_, talk)| talk);
+                if let Some(talk) = heard.find(|talk| talk.number == Some(number)) {
+                    talk.fate = Some(fate);
+                }
             }
             Report::Tx { on, who } => self.tx = on.then(|| (clip(&who, CALLSIGN), now)),
             Report::Dropped(dropped) => self.dropped = dropped,

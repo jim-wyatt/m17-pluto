@@ -709,6 +709,22 @@ fn mistakes_are_explained_in_plain_words() {
         ),
         ("[radio]\ncan = 16", "radio.can must be 0 to 15"),
         (
+            "[transmit]\npacket_types = 5",
+            "line 3: transmit.packet_types must be a list, such as [5, 2]",
+        ),
+        (
+            "[transmit]\npacket_types = [\"SMS\"]",
+            "line 3: transmit.packet_types must be a whole number, without quotes",
+        ),
+        (
+            "[transmit]\npacket_types = [2097152]",
+            "transmit.packet_types must be numbers from 0 to 2097151",
+        ),
+        (
+            "[transmit]\npackets = true\npacket_types = []",
+            "transmit.packets needs a type in transmit.packet_types",
+        ),
+        (
             &format!("{reflector} \"A\"\nlegacy_destination = true"),
             "reflector.legacy_destination needs reflector.name, such as \"M17-ABC A\"",
         ),

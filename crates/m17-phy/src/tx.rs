@@ -23,8 +23,7 @@ pub fn voice_symbols(lsf: &Lsf, payloads: &[[u8; 16]]) -> Result<Vec<i8>, Error>
 }
 
 /// Symbols of a complete packet transmission. `packet` is its type and contents,
-/// without the CRC. `None` if it is empty or too long. To test the receiver with:
-/// the hotspot does not transmit packets.
+/// without the CRC. `None` if it is empty or too long. To test the receiver with.
 pub fn packet_symbols(lsf: &Lsf, packet: &[u8]) -> Option<Vec<i8>> {
     let frames = m17_sys::packet::frames(packet)?;
     let mut out = Vec::with_capacity((frames.len() + 3) * m17_sys::FRAME_SYMBOLS);

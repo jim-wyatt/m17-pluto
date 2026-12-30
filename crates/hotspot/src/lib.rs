@@ -4,7 +4,7 @@
 //!                                                              \-> `air` -> `transmitter` -> `pluto_sink`
 //!                                                                                      or `board_sink`
 //!
-//! `relay`, `playout` and `air` have no I/O and take the time as an argument.
+//! `relay`, `playout`, `packets` and `air` have no I/O and take the time as an argument.
 //! `run` connects them, and tells `status` what happens, for the page `web`
 //! serves.
 
@@ -22,6 +22,7 @@ mod fake;
 #[path = "../../m17-radio/src/fake_sx1255.rs"]
 mod fake_sx1255;
 pub mod json;
+pub mod packets;
 pub mod playout;
 pub mod pluto_sink;
 pub mod relay;

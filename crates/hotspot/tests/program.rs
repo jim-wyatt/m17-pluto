@@ -189,6 +189,27 @@ fn check_says_what_the_settings_mean() {
         assert!(said.lines().any(|l| l == line), "{line}: {said}");
     }
     assert!(!said.contains("correct horse"), "{said}");
+
+    let start = "callsign = \"W1AW\"\n[transmit]\nenabled = true\n";
+    for (n, (more, want)) in [
+        ("", "transmitter: on"),
+        ("packet_types = [0]", "transmitter: on"),
+        (
+            "packets = true",
+            "transmitter: on, also packets of type 5, 2",
+        ),
+        (
+            "packets = true\npacket_types = [5]",
+            "transmitter: on, also packets of type 5",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = config(&format!("packets-{n}"), &format!("{start}{more}\n"));
+        let (_, said, error) = hotspot(&[&path, "--check", "--transmit"]);
+        assert!(said.lines().any(|l| l == want), "{want}: {said}{error}");
+    }
 }
 
 #[test]

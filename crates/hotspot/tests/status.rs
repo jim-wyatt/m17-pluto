@@ -117,6 +117,8 @@ fn net_packet(src: &str, packet: &[u8]) -> Report {
     Report::NetPacket {
         lsf: lsf(src, "W1AW", 0),
         packet: Packet::new(packet),
+        fate: None,
+        number: None,
     }
 }
 
@@ -339,6 +341,41 @@ fn a_packet_from_the_radio_is_followed_to_its_end() {
     p.at(4000, net_packet("K1ABC", b"\x05Hi\0"));
     assert_eq!(packet(&p, "[d['net']]"), "[(None, None)]");
     assert_eq!(packet(&p, "d['heard'][:1]"), format!("[(None, {known})]"));
+}
+
+/// It is known only later whether a packet goes on the air.
+#[test]
+fn a_packet_from_the_reflector_shows_what_became_of_it() {
+    let mut p = Page::new();
+    let waiting = "waiting to be transmitted";
+    for number in [Some(1), Some(2), None] {
+        let Report::NetPacket { lsf, packet, .. } = net_packet("K1ABC", b"\x05Hi\0") else {
+            unreachable!()
+        };
+        let fate = Some(number.map_or("not transmitted: why", |_| waiting));
+        p.at(
+            0,
+            Report::NetPacket {
+                lsf,
+                packet,
+                fate,
+                number,
+            },
+        );
+    }
+    let fates = |p: &Page| {
+        let json = p.json(9000, 0, &Load::default());
+        get(&json, "[t['fate'] for t in d['heard']]")
+    };
+    // Newest first. One that is no longer there changes nothing.
+    for number in [1, 7] {
+        let fate = "transmitted";
+        p.at(1000, Report::NetPacketFate { number, fate });
+    }
+    assert_eq!(
+        fates(&p),
+        format!("['not transmitted: why', '{waiting}', 'transmitted']")
+    );
 }
 
 /// What a station sends next to its voice, as it comes in.

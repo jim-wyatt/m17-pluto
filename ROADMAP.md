@@ -115,17 +115,17 @@ Done when all of these hold:
   CRC, a missing or extra frame, or a transmission cut short, nothing is
   delivered.
 - **Transmit.** A receiver that is not ours decodes our packet transmit file
-  exactly, in software, and the conformance vectors for encoding pass (both done). Then a
-  real radio shows a text message sent through the hotspot.
+  exactly, in software, and the conformance vectors for encoding pass (all done in
+  software). Then a real radio shows a text message sent through the hotspot.
 - **Relay.** From the radio, only packets from the callsigns in `relay_from` go
-  to the reflector, unchanged (done in software). From the reflector, a packet goes on the air only
+  to the reflector, unchanged. From the reflector, a packet goes on the air only
   with transmitting switched on, after both of its CRCs are checked, when the
   channel is clear, and never in the middle of a voice transmission. A packet
-  marked as encrypted is dropped in both directions.
-- **Limits.** No transmit limit changes. Packets from the reflector are limited
+  marked as encrypted is dropped in both directions. All of this is done in software.
+- **Limits (done in software).** No transmit limit changes. Packets from the reflector are limited
   in number per minute, and a test shows that a flood of them cannot hold the
   transmitter on.
-- **Hostile input.** Fuzzers cover the packet datagram from the reflector and
+- **Hostile input (done).** Fuzzers cover the packet datagram from the reflector and
   the packet frames from the air. Length, counters and type are bounds-checked,
   and nothing panics.
 - **Status page (done in software).** It shows who sent a packet, to whom, its type and size, and
