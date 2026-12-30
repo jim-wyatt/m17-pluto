@@ -203,6 +203,36 @@ cargo run --release -p hotspot --example bert_tx -- hotspot.toml 10 --transmit -
 cargo run --release -p m17-radio --example bert -- --file test.cs16 cs16 384000
 ```
 
+## The SX1255 board
+
+The first steps with M17's board on a Raspberry Pi, which nobody has taken yet. Do them in
+this order. Set it up as in [the configuration](configuration.md#the-sx1255-board).
+
+Safety: **a 50 ohm load on the transmit connector from the first step to the last, and never
+an antenna.** Nothing but a terminator, or a handheld through 60 dB, on the receive
+connector. If something stays on, pull the Raspberry Pi's plug: a restart does not reset
+the chip.
+
+**Until step 4.5 is measured, do not leave a hotspot with `--transmit` alone on an
+antenna**, also if nothing is to be sent. Every 4 to 5 minutes its check of the watchdog has
+the transmit oscillator on for 0.5 to 0.8 s, and nobody knows yet what leaks out.
+
+| Step | Run | Pass |
+|---|---|---|
+| 4.1 The board is found | `ls /dev/spidev0.0`; `gpioinfo \| grep SX1255`; `arecord -l`; `aplay -l` | Each shows the board. The card is called `SX1255`, with recording as device 0 and playing as device 1 |
+| 4.2 Receive | The hotspot without `--transmit` | `radio: SX1255, ...`, which also means that its registers read back and that the reset pin works. No `overrun` in an hour |
+| 4.3 A handheld | Steps 3.1 and 3.2 with the hotspot | Your callsign, and not a mirror image: a wrong order of I and Q decodes nothing. Write down the best `gain_db` |
+| 4.4 The watchdog alone | Start it, stop the hotspot, reset the chip: with `gpioset`, set the pin `SX1255_RESET` to 1 and then back to 0, as the chip does nothing while it is 1. Then set register 0x00 to 0x05 with the board's own tool | It reads 0x01 again within a second. In the log is no line, as nothing was on the air |
+| 4.5 **TRANSMITS**, by mistake at most: the check | `--transmit`, and nothing to send. Another receiver at the load, or close to it | The hotspot starts. Write down what is heard on the channel during the check, 0.5 to 0.8 s at the start and every 4 to 5 minutes. The datasheet does not say how much the switched-off amplifier lets through |
+| 4.6 Receive during the check | As 4.5, with a handheld that begins to send just then | Its callsign appears as usual |
+| 4.7 **TRANSMITS**: the first time | `gain_db = -39.0`, one echo of 15 s | `TX: end`, no `samples came too late`, no `something switched the transmitter off` |
+| 4.8 **TRANSMITS**: another receiver | As 4.7, received by SDRangel or a handheld | It decodes. Write down the frequency error with `ppm = 0.0`, the deviation, the level of the other sideband, of the carrier in the middle, at 125 kHz and its multiples, and of the harmonics |
+| 4.9 **TRANSMITS**: the carrier | As 4.7. Look at the first 0.13 s, before the signal begins | Its level below the signal is written down. The datasheet gives 8 dB below a signal at -10 dBFS, before a calibration that the hotspot does not do. That would be about 15 dB below ours, and may cost others some range |
+| 4.10 **TRANSMITS**: power | `gain_db` at -39, -30 and -20, a power meter in place of the load | Written down. -20 should be about -15 dBm, and no more than -10 |
+| 4.11 **TRANSMITS**: something hangs or is killed | During a transmission: `kill -9` the hotspot; `kill -STOP` the hotspot; `kill -STOP` its `aplay` | Off within a second, 3 times of 3, and the log of the watchdog says `no samples` |
+| 4.12 **TRANSMITS**: the watchdog is stopped | With the hotspot running and nothing sent or heard: `systemctl stop sx1255-watchdog`, and wait for the refusal. Then `systemctl start sx1255-watchdog`, and wait again. Then `kill -STOP` the watchdog, and wait 10 s | The log says that transmitting is refused, before anything is sent. That can take until the next check, about 5 minutes; a transmission before it would run without a watchdog. After the start, up to 5 minutes later: `the transmit watchdog works again`. After `kill -STOP`, `systemctl status` shows that systemd has started it again |
+| 4.13 **TRANSMITS**: the system goes down | During a transmission: `systemctl reboot`; then `reboot -f` | The first ends in silence. For the second, write down how long the carrier stays |
+
 ## SDRangel
 
 [SDRangel](https://github.com/f4exb/sdrangel) has an M17 transmitter and receiver that

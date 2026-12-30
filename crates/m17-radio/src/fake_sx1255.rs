@@ -77,6 +77,10 @@ pub struct Chip {
     /// Only this access fails.
     pub fails_at: Option<u32>,
     pub tx_never_locks: bool,
+    /// What the unused bits of 0x00 read.
+    pub unused: u8,
+    /// The reset pin leads nowhere.
+    pub pin_dead: bool,
 }
 
 impl Chip {
@@ -129,13 +133,13 @@ impl Chip {
             self.aired.push((word, gain));
         }
         let hz = f64::from(word) * 32e6 / 1_048_576.0;
-        // 200 ppm, and half a step.
-        let near = |khz: &u32| (hz - f64::from(*khz) * 1e3).abs() < 88_300.0;
+        // 3 ppm, and half a step.
+        let near = |khz: &u32| (hz - f64::from(*khz) * 1e3).abs() < 1_339.0;
         let loss = 3 * (3 - i32::from(gain >> 4)) + 2 * (15 - i32::from(gain & 0xF));
         for (wrong, what) in [
             (!CHANNELS_KHZ.iter().any(near), "off the channels"),
             (gain > 0x3F || loss < 20, "too much power"),
-            (gain > 0 && !self.tx_locked(), "power before it has locked"),
+            (!self.tx_locked(), "the amplifier before the lock"),
             (self.registers[0x0A] & 0x1F != 0, "a wide filter"),
             (self.registers[0x0B] != 5, "few taps"),
             (self.registers[0x10] & 0x0D != 0, "loopback"),
@@ -157,6 +161,7 @@ impl Chip {
         let receives = self.registers[0] & 3 == 3;
         let value = self.registers[usize::from(address)];
         match address {
+            0x00 => value | self.unused,
             0x07 => self.version.unwrap_or(value),
             0x11 => {
                 // 0.5 ms for the oscillator and 0.15 ms for the synthesizer.
@@ -289,6 +294,9 @@ impl Bus for Wires {
         let mut chip = self.chip();
         if !self.owner && chip.pin_taken {
             return Err(io::Error::other("the pin is busy"));
+        }
+        if chip.pin_dead {
+            return Ok(());
         }
         if high {
             chip.power_up();

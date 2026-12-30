@@ -185,6 +185,8 @@ pub fn run(
     let mut pending = Vec::new();
     // The transmitter refuses to start, and when to let it check again.
     let (mut refused, mut check_at) = (false, Instant::now());
+    // When a transmitter that does not refuse was last asked to see whether it still can.
+    let mut asked_at = Instant::now();
     // The radio was away. Perhaps it has started again, or is another one.
     let mut returned = false;
     // For how long the radio has been silent, while it works, and for how long the
@@ -503,6 +505,14 @@ pub fn run(
                 returned = false;
                 check_at = now + RECHECK;
             }
+            // Only while the radio is there, and nobody is heard or about to be sent.
+            let waits = playout.next_due().is_some() || air.busy(now);
+            if now.saturating_duration_since(asked_at) >= transmitter.pause
+                && !(keyed || refused || waits || silent.is_none())
+            {
+                transmitter.send(Order::Recheck);
+                asked_at = now;
+            }
             air.set_refused(refused);
             reports.set_refused(refused);
             reports.set_resting(air.resting());
@@ -784,6 +794,61 @@ mod tests {
             stop.fetch_or(line.contains("no echo: transmitting is refused"), Relaxed);
         });
         assert_eq!(*state.lock().unwrap(), (0, 1));
+    }
+
+    /// So that a transmission after a long pause does not find an old proof. Not while
+    /// somebody is heard, nor while the radio is away.
+    #[test]
+    fn a_transmitter_that_rests_is_asked_now_and_then() {
+        struct Resting(Arc<Mutex<u32>>);
+        impl Sink for Resting {
+            fn start(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn write(&mut self, _: &[Complex32]) -> io::Result<()> {
+                Ok(())
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn recheck(&mut self, _wanted: &dyn Fn() -> bool) {
+                *self.0.lock().unwrap() += 1;
+            }
+        }
+        let count: Arc<Mutex<u32>> = Arc::default();
+        let seen = Arc::clone(&count);
+        let source = Source::spawn(move |send, _| {
+            let during = |what: &dyn Fn()| {
+                let before = *seen.lock().unwrap();
+                what();
+                *seen.lock().unwrap() - before
+            };
+            // It is not there yet.
+            assert_eq!(during(&|| sleep(400 * MS)), 0);
+            send.send(Connected("a radio".into())).unwrap();
+            assert!((2..=8).contains(&during(&|| sleep(900 * MS))));
+            // Somebody else's, whose every frame is heard.
+            let lsf = Lsf::new("N0CALL", "@ALL", TYPE_VOICE_STREAM).unwrap();
+            let talk = || {
+                for _ in 0..10 {
+                    send.send(Radio(Event::Lsf(lsf))).unwrap();
+                    sleep(50 * MS);
+                }
+            };
+            // One may have been on its way.
+            assert!(during(&talk) <= 1);
+            let end = Event::End { timed_out: false };
+            send.send(Radio(end)).unwrap();
+            assert!(during(&|| sleep(900 * MS)) >= 1);
+            send.send(Finished).unwrap();
+        });
+        let sink = Resting(Arc::clone(&count));
+        let mut transmitter = Transmitter::with_limit(Box::new(sink), 180_000 * MS);
+        transmitter.pause = 200 * MS;
+        let lines = log_of(source, Some(transmitter), |_, _| ());
+        // The source has come to its end, and not in a panic.
+        let end = lines.last().unwrap();
+        assert!(end.contains("recording: finished"), "{end}");
     }
 
     /// The time counts from the start of a transmission, not of the program.
