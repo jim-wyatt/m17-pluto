@@ -5,6 +5,8 @@
 # usage: release.sh VERSION OUTDIR
 #        release.sh --dry-run OUTDIR    any commit, with or without a changelog
 #
+# VERSION is X.Y.Z, or X.Y.Z-alpha.N, -beta.N or -rc.N for a preview.
+#
 # Two runs give the same files if the commit and the tools are the same.
 set -eu
 usage='usage: release.sh VERSION|--dry-run OUTDIR'
@@ -15,9 +17,9 @@ PATH=$PATH:$HOME/.cargo/bin:$HOME/.local/bin
 
 # One archive each, named after the processor. To leave one out of a release,
 # delete its line. The number is the oldest glibc the programs will run with.
+# Left out, as it has never run on any hardware: aarch64-unknown-linux-gnu.2.31
 targets='
     armv7-unknown-linux-gnueabihf.2.25
-    aarch64-unknown-linux-gnu.2.31
     x86_64-unknown-linux-gnu
 '
 repository=jim-wyatt/m17-pluto
@@ -40,6 +42,42 @@ about() {
     esac
 }
 
+# How README.txt starts, and the text of a preview. Say only what is true, and the most
+# dangerous first.
+experimental() {
+    cat <<'END'
+It is experimental.
+
+END
+    dangers
+}
+
+preview() {
+    cat <<'END'
+This is a preview, for tests with a cable or a dummy load. It has never been tried with
+a real M17 radio.
+
+END
+    dangers
+    cat <<'END'
+- In the USA it is open whether a hotspot may transmit voice unattended (47 CFR
+  97.109(d)). Listen to it while it can transmit, and be able to switch it off. Other
+  countries have other rules.
+END
+}
+
+dangers() {
+    cat <<'END'
+- Never connect a handheld's antenna socket to the Pluto. It destroys the input.
+- Never transmit into an antenna without a 70 cm filter. One Pluto's own receiver heard
+  the third harmonic only about 5 dB below the signal. Nobody has measured it with an
+  instrument.
+- It can transmit only on ten channels of one US region's band plan (SERA, 440.925 to
+  441.175 MHz). If that plan is not yours, do not transmit. You can still receive.
+- It does not transmit unless you switch that on in two places.
+END
+}
+
 fail() {
     echo "release.sh: $*" >&2
     exit 1
@@ -51,6 +89,11 @@ if [ "$version" = --dry-run ]; then
     tree=main
     grep -qF "$section" CHANGELOG.md || section='## [Unreleased]'
 else
+    # Not X.Y.Z-dev, which is what main has between two releases.
+    number='(0|[1-9][0-9]*)'
+    printf '%s\n' "$version" |
+        grep -qxE "$number\.$number\.$number(-(alpha|beta|rc)\.[1-9][0-9]*)?" ||
+        fail "$version is not the version of a release"
     [ "$version" = "$in_cargo" ] || fail "Cargo.toml has version $in_cargo"
     section="## [$version]"
     tree=v$version
@@ -58,10 +101,14 @@ else
 fi
 [ -z "$(git status --porcelain)" ] || fail "commit your changes first"
 
+# A version with a hyphen is a preview.
+case $in_cargo in *-*) start=preview ;; *) start=experimental ;; esac
+
 mkdir "$out"
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
 export SOURCE_DATE_EPOCH
 name=m17-hotspot-$version
+files_on_github=https://github.com/$repository/blob/$tree
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -110,6 +157,13 @@ licences() {
     esac
 }
 
+# put FOLDER PATH...: copies from the commit, so that nothing git ignores comes along.
+put() {
+    to=$1
+    shift
+    git archive HEAD "$@" | tar -C "$to" -xf -
+}
+
 # readme NAME: what is in an archive, and how to start.
 readme() {
     cat <<END
@@ -117,20 +171,43 @@ M17 hotspot $version, $1
 
 $(about "$1")
 
-It is experimental. Read this first:
-https://github.com/$repository/blob/$tree/README.md
+$($start)
+
+Read README.md first. You need not build anything: the programs are here.
+docs/configuration.md lists every setting, and docs/troubleshooting.md helps if
+something does not work.
 
 END
     case $1 in
     armv7)
         cat <<'END'
-Plug the Pluto into your computer and unpack this there. Copy
-hotspot.example.toml to hotspot.toml, and in it set your callsign and
-`uri = "local:"`. This puts the hotspot on the Pluto, to start at every power-up:
+You need a computer with Linux, or WSL2 on Windows, that has ssh and xz. Plug the Pluto
+into it and unpack this there.
 
-    device/install-hotspot.sh hotspot.toml
+1. Copy hotspot.example.toml to hotspot.toml, and in it set your callsign and
+   `uri = "local:"`.
+2. Before the first install, do the first step of device/README.md, so that ssh goes on
+   knowing the Pluto after a restart. The Pluto's usual password is `analog`.
+3. Put the hotspot on the Pluto, to start at every power-up:
 
-More in device/README.md.
+       device/install-hotspot.sh hotspot.toml
+
+To reach a reflector, the Pluto also needs a program on that computer, m17-tunnel,
+because it has no network but the USB cable. In hotspot.toml, `[reflector]`, `host` and
+`module` are commented out: remove the `#` before each, set `host = "127.0.0.1"` and the
+module, and do step 3 again.
+
+END
+        cat <<END
+m17-tunnel is not in this archive but in $name-x86_64.tar.xz,
+for a PC with Ubuntu 26.04. Unpack that, and in its folder run this, with the real
+END
+        cat <<'END'
+host name of the reflector in place of REFLECTOR:
+
+    ./m17-tunnel REFLECTOR -- ssh root@192.168.2.1 /tmp/hotspot.run/m17-tunnel --board
+
+The hotspot has the reflector only while this runs.
 END
         ;;
     aarch64)
@@ -144,7 +221,7 @@ set `uri = "sx1255:"`: nobody has tried that yet. For a radio like the Pluto's s
     ./hotspot hotspot.toml
 
 It only receives, unless you allow more. To transmit with an SX1255 it needs
-sx1255-watchdog, which is here, too. docs/configuration.md in the repository says how.
+sx1255-watchdog, which is here, too. docs/configuration.md says how.
 END
         ;;
     x86_64)
@@ -157,13 +234,12 @@ Copy hotspot.example.toml to hotspot.toml, and set your callsign in it. Then:
     ./hotspot hotspot.toml --check     # uses no radio
     ./hotspot hotspot.toml
 
-To run the hotspot on the Pluto itself, take the armv7 archive instead.
+To run the hotspot on the Pluto itself, take the armv7 archive. It then reaches a
+reflector through m17-tunnel, which is here: README.txt in the armv7 archive says how.
 END
         ;;
     esac
     cat <<END
-
-It does not transmit unless you switch that on in two places.
 
 The programs are under the GNU GPL, version 3 or later: see LICENSE. Their source
 is in $name-source.tar.xz, published beside this archive. It
@@ -202,27 +278,30 @@ for target in $targets; do
 "
     mkdir "$folder"
     readme "$arch" >"$folder/README.txt"
-    cp hotspot.example.toml CHANGELOG.md LICENSE THIRD-PARTY.md "$folder"
+    put "$folder" hotspot.example.toml CHANGELOG.md LICENSE README.md THIRD-PARTY.md docs
     licences "$triple" "$folder/licences"
     cp crates/m17-sys/libm17/LICENSE "$folder/licences/libm17.txt"
     if [ "$arch" = x86_64 ]; then
         # It uses the libiio that is installed.
         cargo build --release --locked -p hotspot -p m17-net --target "$triple"
-        cp --parents device/tx-watchdog.sh device/install-watchdog.sh device/README.md "$folder"
+        put "$folder" device/tx-watchdog.sh device/install-watchdog.sh device/README.md
     else
         ci/check.sh cross "$target"
         cp crates/iio/libiio/COPYING.txt "$folder/licences/libiio.txt"
         cp crates/iio/libiio/COPYING_MIT.txt "$folder/licences/libiio-mit.txt"
     fi
-    [ "$arch" != armv7 ] || cp -R --parents device/*.sh device/r1 device/README.md "$folder"
+    [ "$arch" != armv7 ] || put "$folder" ':(glob)device/*.sh' device/r1 device/README.md
     built=${CARGO_TARGET_DIR:-target}/$triple/release
-    cp "$built/hotspot" "$built/m17-tunnel" "$folder"
+    cp "$built/hotspot" "$folder"
+    # On a Pluto the hotspot is m17-tunnel, too. It would only be mistaken for the PC's.
+    [ "$arch" = armv7 ] || cp "$built/m17-tunnel" "$folder"
     if [ "$arch" = aarch64 ]; then
         cp "$built/sx1255-watchdog" "$folder"
-        cp --parents device/sx1255-watchdog.service "$folder"
+        put "$folder" device/sx1255-watchdog.service
     fi
     # The build must not carry the folder names of who made it.
     ! grep -d skip -qF "$HOME" "$folder"/* || fail "the $arch programs contain $HOME"
+    ci/links.py "$folder" "$files_on_github"
     pack "$name-$arch"
 done
 
@@ -230,7 +309,9 @@ done
 ci/sbom.py "$work/$source" $triples >"$out/$name.cdx.json"
 
 # The text of the release: this version's part of the changelog, and the files.
+mkdir "$work/notes"
 {
+    [ "$start" != preview ] || preview
     awk -v start="$section" 'index($0, start) == 1 { on = 1; next } /^## / { on = 0 } on' \
         CHANGELOG.md
     cat <<END
@@ -254,8 +335,33 @@ gh attestation verify FILE --repo $repository --source-ref refs/tags/v$version
 What this shows, and how to do it without a GitHub login:
 https://github.com/$repository/blob/$tree/SECURITY.md#check-a-download
 END
-} >"$out/notes.md"
+} >"$work/notes/notes.md"
+ci/links.py "$work/notes" "$files_on_github"
+cp "$work/notes/notes.md" "$out"
 
 cd "$out"
 sha256sum "$name"* >SHA256SUMS
 cat SHA256SUMS
+
+# Look at the result, as only a complete run has one. The text lists the files that
+# there are, and the signatures.
+ls "$name"* SHA256SUMS >"$work/there"
+echo "$name.intoto.jsonl" >>"$work/there"
+sort "$work/there" >"$work/expected"
+sed -n "s/^| \`\([^ ]*\)\` |.*/\1/p" notes.md | sort | diff "$work/expected" - ||
+    fail "notes.md does not list the files that there are"
+
+# Only a preview says that it is one, and nobody gets a program without the warnings.
+case $in_cargo in *-*) previews=1 ;; *) previews=0 ;; esac
+starts_right() {
+    [ "$(grep -c '^This is a preview, for tests' "$1")" = $previews ] || fail "wrong start: $1"
+}
+starts_right notes.md
+for target in $targets; do
+    arch=${target%%-*}
+    tar -xJOf "$name-$arch.tar.xz" "$name-$arch/README.txt" >"$work/$arch.txt"
+    starts_right "$work/$arch.txt"
+    for warning in "handheld's antenna socket" 'without a 70 cm filter' 'ten channels'; do
+        grep -qF "$warning" "$work/$arch.txt" || fail "README.txt for $arch lacks: $warning"
+    done
+done

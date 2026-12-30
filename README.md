@@ -233,7 +233,7 @@ Transmitting needs all of these:
 `target/release/hotspot hotspot.toml --check` refuses an enabled transmitter on
 another frequency. It cannot check the watchdog; the hotspot does that when it
 starts and after every transmission. If the watchdog fails, the hotspot
-[refuses to transmit](docs/troubleshooting.md#tx-transmitting-is-refused-until-the-watchdog-on-the-pluto-passes-a-check-)
+[refuses to transmit](docs/troubleshooting.md#tx-transmitting-is-refused-until-the-transmit-watchdog-passes-a-check-)
 until it works again.
 
 Limits in the software: no transmission longer than 180 s, then a pause of 10 s, at
