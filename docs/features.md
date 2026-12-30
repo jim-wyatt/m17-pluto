@@ -20,12 +20,12 @@ with a real radio.
 |---|---|---|
 | 4FSK at 4800 symbols/s, RRC filter, deviation | Sent and received | Done. Measured on hardware: 9 |
 | Preamble, LSF and stream sync bursts, end-of-transmission marker | Sent and received | Done |
-| Packet sync burst | Received, after an LSF that announces a packet | Done. Sending: 16 |
+| Packet sync burst | Received, after an LSF that announces a packet, and sent | Done. With a radio: 16 |
 | BERT preamble and sync burst | Received and sent by bench tools. The hotspot ignores such a transmission | Done |
 | Randomizer, interleaver, puncturing, convolutional code, Golay, CRC | libm17's, sent and received | Done. Agrees with [independent vectors](conformance.md) |
 | Fixed polarity | A signal of inverted polarity is rejected | Done |
 | Tolerances (carrier 1 kHz, symbol rate 100 ppm, deviation 5 %) | The receiver is tested with carrier and clock errors in simulation. Our transmitter is not measured | 9 |
-| Carrier sense before transmitting (CSMA) | Reflector traffic waits up to 2 s for a quiet channel. Not the specification's random method | 16, for packets |
+| Carrier sense before transmitting (CSMA) | Voice from the reflector waits up to 2 s for a quiet channel. Packets wait up to 30 s and then use the specification's random method. Only M17 signals count as a busy channel | Done in software |
 
 ## Link setup
 
@@ -80,10 +80,10 @@ with a real radio.
 |---|---|---|
 | Receiving a packet from the radio | Decoded and checked with its CRC. The log says who sent it, its size and its type. Agrees with [independent vectors](conformance.md) | Done. With a radio: 16 |
 | Passing it to the reflector | If its callsign is in `relay_from`, unchanged. `ECHO` does not answer packets | Done. With a radio: 16 |
-| A packet from the reflector | Checked, because reflectors pass on damaged ones. Shown in the log and on the status page | 16: on the air |
-| Transmitting a packet | None | 16 |
-| Packet types: raw, AX.25, APRS, 6LoWPAN, IPv4, SMS, Winlink, and any other number | To the reflector, unchanged whatever the type. The status page names these and shows the text of a text message | 16: decide which go on the air |
-| Metadata in a packet's link setup | To the reflector, unchanged | 16 |
+| A packet from the reflector | Checked, because reflectors pass on damaged ones. Shown in the log and on the status page, with what became of it | Done |
+| Transmitting a packet | Those from the reflector, if [switched on](configuration.md#packets-from-the-reflector): at most 6 a minute, on a clear channel, after voice. In software, OpenRTX's receiver gets every byte | Done in software. With a radio: 16 |
+| Packet types: raw, AX.25, APRS, 6LoWPAN, IPv4, SMS, Winlink, and any other number | To the reflector, unchanged whatever the type. The status page names these and shows the text of a text message. On the air go text messages and APRS, others only if you list them | Done |
+| Metadata in a packet's link setup | To the reflector, unchanged. On the air it is replaced by the sender's callsign and the reflector's name | Done |
 | Encrypted packets (not allowed by the specification) | Dropped, from the radio and from the reflector | Done |
 
 ## BERT mode

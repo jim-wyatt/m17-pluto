@@ -8,6 +8,7 @@ use m17_radio::{
     pluto::{self, Gain, TX_MAX_GAIN_DB},
     sx1255,
 };
+use m17_sys::packet;
 use serde::{Deserialize, Deserializer, de};
 use std::{
     fmt,
@@ -114,6 +115,10 @@ pub struct Transmit {
     /// From -89.75, or -39 on an SX1255, to `TX_MAX_GAIN_DB`. 0 would be about 9 dBm on a
     /// Pluto.
     pub gain_db: f64,
+    /// Transmit packets from the reflector, too.
+    pub packets: bool,
+    /// Which ones, by the type M17 gives them.
+    pub packet_types: Vec<u32>,
 }
 
 impl Default for Transmit {
@@ -122,6 +127,8 @@ impl Default for Transmit {
             enabled: false,
             can: 0,
             gain_db: -30.0,
+            packets: false,
+            packet_types: vec![packet::TEXT, packet::APRS],
         }
     }
 }
@@ -150,12 +157,12 @@ pub struct Reflector {
     pub legacy_destination: bool,
     /// How long to hold frames from the reflector, to even out the network.
     #[serde(default = "default_buffer")]
-    pub buffer_ms: u64,
+    pub buffer_ms: u32,
 }
 
 impl Reflector {
     pub fn buffer(&self) -> Duration {
-        Duration::from_millis(self.buffer_ms)
+        Duration::from_millis(self.buffer_ms.into())
     }
 
     /// Where streams go, if not where they were sent to: the module's letter is in the
@@ -222,7 +229,7 @@ fn default_suffix() -> String {
     "H".into()
 }
 
-fn default_buffer() -> u64 {
+fn default_buffer() -> u32 {
     200
 }
 
@@ -247,11 +254,12 @@ fn explain(mut error: toml::de::Error) -> String {
     let want = match message.rsplit("expected ").next() {
         _ if setting == "web.listen" => "an IP address and port, such as 127.0.0.1:8017",
         Some("f64") => "a number, without quotes",
-        Some("u8" | "u16" | "u64") if wrong_type => "a whole number, without quotes",
+        Some("u8" | "u16" | "u32") if wrong_type => "a whole number, without quotes",
         Some("a boolean") => "true or false, without quotes",
         Some("a string") => "text in quotes",
         Some("a character") => "one letter in quotes",
         Some("a sequence") if setting == "web.hosts" => "a list, such as [\"pluto.example\"]",
+        Some("a sequence") if setting == "transmit.packet_types" => "a list, such as [5, 2]",
         Some("a sequence") => "a list, such as [\"W1AW\"]",
         _ => {
             return match missing(&message) {
@@ -383,6 +391,13 @@ impl Config {
         }
         if self.transmit.can > 15 {
             return Err("transmit.can must be 0 to 15".into());
+        }
+        let types = &self.transmit.packet_types;
+        if types.iter().any(|t| packet::type_bytes(*t).is_none()) {
+            return Err("transmit.packet_types must be numbers from 0 to 2097151".into());
+        }
+        if self.transmit.packets && types.is_empty() {
+            return Err("transmit.packets needs a type in transmit.packet_types".into());
         }
         let lowest = if sx1255 {
             sx1255::TX_MIN_GAIN_DB

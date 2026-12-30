@@ -23,6 +23,7 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
+        mpsc,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -166,13 +167,38 @@ fn hotspot_with(
     relay_from: &str,
     antenna: &Antenna,
 ) -> (Steps, Vec<String>, Vec<Report>) {
+    hotspot_set([settings, ""], source, port, relay_from, antenna)
+}
+
+/// With more settings of the reflector, and of the transmitter.
+fn hotspot_set(
+    [settings, transmit]: [&str; 2],
+    source: Source,
+    port: u16,
+    relay_from: &str,
+    antenna: &Antenna,
+) -> (Steps, Vec<String>, Vec<Report>) {
+    let sink = Box::new(antenna.clone());
+    hotspot_through(sink, |_| (), [settings, transmit], source, port, relay_from)
+}
+
+/// With any transmitter. `watch` gets each line of the log, and holds the hotspot up for
+/// as long as it takes.
+fn hotspot_through(
+    sink: Box<dyn Sink>,
+    mut watch: impl FnMut(&str),
+    [settings, transmit]: [&str; 2],
+    source: Source,
+    port: u16,
+    relay_from: &str,
+) -> (Steps, Vec<String>, Vec<Report>) {
     let config = Config::parse(&format!(
         "callsign = \"W1AW\"\n[reflector]\nhost = \"127.0.0.1\"\nport = {port}\n\
-         module = \"A\"\nrelay_from = [{relay_from}]\n{settings}\n[transmit]\nenabled = true\n"
+         module = \"A\"\nrelay_from = [{relay_from}]\n{settings}\n[transmit]\nenabled = true\n{transmit}\n"
     ))
     .unwrap();
     let permit = Permit::new(&config, true).unwrap();
-    let transmitter = Transmitter::new(&permit, Box::new(antenna.clone()));
+    let transmitter = Transmitter::new(&permit, sink);
     let (mut output, mut log) = (Steps::default(), Vec::new());
     let (reporter, reports) = Reporter::channel();
     let stop = AtomicBool::new(false);
@@ -181,7 +207,10 @@ fn hotspot_with(
         source,
         Some(transmitter),
         &mut output,
-        &mut |t| log.push(t),
+        &mut |t| {
+            watch(&t);
+            log.push(t);
+        },
         &reporter,
         &stop,
     )
@@ -331,7 +360,7 @@ fn radio_to_reflector_and_back() {
 }
 
 #[test]
-fn packets_go_to_the_reflector_and_not_yet_back() {
+fn packets_go_to_the_reflector_and_not_back_unless_switched_on() {
     let server = Server::start();
     let mut other = other_client(server.port);
     let port = server.port;
@@ -367,7 +396,8 @@ fn packets_go_to_the_reflector_and_not_yet_back() {
     let packet = format!("RF: packet, {size} bytes, a text message, sent to the reflector");
     assert!(start < position(&packet), "{log:#?}");
     // The reflector cannot fill the log.
-    let line = "NET: packet N0CALL -> W1AW, 4 bytes, a text message";
+    let line = "NET: packet N0CALL -> W1AW, 4 bytes, a text message, \
+                not transmitted: transmit.packets is off";
     let lines = log.iter().filter(|l| l.starts_with(line)).count();
     assert_eq!(lines, 20, "{log:#?}");
     position(&format!("{line}; no more of these for a minute"));
@@ -379,8 +409,145 @@ fn packets_go_to_the_reflector_and_not_yet_back() {
     assert!(reports.contains(&shown), "{reports:?}");
     let replies = |r: &&Report| matches!(r, Report::NetPacket { packet, .. } if packet.text.as_deref() == Some("Hi"));
     assert_eq!(reports.iter().filter(replies).count(), 20);
-    // Nothing goes on the air yet.
+    // The transmitter is on, but not for these.
     assert!(output.0.is_empty() && antenna.0.lock().unwrap().is_empty());
+}
+
+/// It arrives while a stream waits in the buffer, and that goes first.
+#[test]
+fn a_packet_from_the_reflector_goes_on_the_air_after_the_voice() {
+    let server = Server::start();
+    let mut other = other_client(server.port);
+    let port = server.port;
+    let antenna = Antenna::default();
+    let program = thread::spawn({
+        let antenna = antenna.clone();
+        move || {
+            let source = from_another_program(PACKET);
+            let settings = ["name = \"M17-TST A\"\nbuffer_ms = 1500", "packets = true"];
+            hotspot_set(settings, source, port, "\"N0CALL\"", &antenna)
+        }
+    });
+    let Some(Event::Packet(_)) = other.next(Duration::from_secs(5)) else {
+        panic!("no packet");
+    };
+    // The end of what the radio sent, and the time after it.
+    thread::sleep(Duration::from_millis(500));
+    let voice = Lsf::new("N0CALL", "@ALL", VOICE).unwrap();
+    other.send_frame(77, &voice, 0, &[0; 16]).unwrap();
+    let lsf = Lsf::new("K1ABC", "W1AW", 0).unwrap();
+    let text = m17_sys::packet::text_message("See you at 9. This takes more than one frame.");
+    let message = PacketDatagram::new(lsf, text.unwrap()).unwrap();
+    let raw = PacketDatagram::new(lsf, b"\x00Hi".to_vec()).unwrap();
+    other.send_packet(&message).unwrap();
+    other.send_packet(&raw).unwrap();
+    for n in 1..10 {
+        thread::sleep(Duration::from_millis(40));
+        let last = if n == 9 { LAST_FRAME } else { 0 };
+        let payload = [n as u8; 16];
+        other.send_frame(77, &voice, n | last, &payload).unwrap();
+    }
+    let (_, log, reports) = program.join().unwrap();
+    // It is told who is on the air, and what became of the packet.
+    let tx = [(true, "N0CALL"), (false, ""), (true, "K1ABC"), (false, "")];
+    assert_eq!(on_air(&reports), tx, "{log:#?}");
+    let position = |line: &str| {
+        let found = log.iter().position(|l| l == line);
+        found.unwrap_or_else(|| panic!("no {line:?} in {log:#?}"))
+    };
+    let kind = "a text message, waiting to be transmitted";
+    let came = position(&format!("NET: packet K1ABC -> W1AW, 47 bytes, {kind}"));
+    let went = position("TX: K1ABC, packet from the reflector");
+    assert!(came < went);
+    position(
+        "NET: packet K1ABC -> W1AW, 3 bytes, raw data, not transmitted: its type is not in \
+         transmit.packet_types",
+    );
+    let fate = Report::NetPacketFate {
+        number: 1,
+        fate: "transmitted",
+    };
+    assert!(reports.contains(&fate), "{reports:?}");
+
+    let sent = antenna.0.lock().unwrap();
+    assert_eq!(payloads(&decode(&sent[0])).len(), 10);
+    let events = decode(&sent[1]);
+    let Some(rx::Event::Lsf(heard)) = events.first() else {
+        panic!("{events:?}")
+    };
+    assert_eq!((heard.src(), heard.dst()), ("W1AW".into(), "W1AW".into()));
+    assert!(events.contains(&rx::Event::Packet(message.packet().to_vec())));
+    assert_eq!(events.last(), Some(&rx::Event::End { timed_out: false }));
+}
+
+/// It fails in the middle or gets no frames, and then needs a second to stop, like a
+/// Pluto. Meanwhile the hotspot orders the rest of the packet, which goes nowhere.
+#[test]
+fn a_packet_that_was_cut_off_is_not_called_transmitted() {
+    struct Breaks {
+        started: mpsc::Sender<()>,
+        /// Writes until it fails.
+        left: usize,
+    }
+    impl Sink for Breaks {
+        fn start(&mut self) -> std::io::Result<()> {
+            let _ = self.started.send(());
+            Ok(())
+        }
+        fn write(&mut self, _: &[Complex32]) -> std::io::Result<()> {
+            self.left = self.left.checked_sub(1).ok_or(std::io::ErrorKind::Other)?;
+            Ok(())
+        }
+        fn stop(&mut self) -> std::io::Result<()> {
+            thread::sleep(Duration::from_millis(1100));
+            Ok(())
+        }
+    }
+    // Preamble, link setup and nine frames are to be sent.
+    for (left, why) in [
+        (5, "TX: stopped: other error"),
+        (100, "TX: stopped: the next frame did not come"),
+    ] {
+        let server = Server::start();
+        let mut other = other_client(server.port);
+        let port = server.port;
+        let (started, starts) = mpsc::channel();
+        let program = thread::spawn(move || {
+            let sink = Box::new(Breaks { started, left });
+            // A computer that is too slow, but only once the packet is on the air.
+            let watch = |line: &str| {
+                if line.contains("raw data") {
+                    thread::sleep(Duration::from_millis(400));
+                }
+            };
+            let source = from_another_program(PACKET);
+            let settings = ["", "packets = true"];
+            hotspot_through(sink, watch, settings, source, port, "\"N0CALL\"")
+        });
+        let Some(Event::Packet(_)) = other.next(Duration::from_secs(5)) else {
+            panic!("no packet");
+        };
+        let lsf = Lsf::new("K1ABC", "W1AW", 0).unwrap();
+        let long = PacketDatagram::new(lsf, vec![5; 200]).unwrap();
+        other.send_packet(&long).unwrap();
+        starts.recv_timeout(Duration::from_secs(5)).unwrap();
+        if left == 100 {
+            let raw = PacketDatagram::new(lsf, b"\x00Hi".to_vec()).unwrap();
+            other.send_packet(&raw).unwrap();
+        }
+        let (_, log, reports) = program.join().unwrap();
+        let fate = "perhaps not transmitted: the transmitter stopped";
+        let line = format!("TX: the packet from K1ABC is {fate}");
+        assert!(log.contains(&line), "{log:#?}");
+        assert!(log.iter().any(|l| l == why), "{log:#?}");
+        // All of it was ordered before the transmitter was off.
+        assert!(log.iter().any(|l| l.starts_with("TX: end, ")), "{log:#?}");
+        let fates = reports.iter().filter_map(|r| match r {
+            Report::NetPacketFate { fate, .. } => Some(*fate),
+            _ => None,
+        });
+        assert_eq!(fates.collect::<Vec<_>>(), [fate]);
+    }
 }
 
 fn packet_from_w1aw(to: &str, packet: &[u8]) -> Vec<Complex32> {

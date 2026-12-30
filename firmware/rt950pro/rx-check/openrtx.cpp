@@ -27,6 +27,8 @@
 #include "protocols/M17/FrameDecoder.hpp"
 #include "protocols/M17/FrameEncoder.hpp"
 #include "protocols/M17/Interleaver.hpp"
+#include "protocols/M17/PacketDeframer.hpp"
+#include "protocols/M17/PacketFramer.hpp"
 #include "protocols/M17/Utils.hpp"
 using namespace M17;
 using Iq = std::vector<std::complex<double>>;
@@ -159,12 +161,16 @@ static void receive() {
     demodulator.startBasebandSampling();
     bool locked = false, known = false;
     int count = -1; // stream frames since the LSF, if that was received
+    static uint8_t contents[M17_MAX_PACKET_DATA];
+    PacketDeframer deframer;
+    deframer.init(contents, sizeof contents);
     while (played + blockSize <= baseband.size()) {
         const bool ready = demodulator.update(false);
         const double at = double(played) / OUT_RATE;
         const bool lock = demodulator.isLocked();
         if (lock && !locked) {
             decoder.reset();
+            deframer.reset();
             locked = true;
             known = false;
             count = -1;
@@ -204,6 +210,21 @@ static void receive() {
                     printf("\n");
                 }
                 if (count >= 0) count++;
+            } else if (type == FrameType::PACKET) {
+                const PacketFrame &frame = decoder.getPacketFrame();
+                FrameEncoder().encodePacketFrame(frame, again);
+                printf("%.2f packet frame %s %d ", at, frame.isEof() ? "last" : "number", frame.getCounter());
+                hex(frame.data(), PacketFrame::DATA_SIZE);
+                printf(", %d bits differ\n", differ(soft, again));
+                // Only the whole packet has a checksum.
+                const DeframerResult result = deframer.pushFrame(frame);
+                if (result == DeframerResult::COMPLETE) {
+                    printf("%.2f packet ", at);
+                    hex(deframer.data(), deframer.length());
+                    printf("\n");
+                } else if (result != DeframerResult::IN_PROGRESS) {
+                    printf("%.2f packet damaged\n", at);
+                }
             } else if (type == FrameType::EOT) {
                 FrameEncoder().encodeEotFrame(again);
                 printf("%.2f EOT, %d bits differ\n", at, differ(soft, again));
@@ -235,27 +256,39 @@ static void encode(FILE *out) {
         for (uint8_t byte : frame)
             for (int8_t s : byteToSymbols(byte)) symbol(s);
     };
-    // Lines of: LSF and its first 28 bytes, frame number and payload, or EOT.
-    char what[8], data[64];
+    // Lines of: LSF and its first 28 bytes, frame number and payload, packet and its
+    // type and contents, or EOT.
+    char what[8], data[2 * M17_MAX_PACKET_DATA + 1];
     unsigned number;
     int count = 0;
     LinkSetupFrame lsf;
     frame_t frame;
     auto bytes = [&](uint8_t *to, int n) { for (int i = 0; i < n; i++) sscanf(data + 2 * i, "%2hhx", to + i); };
     while (scanf("%7s", what) == 1) {
-        if (!strcmp(what, "LSF") && scanf("%63s", data) == 1) {
+        if (!strcmp(what, "LSF") && scanf("%1650s", data) == 1) {
             frame.fill(0x77); // 40 ms of +3 -3. The firmware sends four of these.
             send(frame);
             bytes(const_cast<uint8_t *>(lsf.getData()), 28);
             FrameEncoder().encodeLsf(lsf, frame);
             send(frame);
             count = 0;
-        } else if (!strcmp(what, "frame") && scanf("%x %63s", &number, data) == 2) {
+        } else if (!strcmp(what, "frame") && scanf("%x %1650s", &number, data) == 2) {
             StreamFrame stream;
             stream.setFrameNumber(number);
             if (number & 0x8000) stream.lastFrame();
             bytes(stream.data(), 16);
             send(streamFrame(lsf, stream, count++));
+        } else if (!strcmp(what, "packet") && scanf("%1650s", data) == 1) {
+            uint8_t contents[M17_MAX_PACKET_DATA];
+            bytes(contents, strlen(data) / 2);
+            PacketFramer framer;
+            PacketFrame packet;
+            bool last = !framer.init(contents, strlen(data) / 2);
+            while (!last) {
+                last = framer.nextFrame(packet);
+                FrameEncoder().encodePacketFrame(packet, frame);
+                send(frame);
+            }
         } else {
             FrameEncoder().encodeEotFrame(frame);
             send(frame);

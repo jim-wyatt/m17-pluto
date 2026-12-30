@@ -140,6 +140,10 @@ pub struct Transmitter {
 struct Flags {
     on_air: AtomicBool,
     starved: AtomicBool,
+    /// All of the last transmission went out.
+    complete: AtomicBool,
+    /// An order of it was lost.
+    lost: AtomicBool,
     refused: AtomicBool,
     /// The program ends.
     ending: AtomicBool,
@@ -184,12 +188,17 @@ impl Transmitter {
         if key {
             // Not left over from the one before, even if this one gets nowhere.
             self.flags.starved.store(false, SeqCst);
+            self.flags.complete.store(false, SeqCst);
+            self.flags.lost.store(false, SeqCst);
             self.flags.on_air.store(true, SeqCst);
         }
         let sent = self
             .orders
             .as_ref()
             .is_some_and(|o| o.try_send(order).is_ok());
+        if !sent {
+            self.flags.lost.store(true, SeqCst);
+        }
         if key && !sent {
             self.flags.on_air.store(false, SeqCst);
         }
@@ -210,6 +219,12 @@ impl Transmitter {
     /// come, and not for a fault.
     pub fn starved(&self) -> bool {
         self.flags.starved.load(SeqCst)
+    }
+
+    /// Whether all of the last transmission went out, up to its `Unkey`. Not if there is
+    /// any doubt: a lost order, or a sink that reports something when it stops.
+    pub fn complete(&self) -> bool {
+        self.flags.complete.load(SeqCst) && !self.flags.lost.load(SeqCst)
     }
 
     /// Whether nothing can be transmitted until a `Check` has passed. It is known
@@ -260,6 +275,8 @@ struct Keyed<'a> {
     flags: &'a Flags,
     notes: &'a Sender<String>,
     refusal: &'a mut Option<String>,
+    /// It ended with `Unkey`.
+    complete: bool,
 }
 
 impl Drop for Keyed<'_> {
@@ -270,6 +287,8 @@ impl Drop for Keyed<'_> {
         if self.sink.refusal().is_some() && !ending {
             self.sink.check();
         }
+        let complete = self.complete && failed.is_none();
+        self.flags.complete.store(complete, SeqCst);
         // If the check failed for the same reason, `tell` says so.
         if let Some(why) = failed.filter(|why| Some(why) != self.sink.refusal().as_ref()) {
             let _ = self.notes.send(format!("TX: {why}"));
@@ -306,13 +325,16 @@ fn work(
     while let Ok(order) = orders.recv() {
         match order {
             Order::Key => {
-                let keyed = Keyed {
+                let mut keyed = Keyed {
                     sink: &mut *sink,
                     flags,
                     notes,
                     refusal: &mut refusal,
+                    complete: false,
                 };
-                if let Err(e) = transmission(orders, &mut *keyed.sink, limit, &flags.starved) {
+                let result = transmission(orders, &mut *keyed.sink, limit, &flags.starved);
+                keyed.complete = result.is_ok();
+                if let Err(e) = result {
                     let _ = notes.send(format!("TX: stopped: {e}"));
                 }
             }
@@ -530,6 +552,7 @@ mod tests {
         wait(&t);
         let (iq, starts, stops) = memory.0.lock().unwrap().clone();
         assert_eq!((starts, stops, t.note()), (1, 1, None));
+        assert!(t.complete());
         assert_eq!(iq.len(), (192 + 12) * 80);
         assert_smooth(&iq);
         assert!((iq[iq.len() / 2].norm() - 1.0).abs() < 1e-3);
@@ -547,7 +570,7 @@ mod tests {
         }
         wait(&t);
         assert!(t.note().unwrap().contains("limit"));
-        assert!(!t.starved());
+        assert!(!t.starved() && !t.complete());
         // Ten frames are as long as the limit, which leaves no room to fall.
         assert_eq!(memory.0.lock().unwrap().0.len(), 9 * 192 * 80 + RAMP);
 
@@ -555,7 +578,7 @@ mod tests {
         t.send(Order::Symbols(m17_sys::preamble()));
         wait(&t);
         assert!(t.note().unwrap().contains("did not come"));
-        assert!(t.starved());
+        assert!(t.starved() && !t.complete());
 
         t.send(Order::Key);
         t.send(Order::Symbols(m17_sys::preamble()));
@@ -610,8 +633,66 @@ mod tests {
         t.send(Order::Symbols(m17_sys::preamble()));
         wait(&t);
         assert!(t.note().unwrap().contains("gone"));
+        assert!(!t.complete());
         let (iq, _, stops) = memory.0.lock().unwrap().clone();
         assert_eq!((iq.len(), stops), (192 * 80, 1));
+    }
+
+    /// The thread cannot know that one is missing.
+    #[test]
+    fn a_transmission_with_a_lost_order_is_not_complete() {
+        struct Behind(Memory);
+        impl Sink for Behind {
+            fn start(&mut self) -> io::Result<()> {
+                self.0.start()
+            }
+            fn write(&mut self, iq: &[Complex32]) -> io::Result<()> {
+                thread::sleep(Duration::from_millis(20));
+                self.0.write(iq)
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                self.0.stop()
+            }
+        }
+        let t = Transmitter::with_limit(Box::new(Behind(Memory::default())), LIMIT);
+        // More at once than can wait, and then few enough.
+        for (count, complete) in [(40, false), (5, true)] {
+            t.send(Order::Key);
+            for _ in 0..count {
+                t.send(Order::Symbols(m17_sys::preamble()));
+            }
+            thread::sleep(Duration::from_millis(100));
+            t.send(Order::Unkey);
+            wait(&t);
+            assert_eq!((t.note(), t.complete()), (None, complete));
+        }
+    }
+
+    #[test]
+    fn a_transmission_that_crashes_at_the_end_is_not_complete() {
+        /// How often it stopped.
+        struct Crashing(u32);
+        impl Sink for Crashing {
+            fn start(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn write(&mut self, _: &[Complex32]) -> io::Result<()> {
+                Ok(())
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                self.0 += 1;
+                assert!(self.0 < 2, "on purpose");
+                Ok(())
+            }
+        }
+        let t = Transmitter::with_limit(Box::new(Crashing(0)), LIMIT);
+        for complete in [true, false] {
+            t.send(Order::Key);
+            t.send(Order::Symbols(m17_sys::preamble()));
+            t.send(Order::Unkey);
+            wait(&t);
+            assert_eq!(t.complete(), complete);
+        }
     }
 
     #[test]

@@ -43,10 +43,15 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - Packets, such as text messages, are passed from the radio to the reflector, if they
   come from a callsign in `relay_from`, are whole and are not encrypted. The log says
   who sent them, their size and their type, and the status page also shows the text of
-  a text message. Those from the reflector are checked and shown, but do not go on the
-  air yet. Until a packet from the radio has ended, the
-  hotspot does not transmit: it used to take the channel for free after a quarter of a
-  second.
+  a text message. Those from the reflector are checked and shown. Until a packet from the
+  radio has ended, the hotspot does not transmit: it used to take the channel for free
+  after a quarter of a second.
+- `transmit.packets` also transmits [packets from the
+  reflector](docs/configuration.md#packets-from-the-reflector). It is off by default. Text
+  messages and APRS go out, others only if listed in `transmit.packet_types`: at most 6 a
+  minute, on a clear channel and after voice. The log and the status page say what
+  became of each that was taken. What is in them is not checked. OpenRTX's receiver
+  decodes them in software, and no radio has yet.
 - The status page shows the text and the position that a station sends next to its
   voice, and, like the log, a channel access number other than 0 and streams that are
   not plain voice. Text and position are not written to the log.

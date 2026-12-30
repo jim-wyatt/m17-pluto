@@ -3,6 +3,7 @@
 use crate::{
     air::{Air, Order},
     config::{Config, Reflector},
+    packets::Fate,
     playout::{Playout, Step},
     print_line,
     relay::{Action, Recorder, Refusal, Relay},
@@ -111,8 +112,7 @@ impl Chatter {
     /// `None` if there were enough of these lines within the last minute, and else
     /// what to add to this one.
     fn line(&mut self, now: Instant) -> Option<&'static str> {
-        let minute = Duration::from_secs(60);
-        if self.since.is_none_or(|since| now >= since + minute) {
+        if self.is_over(now) {
             (self.since, self.lines) = (Some(now), 0);
         }
         self.lines += 1;
@@ -121,6 +121,19 @@ impl Chatter {
             MAX_LINES => Some("; no more of these for a minute"),
             _ => None,
         }
+    }
+
+    fn is_over(&self, now: Instant) -> bool {
+        self.since
+            .is_none_or(|since| now >= since + Duration::from_secs(60))
+    }
+
+    /// Once the minute is over: how many got no line, if any did not.
+    fn hidden(&mut self, now: Instant) -> Option<u32> {
+        if self.lines <= MAX_LINES || !self.is_over(now) {
+            return None;
+        }
+        Some(std::mem::take(self).lines - MAX_LINES)
     }
 }
 
@@ -152,18 +165,23 @@ pub fn run(
         }
         None => (None, Duration::ZERO, String::new()),
     };
+    let seed = RandomState::new().hash_one(0);
     let mut air = match transmitter {
         Some(transmitter) => {
             let name = config.reflector.as_ref().and_then(|r| r.name.as_deref());
             let air = Air::new(&config.callsign, name, config.transmit.can);
-            Some((air.map_err(|e| e.to_string())?, transmitter))
+            let mut air = air.map_err(|e| e.to_string())?;
+            if config.transmit.packets {
+                air = air.with_packets(&config.transmit.packet_types, seed);
+            }
+            Some((air, transmitter))
         }
         None => None,
     };
     let mut echo = Recorder::default();
     let mut orders = Vec::new();
     let destination = config.reflector.as_ref().and_then(Reflector::destination);
-    let mut relay = Relay::new(&config.relay_from(), RandomState::new().hash_one(0) as u16)
+    let mut relay = Relay::new(&config.relay_from(), seed as u16)
         .only_can(config.radio.can)
         .to(destination);
     let mut playout = Playout::new(delay);
@@ -213,19 +231,36 @@ pub fn run(
         last_pass = now;
         silent = silent.map(|t| t + passed);
         sending += passed;
+        if let Some(count) = chatter.hidden(now) {
+            log(format!("NET: {count} more packets are not in the log"));
+        }
         match event {
             Some(client::Event::Frame(packet)) => playout.push(now, packet),
             Some(client::Event::End { stream_id, .. }) => playout.close(stream_id),
             Some(client::Event::Packet(p)) => {
-                if let Some(end) = chatter.line(now) {
+                let verdict = air.as_mut().map(|(air, _)| air.packet(now, &p));
+                let (number, fate) = match verdict {
+                    Some(Ok(number)) => (Some(number), "waiting to be transmitted"),
+                    Some(Err(why)) => (None, why.text()),
+                    None => (None, ""),
+                };
+                // Few enough may wait that each of them gets a line.
+                let line = match number {
+                    Some(_) => Some(""),
+                    None => chatter.line(now),
+                };
+                if let Some(end) = line {
                     let (src, dst) = (p.lsf().src(), p.lsf().dst());
+                    let comma = if fate.is_empty() { "" } else { ", " };
                     log(format!(
-                        "NET: packet {src} -> {dst}, {}{end}",
+                        "NET: packet {src} -> {dst}, {}{comma}{fate}{end}",
                         describe(p.packet())
                     ));
                     reports.report_with(|| Report::NetPacket {
                         lsf: *p.lsf(),
                         packet: Packet::new(p.packet()),
+                        fate: Some(fate).filter(|f| !f.is_empty()),
+                        number,
                     });
                 }
             }
@@ -458,6 +493,7 @@ pub fn run(
             }
         }
         if let Some((air, transmitter)) = &mut air {
+            air.set_voice_waits(playout.next_due().is_some());
             air.poll(now, &mut orders);
             for order in orders.drain(..) {
                 match order {
@@ -469,7 +505,12 @@ pub fn run(
                             sending = Duration::ZERO;
                             reports.report_with(|| Report::Tx {
                                 on: true,
-                                who: talker.or(echoed).map_or(String::new(), |l: Lsf| l.src()),
+                                who: match air.packet_from() {
+                                    Some(from) => from.into(),
+                                    None => {
+                                        talker.or(echoed).map_or(String::new(), |l: Lsf| l.src())
+                                    }
+                                },
                             });
                         }
                         transmitter.send(order);
@@ -481,7 +522,9 @@ pub fn run(
             }
             if keyed && !transmitter.on_air() {
                 keyed = false;
-                if transmitter.starved() {
+                if transmitter.complete() {
+                    air.completed(now);
+                } else if transmitter.starved() {
                     air.interrupted(now);
                 } else {
                     air.finished(now);
@@ -514,6 +557,13 @@ pub fn run(
                 asked_at = now;
             }
             air.set_refused(refused);
+            for fate in air.fates() {
+                let Fate { number, text, .. } = fate;
+                if !fate.sent {
+                    log(format!("TX: the packet from {} is {text}", fate.from));
+                }
+                reports.report(Report::NetPacketFate { number, fate: text });
+            }
             reports.set_refused(refused);
             reports.set_resting(air.resting());
             source.set_deaf(air.deaf(now));
@@ -652,6 +702,21 @@ mod tests {
         )
         .unwrap();
         lines
+    }
+
+    #[test]
+    fn a_flood_of_packets_is_counted_and_not_listed() {
+        let mut chatter = Chatter::default();
+        let start = Instant::now();
+        let lines: Vec<_> = (0..10_000).map(|n| chatter.line(start + n * MS)).collect();
+        assert_eq!(lines.iter().flatten().count(), 20);
+        assert!(lines[19].unwrap().contains("no more of these"));
+        // Without another one, and once.
+        assert_eq!(chatter.hidden(start + 59_999 * MS), None);
+        assert_eq!(chatter.hidden(start + 60_000 * MS), Some(9980));
+        assert_eq!(chatter.hidden(start + 60_001 * MS), None);
+        assert_eq!(chatter.line(start + 60_002 * MS), Some(""));
+        assert_eq!(chatter.hidden(start + 200_000 * MS), None);
     }
 
     /// The hotspot's user asks for an echo.

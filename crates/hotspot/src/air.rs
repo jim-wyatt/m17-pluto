@@ -1,11 +1,15 @@
-//! What goes on the air and when. No I/O: it turns reflector streams and echoes
-//! into orders for the transmitter.
+//! What goes on the air and when. No I/O: it turns reflector streams, echoes and
+//! packets from the reflector into orders for the transmitter.
 //!
 //! The channel is simplex. Nothing starts while somebody is heard, shortly
-//! after that, or while the previous transmission is still going out.
+//! after that, or while the previous transmission is still going out. Voice goes
+//! first: a packet starts only when no voice plays or waits.
 
-use crate::playout::{FRAME_PERIOD, Step};
-use m17_net::packet::LAST_FRAME;
+use crate::{
+    packets::{Fate, PACKET_TIME, PacketRefusal, Packets},
+    playout::{FRAME_PERIOD, Step},
+};
+use m17_net::packet::{LAST_FRAME, PacketDatagram};
 use m17_phy::rx::Event;
 use m17_sys::{Error, Frame, Lsf, TYPE_ENCRYPTION, TYPE_META_CALLSIGNS, TYPE_VOICE_STREAM};
 use std::collections::VecDeque;
@@ -22,7 +26,7 @@ pub const SILENCE: [u8; 16] = [
 pub const MAX_FRAMES: u32 = 180 * 25 - 1;
 /// Between hearing somebody, or transmitting, and transmitting again.
 pub const TURNAROUND: Duration = Duration::from_millis(200);
-/// Time for the user's radio to return to receive before an echo.
+/// Time for the user's radio to return to receive before an echo or a packet.
 pub const ECHO_DELAY: Duration = Duration::from_millis(500);
 /// The receiver still delivers our own signal for a moment after it ended.
 const DEAF_AFTER: Duration = Duration::from_millis(100);
@@ -68,6 +72,7 @@ pub enum Order {
 enum Origin {
     Net,
     Echo,
+    Packet,
 }
 
 struct Sending {
@@ -98,6 +103,15 @@ struct Echo {
     due: Instant,
 }
 
+/// The packet on the air, until the transmitter is off again.
+struct Outgoing {
+    number: u32,
+    from: String,
+    /// Those that are left.
+    frames: std::vec::IntoIter<Frame>,
+    due: Instant,
+}
+
 pub struct Air {
     callsign: [u8; 6],
     reflector: Option<[u8; 6]>,
@@ -105,6 +119,8 @@ pub struct Air {
     /// When somebody was last heard, if they have not finished.
     heard: Option<Instant>,
     clear_at: Option<Instant>,
+    /// When the radio of whoever was heard last is back in receive.
+    user_ready: Option<Instant>,
     deaf_until: Option<Instant>,
     /// When the transmission started. From `Key` until `finished`.
     on_air: Option<Instant>,
@@ -121,6 +137,10 @@ pub struct Air {
     sending: Option<Sending>,
     net: Option<Net>,
     echo: Option<Echo>,
+    packets: Packets,
+    packet: Option<Outgoing>,
+    /// The playout buffer holds a reflector stream.
+    voice_waits: bool,
 }
 
 impl Air {
@@ -132,6 +152,7 @@ impl Air {
             can: u16::from(can & 0xF),
             heard: None,
             clear_at: None,
+            user_ready: None,
             deaf_until: None,
             on_air: None,
             past: VecDeque::new(),
@@ -142,7 +163,18 @@ impl Air {
             sending: None,
             net: None,
             echo: None,
+            packets: Packets::default(),
+            packet: None,
+            voice_waits: false,
         })
+    }
+
+    /// Transmit packets of these types, too. Different hotspots need different seeds.
+    pub fn with_packets(self, types: &[u32], seed: u64) -> Self {
+        Air {
+            packets: Packets::new(types, seed),
+            ..self
+        }
     }
 
     /// Whether to ignore the receiver, which hears our own signal.
@@ -152,7 +184,7 @@ impl Air {
 
     /// Nothing on the air, and nothing waiting for it.
     pub fn idle(&self) -> bool {
-        self.on_air.is_none() && self.echo.is_none()
+        self.on_air.is_none() && self.echo.is_none() && self.packets.is_empty()
     }
 
     /// Whether the transmitter refuses to start. What was to be sent meanwhile is
@@ -161,6 +193,7 @@ impl Air {
         self.refused = refused;
         if refused {
             self.echo = None;
+            self.packets.clear(PacketRefusal::Watchdog);
         }
     }
 
@@ -192,6 +225,7 @@ impl Air {
             self.resting = true;
             // Nobody waits minutes for it.
             self.echo = None;
+            self.packets.clear(PacketRefusal::Resting);
             out.push(Order::Note(
                 "TX: on the air for 10 of the last 15 minutes, so nothing is sent for up to \
                  6 minutes"
@@ -221,15 +255,41 @@ impl Air {
                 self.heard = None;
                 // Not sooner than after our own transmission.
                 self.clear_at = self.clear_at.max(Some(now + TURNAROUND));
+                self.user_ready = Some(now + ECHO_DELAY);
             }
         }
     }
 
-    /// The transmitter has stopped, as ordered or because it failed.
+    /// The transmitter has stopped, and all that was ordered went out.
+    pub fn completed(&mut self, now: Instant) {
+        self.ended(now, true);
+    }
+
+    /// The transmitter has stopped, because it failed or for a reason unknown here.
     pub fn finished(&mut self, now: Instant) {
+        self.ended(now, false);
+    }
+
+    fn ended(&mut self, now: Instant, complete: bool) {
         if let Some(start) = self.on_air.take() {
             self.past.retain(|(_, end)| now - *end < WINDOW);
             self.past.push_back((start, now));
+        }
+        if let Some(packet) = self.packet.take() {
+            // It is not tried again: a part of it is of no use to anybody. That all of
+            // its frames were ordered proves nothing: the transmitter may have failed
+            // before them.
+            let fate = Fate {
+                number: packet.number,
+                from: packet.from,
+                sent: complete,
+                text: if complete {
+                    "transmitted"
+                } else {
+                    "perhaps not transmitted: the transmitter stopped"
+                },
+            };
+            self.packets.ended(now, fate);
         }
         let pause = if std::mem::take(&mut self.cut) {
             REST
@@ -273,7 +333,7 @@ impl Air {
                 }
                 let lsf = refusal
                     .is_none()
-                    .then(|| self.on_air_lsf(&[0xFF; 6], lsf, self.reflector));
+                    .then(|| self.on_air_lsf(TYPE_VOICE_STREAM, &[0xFF; 6], lsf, self.reflector));
                 self.net = Some(Net {
                     lsf,
                     frames: 0,
@@ -320,11 +380,44 @@ impl Air {
         }
         let from = heard.0[6..12].try_into().unwrap();
         self.echo = Some(Echo {
-            lsf: self.on_air_lsf(&from, heard, None),
+            lsf: self.on_air_lsf(TYPE_VOICE_STREAM, &from, heard, None),
             payloads,
             next: 0,
             due: now + ECHO_DELAY,
         });
+    }
+
+    /// A packet from the reflector. If it may wait for the air, this is the number by
+    /// which `fates` calls it.
+    pub fn packet(
+        &mut self,
+        now: Instant,
+        datagram: &PacketDatagram,
+    ) -> Result<u32, PacketRefusal> {
+        self.packets.check(datagram)?;
+        if self.refused {
+            Err(PacketRefusal::Watchdog)
+        } else if self.resting {
+            Err(PacketRefusal::Resting)
+        } else {
+            self.packets.push(now, datagram)
+        }
+    }
+
+    /// What became of packets that waited, since the last time.
+    pub fn fates(&mut self) -> Vec<Fate> {
+        self.packets.fates()
+    }
+
+    /// Who sent the packet that is on the air, if one is.
+    pub fn packet_from(&self) -> Option<&str> {
+        self.packet.as_ref().map(|p| p.from.as_str())
+    }
+
+    /// Whether a reflector stream has arrived that is not over yet. It may not have
+    /// started to play. Say so before `poll`.
+    pub fn set_voice_waits(&mut self, waits: bool) {
+        self.voice_waits = waits;
     }
 
     /// Call it every few milliseconds.
@@ -335,7 +428,7 @@ impl Air {
         {
             if !self.sending_from(Origin::Echo) {
                 if !self.clear(now) {
-                    return;
+                    break;
                 }
                 let lsf = echo.lsf;
                 self.begin(now, Origin::Echo, lsf, 0, 0, out);
@@ -349,6 +442,51 @@ impl Air {
             self.frame(now, payload, last, out);
             if last {
                 self.echo = None;
+            }
+        }
+        self.send_packets(now, out);
+    }
+
+    fn send_packets(&mut self, now: Instant, out: &mut Vec<Order>) {
+        self.packets.expire(now);
+        let voice = self.net.is_some() || self.voice_waits || self.echo.is_some();
+        // A packet is never cut off, so all of it has to fit.
+        let fits = self.used(now) + PACKET_TIME + RUN_OUT <= MAX_ON_AIR;
+        // A packet that begins too early is lost: unlike voice, it cannot be joined late.
+        let ready = self.user_ready.is_none_or(|t| now >= t);
+        if !voice
+            && fits
+            && ready
+            && self.clear(now)
+            && let Some(next) = self.packets.start(now)
+            && let Some(frames) = m17_sys::packet::frames(next.datagram.packet())
+        {
+            let original = next.datagram.lsf();
+            // A text message needs its addressee.
+            let to = original.0[..6].try_into().unwrap();
+            let lsf = self.on_air_lsf(0, &to, original, self.reflector);
+            self.packet = Some(Outgoing {
+                number: next.number,
+                from: original.src(),
+                frames: frames.into_iter(),
+                due: now,
+            });
+            self.begin(now, Origin::Packet, lsf, 0, 0, out);
+        }
+        while let Some(packet) = &mut self.packet
+            && let Some(sending) = &mut self.sending
+            && packet.due <= now
+            && let Some(frame) = packet.frames.next()
+        {
+            packet.due += FRAME_PERIOD;
+            sending.frames += 1;
+            out.push(Order::Symbols(frame));
+            if packet.frames.len() == 0 {
+                out.push(Order::Symbols(m17_sys::eot()));
+                out.push(Order::Unkey);
+                let seconds = f64::from(sending.frames + 1) * 0.04;
+                out.push(Order::Note(format!("TX: end, {seconds:.1} s")));
+                self.sending = None;
             }
         }
     }
@@ -365,11 +503,18 @@ impl Air {
 
     /// The source of a transmission is the station that transmits, which is the
     /// hotspot. The originator goes into META. See "Address fields" and
-    /// "Extended Callsign Data" in M17_spec 2.2.0.
-    fn on_air_lsf(&self, dst: &[u8; 6], original: &Lsf, reflector: Option<[u8; 6]>) -> Lsf {
+    /// "Extended Callsign Data" in M17_spec 2.2.0. `mode` is `TYPE_VOICE_STREAM`, or 0
+    /// for a packet.
+    fn on_air_lsf(
+        &self,
+        mode: u16,
+        dst: &[u8; 6],
+        original: &Lsf,
+        reflector: Option<[u8; 6]>,
+    ) -> Lsf {
         // Not signed, even if the original was: a signature covers the frames as
         // they were sent, and we fill gaps.
-        let kind = TYPE_VOICE_STREAM | TYPE_META_CALLSIGNS | self.can << 7;
+        let kind = mode | TYPE_META_CALLSIGNS | self.can << 7;
         let mut lsd = [0; 28];
         lsd[..6].copy_from_slice(dst);
         lsd[6..12].copy_from_slice(&self.callsign);
@@ -403,6 +548,7 @@ impl Air {
         let what = match origin {
             Origin::Net => "from the reflector",
             Origin::Echo => "echo",
+            Origin::Packet => "packet from the reflector",
         };
         out.push(Order::Note(format!("TX: {original}, {what}")));
         out.push(Order::Key);
@@ -465,6 +611,8 @@ impl Air {
         match origin {
             Origin::Net => self.net = None,
             Origin::Echo => self.echo = None,
+            // `finished` has seen to it.
+            Origin::Packet => {}
         }
     }
 }

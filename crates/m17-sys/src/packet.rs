@@ -10,6 +10,8 @@ const FRAME_BYTES: usize = 25;
 
 /// The type of a text message.
 pub const TEXT: u32 = 5;
+/// The type of a packet for APRS.
+pub const APRS: u32 = 2;
 
 /// The frames for a packet of 1 to `MAX_BYTES` bytes. `None` for any other size.
 pub fn frames(packet: &[u8]) -> Option<Vec<Frame>> {
@@ -128,7 +130,7 @@ pub fn kind(packet: &[u8]) -> String {
     match split(packet) {
         Some((0, _)) => "raw data".into(),
         Some((1, _)) => "AX.25".into(),
-        Some((2, _)) => "APRS".into(),
+        Some((APRS, _)) => "APRS".into(),
         Some((3, _)) => "6LoWPAN".into(),
         Some((4, _)) => "IPv4".into(),
         Some((TEXT, _)) => "a text message".into(),

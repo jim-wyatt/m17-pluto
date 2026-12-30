@@ -40,7 +40,8 @@ use its output, `crates/m17-radio/tests/data/rt950pro_48k.s16`.
 `rx-check/check.py` has the firmware's M17 receiver decode, on a PC, what the hotspot
 sends. The hotspot writes its signal to a file, so no radio is involved. It needs
 `g++`, takes a minute, and says `FAIL` where something is wrong. With `--limits` it
-also spoils the signal, to show where the receiver stops.
+also spoils the signal, to show where the receiver stops. `--openrtx DIR` uses the
+firmware's source from another folder.
 
 The receiver is the firmware's. Only the FM demodulator before it is ours, because
 the radio does part of that job in a chip. It is in `rx-check/openrtx.cpp`.
@@ -49,6 +50,8 @@ As of 28 December 2026 everything it decodes is as sent: callsigns, frame number
 voice and end markers. It rejects 6 of the 661 voice frames although they are
 undamaged, and the same 6 when its own encoder makes them. The cause is its filter
 against a carrier error: with that ten times slower, it gets every bit of every frame.
+Since 29 December 2026 the check also has five packets of 8 to 823 bytes, and the
+receiver gets every byte of them.
 
 `crates/hotspot/tests/transmit_signal.rs` compares the transmitter with one over of
 that signal. After a change that is meant to alter the signal, run

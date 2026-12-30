@@ -50,8 +50,10 @@ What to know before you start:
 - **The Pluto switches its own transmitter on at every power-up**, until the
   hotspot or the [watchdog](device/README.md#transmit-watchdog) switches it off. Keep
   a dummy load on the transmit port, also to receive only.
-- Packets, such as text messages, go from the radio to the reflector, but not from the
-  reflector to the radio. The [status page](#status-page) shows them.
+- Packets, such as text messages, go from the radio to the reflector. The other way
+  they are only [shown](#status-page), unless you
+  [switch it on](docs/configuration.md#packets-from-the-reflector). No radio has
+  received one yet.
 <!-- /site:warnings -->
 
 More in [Status and limits](#status-and-limits).
@@ -432,8 +434,10 @@ Not done or not measured:
 Limits:
 
 <!-- site:limits -->
-- Packets, such as text messages, go from the radio to the reflector, but not from the
-  reflector to the radio. The [status page](#status-page) shows them.
+- Packets, such as text messages, go from the reflector to the radio only if you
+  [switch it on](docs/configuration.md#packets-from-the-reflector), and then at most 6
+  a minute. On a busy channel they are dropped after 30 s. A voice transmission that
+  begins during one can lose its beginning.
 - Traffic from the reflector falls at most 2 s behind while the channel is busy.
   After that, beginnings are lost.
 - There are about 1.4 s between two transmissions, because the hotspot first waits

@@ -256,6 +256,24 @@ The hotspot puts unencrypted voice on the air and nothing else.
 
 What came from the reflector does not say who is talking, so it is not put on the air.
 
+### `not transmitted: ...`
+
+A packet from the reflector, such as a text message, did not go on the air, or it is not
+certain that it did.
+
+- `transmit.packets is off`: this is the default. See
+  [Packets from the reflector](configuration.md#packets-from-the-reflector).
+- `its type is not in transmit.packet_types`: by default only text messages and APRS go out.
+- `no callsign as its source`: the packet does not say who sent it.
+- `transmitting is refused`: the watchdog did not pass its check, see
+  [above](#tx-transmitting-is-refused-until-the-transmit-watchdog-passes-a-check-).
+- `the transmitter rests`: it was on for 10 of the last 15 minutes.
+- `too many are waiting`: four wait already. Somebody sends many, or the channel is busy.
+- `it waited for 30 s`: the channel was not free for that long, or others were first.
+- `perhaps not transmitted: the transmitter stopped`: something went wrong while it was
+  being sent or right after it. Some of it or all of it may have gone out. Look for a line
+  with `TX:` before this one. It is not sent again.
+
 ### `TX: end, ..., nothing arrives any more`
 
 The reflector stopped sending in the middle of a transmission, or its packets get
