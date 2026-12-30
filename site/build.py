@@ -60,7 +60,15 @@ ASSETS = {
     "style.css": SITE / "style.css",
     "favicon.svg": SITE / "favicon.svg",
     "status-page.png": ROOT / "docs" / "status-page.png",
+    "hardware/sdr-board.png": SITE / "hardware" / "sdr-board.png",
+    "hardware/sdr-board-3d.html": SITE / "hardware" / "sdr-board-3d.html",
 }
+# The one page with scripts. It was made elsewhere and comes whole, so the rules for our
+# pages do not hold for it. In their place the browser gets this policy: nothing from the
+# network, and nothing to it.
+POLICY = ("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
+          "script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; "
+          "font-src data:; base-uri 'none'; form-action 'none'\">")
 VOID = {"area", "br", "col", "embed", "hr", "img", "input", "link", "meta",
         "source", "track", "wbr"}
 FORBIDDEN = {"script", "style", "iframe", "frame", "object", "embed", "base",
@@ -320,6 +328,9 @@ class Checker(HTMLParser):
                 self.problem("a page must not redirect")
             elif name == "href" and tag in ("a", "area"):
                 self.page.links.append((value, self.path, self.line()))
+            elif (name == "href" and dict(attributes).get("rel") == "canonical"
+                  and value.startswith(HOME)):
+                pass  # an address of this site, which no browser loads
             elif name in ASSET_ATTRIBUTES or name == "href":
                 self.asset(value)
             if "url(" in value and not re.fullmatch(r"url\(#[\w-]+\)", value):
@@ -439,9 +450,14 @@ def render(name, template, version):
         for other, label in PAGES if label
     )
     base = BASE if name == "404" else ""
+    # The 404 page is served for any address, so it has no address of its own.
+    url = HOME + ("" if name == "index" else f"{name}.html")
+    canonical = "" if base else (f'<link rel="canonical" href="{url}">\n'
+                                 f'<meta property="og:url" content="{url}">')
     values = {"title": head["title"], "description": head["description"],
-              "nav": nav, "content": content}
-    shell = re.sub(r"\{\{(title|description|nav)\}\}", lambda m: values[m[1]], template)
+              "nav": nav, "content": content, "canonical": canonical}
+    shell = re.sub(r"\{\{(title|description|nav|canonical)\}\}",
+                   lambda m: values[m[1]], template)
     # The template is checked with the page's ids and links, but its own lines.
     Checker(page, SITE / "template.html").check(shell.replace("{{content}}", ""))
     out = shell.replace("{{content}}", content)
@@ -483,6 +499,15 @@ def check_style():
                 error(path, number, f"broken link: no asset {value!r}")
 
 
+def guarded(path):
+    """A page made elsewhere, with POLICY before anything that it could stop."""
+    text, first = read(path), '<head><meta charset="utf-8">'
+    if text.count(first) != 1 or re.search(r"<(script|link|img|style)\b",
+                                           text.partition(first)[0]):
+        error(path, 1, f"has to begin with {first}")
+    return text.replace(first, first + POLICY, 1)
+
+
 def build(out, draft):
     version = tomllib.loads(read(ROOT / "Cargo.toml"))["workspace"]["package"]["version"]
     template_path = SITE / "template.html"
@@ -504,6 +529,8 @@ def build(out, draft):
     for name, source in ASSETS.items():
         if not source.is_file():
             error(source, 1, "missing file")
+        elif name.endswith(".html"):
+            guarded(source)
 
     for problem in missing:
         print(f"{'draft: ' if draft else ''}{problem}", file=sys.stderr)
@@ -523,7 +550,11 @@ def build(out, draft):
     for name, text in outputs.items():
         (out / name).write_text(text, encoding="utf-8")
     for name, source in ASSETS.items():
-        shutil.copyfile(source, out / name)
+        (out / name).parent.mkdir(exist_ok=True)
+        if name.endswith(".html"):
+            (out / name).write_text(guarded(source), encoding="utf-8")
+        else:
+            shutil.copyfile(source, out / name)
     print(f"{len(outputs)} pages in {out}")
     return 0
 

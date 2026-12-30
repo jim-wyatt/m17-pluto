@@ -8,7 +8,7 @@
 <tbody>
 <tr><th scope="row">A computer</th><td><a href="#recording">Decode the recording</a> that comes with the source</td></tr>
 <tr><th scope="row">Also an ADALM-Pluto and an M17 radio</th><td><a href="#receive">Receive</a> and log who is talking, and relay to a reflector</td></tr>
-<tr><th scope="row">Also a licence, a dummy load or filtered antenna, and the watchdog</th><td><a href="#transmit">Transmit</a>, on ten channels of one US region's band plan</td></tr>
+<tr><th scope="row">Also a licence, a dummy load, and the watchdog</th><td><a href="#transmit">Transmit</a>, on ten channels of one US region's band plan</td></tr>
 </tbody>
 </table>
 
@@ -36,7 +36,7 @@ recording: finished</code></pre>
 <div class="warning">
 <!-- readme: handheld -->
 </div>
-<p>No real handheld has been received yet. If you try one, please <a href="contribute.html#measure">say what happened</a>.</p>
+<p>No real handheld has been received yet. If you try one, please <a href="https://github.com/jim-wyatt/m17-pluto/issues/new/choose">say what happened</a>, whether it worked or not.</p>
 <ul>
 <li><a href="{{repo}}/README.md#link-to-a-reflector">Link to a reflector</a></li>
 <li><a href="{{repo}}/README.md#status-page">Watch in a browser</a></li>
@@ -48,8 +48,10 @@ recording: finished</code></pre>
 <h2 id="transmit">Transmit</h2>
 <p>Transmitting is off unless you switch it on in two places. You need an amateur
 radio licence that covers it, and the frequency list may not fit where you live. Nothing has been
-transmitted into an antenna yet, and harmonics have not been measured: use a dummy load, or a filter for
-the band before any antenna. Read these first:</p>
+transmitted into an antenna yet. Use a dummy load. Never use an antenna without a 70 cm filter: one
+Pluto's own receiver heard the third harmonic only about 5 dB below the signal. In the USA it is open
+whether a hotspot may transmit voice unattended (47 CFR 97.109(d)): listen to it while it can transmit,
+and be able to switch it off. Other countries have other rules. Read these first:</p>
 <ul>
 <li><a href="{{repo}}/README.md#transmitting">What transmitting needs, and the limits in the software</a></li>
 <li><a href="{{repo}}/device/README.md#transmit-watchdog">The transmit watchdog on the Pluto</a></li>

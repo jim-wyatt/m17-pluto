@@ -3,7 +3,7 @@
 <h1>An M17 hotspot with an ADALM-Pluto as the radio</h1>
 <div class="intro">
 <div>
-<p class="lead">M17 is digital voice for amateur radio. This program, written in Rust, listens for it on an ADALM-Pluto, logs who is talking, and can relay the callsigns you list to a reflector.</p>
+<p class="lead">M17 is an open digital voice mode for amateur radio. A hotspot is a low-power station at home that links your handheld to other stations over the internet. This one, written in Rust, listens on an ADALM-Pluto, logs who is talking, and can relay your callsign, and others you list, to a reflector.</p>
 <div class="warning">
 <p class="kicker">Status</p>
 <!-- readme: experimental -->
@@ -39,10 +39,23 @@
 <table>
 <thead><tr><th scope="col">You want to</th><th scope="col">You also need</th></tr></thead>
 <tbody>
-<tr><th scope="row"><a href="start.html#recording">Try it on a recording</a></th><td>Only a computer with Ubuntu 26.04, or Windows with WSL2 running it</td></tr>
+<tr><th scope="row"><a href="start.html#recording">Try it on a recording</a></th><td>Only a computer with Ubuntu 26.04 on x86_64, or Windows with WSL2 running it</td></tr>
 <tr><th scope="row"><a href="start.html#receive">Receive your own radio</a></th><td>An ADALM-Pluto and an M17 radio</td></tr>
-<tr><th scope="row"><a href="start.html#transmit">Transmit</a></th><td>An amateur radio licence, a dummy load or a filter and antenna, and the transmit watchdog</td></tr>
+<tr><th scope="row"><a href="start.html#transmit">Transmit</a></th><td>An amateur radio licence, a dummy load, and the transmit watchdog</td></tr>
 <tr><th scope="row"><a href="contribute.html">Help build it</a></th><td>Rust, some FPGA experience, or test equipment</td></tr>
 </tbody>
 </table>
 <p>The hotspot has no voice codec: it passes the voice frames through unchanged. Moving parts of the signal processing into the Pluto's FPGA is <a href="fpga.html">on the roadmap</a> and has not started.</p>
+
+<h2 id="board">A board of its own <span class="state planned">◇ In design</span></h2>
+<div class="pair">
+<div class="prose">
+<p>A small board that is a whole hotspot, meant to run this software: a processor, an SX1255 radio chip, and a separate logic chip that decides whether the transmitter may reach the antenna.</p>
+<p><strong>This is work in progress. It has not been built, and it is not for sale.</strong> What you see is a computer model of the design on 30 December 2026, and this software has never run on such a board.</p>
+<p class="next"><a class="button" href="hardware/sdr-board-3d.html">Turn it in 3D</a> <span>3.7 MB, with scripts, and nothing sent anywhere.</span></p>
+</div>
+<figure class="shot">
+<a href="hardware/sdr-board-3d.html"><img src="hardware/sdr-board.png" width="740" height="790" alt="A computer model of the board: its dark case lifted off a green circuit board, with two antennas behind it."></a>
+<figcaption>Computer model of a design in progress. All rights reserved.</figcaption>
+</figure>
+</div>

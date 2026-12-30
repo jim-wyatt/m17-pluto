@@ -30,7 +30,7 @@ frequency that is not one of the allowed channels, even to receive only.
 It only receives. To let it transmit, install the watchdog below, set
 `enabled = true` under `[transmit]`, and add ` --transmit` to the end of the
 hotspot's line in `/mnt/jffs2/autorun.sh`. It then transmits after every power-up,
-so have a dummy load, or a filter and an antenna, on the transmit port first.
+so have a dummy load on the transmit port first.
 
 The hotspot keeps the radio busy. On the Pluto:
 
