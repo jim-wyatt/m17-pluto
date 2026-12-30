@@ -38,6 +38,9 @@ pub struct Permit {
 
 impl Permit {
     pub fn new(config: &Config, flag: bool) -> Result<Self, String> {
+        if config.radio.is_sx1255() {
+            return Err("this version only receives with an SX1255".into());
+        }
         if !config.transmit.enabled {
             return Err("transmitting is off: transmit.enabled is not set".into());
         }

@@ -7,9 +7,9 @@ SOURCE is an unpacked copy of the source, as cargo-cyclonedx leaves files in it.
 It lists the Rust crates of `hotspot`, which include those of `m17-tunnel`. It
 cannot see the C libraries that are compiled in, so they are added here. The Rust
 standard library and Zig's support code are not listed, and a few crates are that
-only an unused feature would bring in. There is one list for all
-targets, so their crates must be the same. The same commit gives the same list if
-SOURCE_DATE_EPOCH is set.
+only an unused feature would bring in. There is one list for all targets. A crate that
+is not in the programs for all of them says for which it is, as `m17-pluto:target`. The
+same commit gives the same list if SOURCE_DATE_EPOCH is set.
 """
 
 import json
@@ -26,8 +26,36 @@ C_LIBRARIES = [
      "Compiled into the ARM programs. The x86_64 program uses the installed library"),
 ]
 
+def merge(boms):
+    """One list from those of several targets, which are given by name."""
+    merged, crates, users, properties = None, {}, {}, []
+    for target, bom in boms.items():
+        properties += bom["metadata"].pop("properties")
+        for crate in bom.pop("components"):
+            known, where = crates.setdefault(crate["bom-ref"], (crate, []))
+            if crate != known:
+                sys.exit(f"sbom.py: {crate['bom-ref']} is another one for {target}")
+            where.append(target)
+        for user in bom.pop("dependencies"):
+            users.setdefault(user["ref"], set()).update(user.get("dependsOn", []))
+        if merged is None:
+            merged = bom
+        elif bom != merged:
+            sys.exit(f"sbom.py: the list for {target} differs in more than its crates")
+    for crate, where in crates.values():
+        if len(where) < len(boms):
+            crate.setdefault("properties", []).extend(
+                {"name": "m17-pluto:target", "value": target} for target in where)
+    merged["metadata"]["properties"] = properties
+    merged["components"] = [crate for _, (crate, _) in sorted(crates.items())]
+    merged["dependencies"] = [
+        {"ref": ref, "dependsOn": sorted(uses)} if uses else {"ref": ref}
+        for ref, uses in sorted(users.items())]
+    return merged
+
+
 source, targets = os.path.realpath(sys.argv[1]), sys.argv[2:]
-bom = None
+boms = {}
 for target in targets:
     subprocess.run(
         ["cargo", "cyclonedx", "--quiet", "--format=json", "--spec-version=1.5",
@@ -36,15 +64,8 @@ for target in targets:
     )
     with open(f"{source}/crates/hotspot/hotspot.cdx.json") as file:
         # The folder it was made in is of no use to anyone.
-        one = json.loads(file.read().replace(f"path+file://{source}/", ""))
-    names = one["metadata"].pop("properties")
-    if bom is None:
-        bom, properties = one, names
-    elif one == bom:
-        properties += names
-    else:
-        sys.exit(f"sbom.py: {target} has other crates than {targets[0]}")
-bom["metadata"]["properties"] = properties
+        boms[target] = json.loads(file.read().replace(f"path+file://{source}/", ""))
+bom = merge(boms)
 
 for folder, crate, repository, licence, use in C_LIBRARIES:
     commit = subprocess.check_output(

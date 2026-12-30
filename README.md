@@ -294,7 +294,8 @@ cargo zigbuild --release -p hotspot --target armv7-unknown-linux-gnueabihf.2.25
 If `cargo zigbuild` is not found, run `pipx ensurepath` and open a new terminal.
 
 `ci/check.sh cross` builds the same, and also for 64-bit ARM (aarch64). No aarch64
-board has been tried: that program can only use a radio on the board it runs on.
+board has been tried: that program can only use a radio on the board it runs on, such
+as [an SX1255](docs/configuration.md#the-sx1255-board).
 
 In `hotspot.toml`, the radio line must start with exactly `uri = "local:"`. Then,
 with the Pluto plugged in (the usual password is `analog`):
@@ -358,7 +359,7 @@ flowchart LR
 | Part | Job |
 |---|---|
 | `iio` | A small wrapper around ADI's libiio |
-| `m17-radio` | Reads and writes IQ samples: the Pluto, files and a simulated channel |
+| `m17-radio` | Reads and writes IQ samples: the Pluto, an SX1255, files and a simulated channel |
 | `m17-phy` | Filtering, demodulation, synchronisation and transmit shaping. No I/O |
 | `m17-sys` | Bindings to [libm17](https://github.com/M17-Project/libm17): framing, coding and callsigns |
 | `m17-net` | The reflector link, a simulated reflector and `m17-tunnel` |
@@ -413,6 +414,8 @@ Not done or not measured:
   every transmission. They have not been repeated.
 - Only the ADALM-Pluto has been tried. The same program is meant for the
   PlutoSky R1, but has not run on one.
+- The hotspot can receive with [M17's SX1255 board](docs/configuration.md#the-sx1255-board)
+  for the Raspberry Pi, but has never done so with a real one. It cannot transmit with it.
 <!-- /site:not-done -->
 
 Limits:

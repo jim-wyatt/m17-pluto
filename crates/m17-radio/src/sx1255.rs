@@ -9,18 +9,22 @@
 //! value of 434 MHz in section 5.1 shows.
 
 use num_complex::Complex32;
-use std::{io, time::Duration};
+use std::{io, ops::RangeInclusive, time::Duration};
 
 /// Of the samples in both directions.
 pub const SAMPLE_RATE: u32 = 125_000;
 /// Of the board's reference oscillator.
 const CRYSTAL_HZ: f64 = 32e6;
 /// What the synthesizers tune to, in Hz.
-const RANGE_HZ: std::ops::RangeInclusive<f64> = 400e6..=510e6;
+const RANGE_HZ: RangeInclusive<f64> = 400e6..=510e6;
 /// The receiver is tuned this far below the signal, to keep it away from the DC
 /// spike. More would bring it closer to the edges of the band, where the chip's
 /// decimator lets in signals from outside.
 const LO_OFFSET_HZ: f64 = 20_000.0;
+/// Where it can receive, in MHz.
+pub const CHANNELS_MHZ: RangeInclusive<f64> = 400.02..=510.0;
+/// The most gain, in dB.
+pub const MAX_GAIN_DB: f64 = 78.0;
 
 const MODE: u8 = 0x00;
 const RX_FREQUENCY: u8 = 0x01;
@@ -76,7 +80,35 @@ pub struct Gain {
     pub pga_db: u8,
 }
 
+impl Default for Gain {
+    /// As in jancona/m17. What suits a handheld close by has to be tried.
+    fn default() -> Self {
+        Gain {
+            lna_db: 24,
+            pga_db: 0,
+        }
+    }
+}
+
 impl Gain {
+    /// The nearest that the chip has, with as much of it as possible at the antenna, where
+    /// it hides the noise of what follows.
+    pub fn nearest(db: f64) -> Self {
+        let db = db.clamp(0.0, MAX_GAIN_DB);
+        let lna = [48, 42, 36, 24, 12]
+            .into_iter()
+            .find(|&l| f64::from(l) <= db);
+        let lna_db = lna.unwrap_or(0);
+        Gain {
+            lna_db,
+            pga_db: ((db - f64::from(lna_db)) / 2.0).round() as u8 * 2,
+        }
+    }
+
+    pub fn db(self) -> u8 {
+        self.lna_db + self.pga_db
+    }
+
     fn register(self) -> io::Result<u8> {
         // Codes 0 and 7 are not allowed.
         let lna = match self.lna_db {
@@ -293,6 +325,40 @@ mod tests {
             let lo = f64::from(word) * 32e6 / 1_048_576.0;
             assert!((lo + shift - channel * (1.0 + ppm * 1e-6)).abs() < 1e-3);
             assert!((shift - channel * ppm * 1e-6 - 20e3).abs() < 15.3);
+        }
+    }
+
+    #[test]
+    fn the_nearest_gain_is_one_that_exists() {
+        for (db, lna, pga) in [
+            (0.0, 0, 0),
+            (11.0, 0, 12),
+            (12.0, 12, 0),
+            (24.4, 24, 0),
+            (35.0, 24, 12),
+            (41.9, 36, 6),
+            (45.0, 42, 4),
+            (60.0, 48, 12),
+            (78.0, 48, 30),
+            (99.0, 48, 30),
+            (-5.0, 0, 0),
+        ] {
+            let gain = Gain::nearest(db);
+            assert_eq!((gain.lna_db, gain.pga_db), (lna, pga), "{db}");
+        }
+        for tenth in 0..=780 {
+            let db = f64::from(tenth) / 10.0;
+            let gain = Gain::nearest(db);
+            gain.register().unwrap();
+            assert!((f64::from(gain.db()) - db).abs() <= 1.0, "{db}: {gain:?}");
+        }
+        Gain::default().register().unwrap();
+    }
+
+    #[test]
+    fn it_tunes_to_all_that_it_promises() {
+        for mhz in [*CHANNELS_MHZ.start(), *CHANNELS_MHZ.end()] {
+            tune(mhz * 1e6, 0.0).unwrap();
         }
     }
 

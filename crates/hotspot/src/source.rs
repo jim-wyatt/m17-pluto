@@ -14,6 +14,7 @@ use m17_radio::{
     pluto::{Pluto, SAMPLE_RATE, Settings, tuning},
 };
 use std::{
+    fmt::Display,
     fs::File,
     io::{self, BufReader},
     sync::{
@@ -24,6 +25,10 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+// A Pluto's processor is 32-bit ARM. It has little room, and no place for this board.
+#[cfg(not(target_arch = "arm"))]
+mod board;
 
 /// Wait before trying a lost device again.
 const RECONNECT: Duration = Duration::from_secs(5);
@@ -85,14 +90,20 @@ impl Source {
         self.switches.deaf.store(deaf, Relaxed);
     }
 
-    /// A Pluto, which may come and go. Its transmitter is switched off each time
-    /// it connects.
-    pub fn pluto(radio: Radio) -> Self {
+    /// The radio of the configuration, which may come and go. Its transmitter is
+    /// switched off each time it connects.
+    pub fn radio(radio: Radio) -> Self {
         Self::spawn(move |send, switches| {
             while !switches.stop.load(Relaxed) {
-                let pluto = Pluto::connect(&radio.uri);
-                if let Err(e) = pluto.and_then(|p| listen(&p, &radio, send, switches)) {
-                    deliver(send, Heard::Failed(e.to_string()));
+                let result = match radio.is_sx1255() {
+                    #[cfg(not(target_arch = "arm"))]
+                    true => board::connect(&radio, send, switches).map_err(|e| e.to_string()),
+                    _ => Pluto::connect(&radio.uri)
+                        .and_then(|p| listen(&p, &radio, send, switches))
+                        .map_err(|e| e.to_string()),
+                };
+                if let Err(e) = result {
+                    deliver(send, Heard::Failed(e));
                 }
                 let until = Instant::now() + RECONNECT;
                 while Instant::now() < until && !switches.stop.load(Relaxed) {
@@ -164,6 +175,23 @@ fn listen<H: Hardware>(
     })?;
     deliver(send, Heard::Connected(pluto.describe()));
     let mut mixer = Mixer::new(tuning.rx_shift_hz, SAMPLE_RATE.into());
+    follow(send, switches, |iq, second| {
+        input.read(iq)?;
+        let overrun = second && input.overflowed()?;
+        mixer.process(iq);
+        Ok::<_, iio::Error>(overrun)
+    });
+    Ok(())
+}
+
+/// Listens until it is told to stop, or there is nothing more to read. `read` appends 40 ms
+/// at `IQ_RATE`, with the channel in the middle. Once a second it is told so, and says
+/// whether samples were lost.
+fn follow<E: Display>(
+    send: &SyncSender<Heard>,
+    switches: &Switches,
+    mut read: impl FnMut(&mut Vec<Complex32>, bool) -> Result<bool, E>,
+) {
     let mut listener = Listener::new(send, &switches.deaf);
     let mut iq = Vec::new();
     for block in 1u64.. {
@@ -172,8 +200,7 @@ fn listen<H: Hardware>(
         }
         iq.clear();
         let second = block.is_multiple_of(25);
-        let read = input.read(&mut iq);
-        let overrun = match read.and_then(|()| Ok(second && input.overflowed()?)) {
+        let overrun = match read(&mut iq, second) {
             Ok(overrun) => overrun,
             Err(e) => {
                 // Now, as closing a lost connection can take long.
@@ -182,7 +209,6 @@ fn listen<H: Hardware>(
                 break;
             }
         };
-        mixer.process(&mut iq);
         listener.process(&iq);
         if second {
             deliver(send, Heard::Alive);
@@ -191,7 +217,6 @@ fn listen<H: Hardware>(
             deliver(send, Heard::Overrun);
         }
     }
-    Ok(())
 }
 
 /// Every transmission it reports the start of gets an end.

@@ -199,7 +199,7 @@ fn start() -> Result<(), String> {
             reporter.report(Report::Radio(state));
             source
         }
-        None => Source::pluto(config.radio.clone()),
+        None => Source::radio(config.radio.clone()),
     };
     let stop = Arc::new(AtomicBool::new(false));
     ctrlc::set_handler({

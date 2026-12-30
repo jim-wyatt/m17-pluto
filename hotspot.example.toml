@@ -10,6 +10,7 @@ callsign = ""
 
 [radio]
 uri = "ip:192.168.2.1"   # "local:" when the hotspot runs on the Pluto itself
+                         # "sx1255:" for M17's board on a Raspberry Pi, untried
 # Receiving works wherever your Pluto tunes. Transmitting is allowed only on ten
 # channels of one US region's band plan (SERA): 440.925, 440.950, 440.975,
 # 441.025, 441.050, 441.075, 441.100, 441.125, 441.150 and 441.175.

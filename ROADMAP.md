@@ -141,14 +141,17 @@ Done when all of these hold:
 
 The board is the M17 Project's [SX1255 HAT](https://github.com/M17-Project/SX1255_HAT-hw),
 which has no transmit amplifier. The parts that need no board come first. The hotspot
-cannot use this radio yet, and none of this has been tried on a chip.
+can now receive with this radio, but none of this has been tried on a chip.
 
 - **Setting the chip up to receive (done in software).** The registers are checked against
   the datasheet, with a simulated chip that can fail at every step. Another program's
   transmission decodes from samples in the chip's format. Nothing in this part can switch
   the transmitter on.
-- **The wires on Linux.** SPI, the reset pin and the samples, which arrive like sound from a
-  sound card. The hotspot can then receive with this radio, chosen in its configuration.
+- **The wires on Linux (done in software).** SPI, the reset pin and the samples, which
+  arrive like sound from a sound card. The hotspot receives with this radio if
+  [the configuration](docs/configuration.md#the-sx1255-board) says so. SPI and the reset
+  pin work in an emulated Raspberry Pi with its own Linux and the board's overlay. The
+  samples need the board, as the emulator has no clock for them.
 - **Transmitting, with a watchdog.** The same ten channels, time limits, power limit and
   off-by-default rule as for the Pluto. A program of its own switches the chip off when
   the hotspot hangs or ends.

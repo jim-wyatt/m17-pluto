@@ -4,7 +4,10 @@ use m17_net::{
     client::{ConfigError, may_listen},
     link::DEFAULT_PORT,
 };
-use m17_radio::pluto::{Gain, TX_MAX_GAIN_DB};
+use m17_radio::{
+    pluto::{Gain, TX_MAX_GAIN_DB},
+    sx1255,
+};
 use serde::{Deserialize, Deserializer, de};
 use std::{
     fmt,
@@ -30,9 +33,10 @@ pub struct Config {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Radio {
+    /// Where the Pluto is, or `SX1255`.
     pub uri: String,
     pub frequency_mhz: f64,
-    /// Receive gain in dB. Automatic if left out.
+    /// Receive gain in dB. If left out, a Pluto chooses it, and an SX1255 takes a fixed one.
     pub gain_db: Option<f64>,
     /// How far this device tunes low, in parts per million.
     pub ppm: f64,
@@ -53,13 +57,34 @@ impl Default for Radio {
     }
 }
 
+/// The `uri` of M17's board for the Raspberry Pi. There can only be one.
+const SX1255: &str = "sx1255:";
+
 impl Radio {
+    /// Of a Pluto.
     pub fn gain(&self) -> Gain {
         self.gain_db.map_or(Gain::Auto, Gain::ManualDb)
     }
 
+    pub fn sx1255_gain(&self) -> sx1255::Gain {
+        self.gain_db
+            .map_or_else(sx1255::Gain::default, sx1255::Gain::nearest)
+    }
+
+    /// Whether it is M17's board for the Raspberry Pi, and not a Pluto.
+    pub fn is_sx1255(&self) -> bool {
+        self.uri == SX1255
+    }
+
     /// What to try when the radio cannot be reached.
     pub fn advice(&self) -> String {
+        if self.is_sx1255() {
+            return "try `ls /dev/spidev0.0`, `gpioinfo | grep SX1255` and `arecord -l` on the \
+                    Raspberry Pi: each has to show the board; your user has to be in the \
+                    groups spi, gpio and audio; only one program can use the radio at a \
+                    time; see docs/troubleshooting.md"
+                .into();
+        }
         let uri = &self.uri;
         let check = if uri.starts_with("local") {
             format!(
@@ -304,20 +329,45 @@ impl Config {
             ));
         }
         let uri = &self.radio.uri;
-        if !["ip:", "usb:", "local:"].iter().any(|s| uri.starts_with(s)) {
+        let sx1255 = self.radio.is_sx1255();
+        if !sx1255 && !["ip:", "usb:", "local:"].iter().any(|s| uri.starts_with(s)) {
             return Err(format!(
-                "radio.uri: {uri:?} must start with ip:, usb: or local:, as in ip:192.168.2.1"
+                "radio.uri: {uri:?} must start with ip:, usb: or local:, as in \
+                 ip:192.168.2.1, or be {SX1255}"
             ));
         }
-        if !(70.0..=6000.0).contains(&self.radio.frequency_mhz) {
-            return Err("radio.frequency_mhz must be 70 to 6000, in MHz".into());
+        if sx1255 && cfg!(target_arch = "arm") {
+            return Err(
+                "radio.uri: this program is for a Pluto; an SX1255 needs a 64-bit one".into(),
+            );
+        }
+        let (tunes, with) = if sx1255 {
+            (sx1255::CHANNELS_MHZ, " with an SX1255")
+        } else {
+            (70.0..=6000.0, "")
+        };
+        if !tunes.contains(&self.radio.frequency_mhz) {
+            return Err(format!(
+                "radio.frequency_mhz must be {} to {}, in MHz{with}",
+                tunes.start(),
+                tunes.end()
+            ));
         }
         if !(-200.0..=200.0).contains(&self.radio.ppm) {
             return Err("radio.ppm must be -200 to 200".into());
         }
         // What the radio chip allows depends on the frequency, within this.
-        if (self.radio.gain_db).is_some_and(|g| !(-10.0..=73.0).contains(&g)) {
-            return Err("radio.gain_db must be -10 to 73".into());
+        let gains = if sx1255 {
+            0.0..=sx1255::MAX_GAIN_DB
+        } else {
+            -10.0..=73.0
+        };
+        if (self.radio.gain_db).is_some_and(|g| !gains.contains(&g)) {
+            return Err(format!(
+                "radio.gain_db must be {} to {}{with}",
+                gains.start(),
+                gains.end()
+            ));
         }
         if self.radio.can.is_some_and(|can| can > 15) {
             return Err("radio.can must be 0 to 15".into());

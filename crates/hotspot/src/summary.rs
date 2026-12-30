@@ -31,7 +31,7 @@ pub fn summary(config: &Config, tx: TxMode) -> String {
         (TxMode::Radio, Ok(_)) => "on".into(),
         (TxMode::File, Ok(_)) => "to a file, not the radio".into(),
         (TxMode::Off, Ok(_)) => "off, add --transmit to switch it on".into(),
-        (_, Err(_)) if !config.transmit.enabled => {
+        (_, Err(_)) if !config.transmit.enabled && !radio.is_sx1255() => {
             "off, it needs enabled = true under [transmit] and also --transmit".into()
         }
         (_, Err(why)) => format!("off, {why}"),
@@ -41,6 +41,12 @@ pub fn summary(config: &Config, tx: TxMode) -> String {
          reflector: {reflector}\n\
          web page: {web}\n\
          transmitter: {transmitter}",
-        config.callsign, radio.frequency_mhz, radio.uri
+        config.callsign,
+        radio.frequency_mhz,
+        if radio.is_sx1255() {
+            "SPI and I2S, an SX1255"
+        } else {
+            &radio.uri
+        }
     )
 }

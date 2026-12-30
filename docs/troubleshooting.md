@@ -45,12 +45,31 @@ Only one program can use the Pluto at a time. Stop SDRangel, a second hotspot or
 whatever else has it. On a Pluto with the hotspot installed, stop that one with
 `sh /mnt/jffs2/hotspot.sh stop`.
 
+With an SX1255 it says `SX1255_RESET: ... Device or resource busy ...`. Stop the other
+program that has the board's reset pin, such as a second hotspot.
+
+### With an SX1255: `radio: ...; trying again`
+
+The hotspot tries again every 5 seconds. No real board has been used yet, so please report
+what you see in an [issue](https://github.com/jim-wyatt/m17-pluto/issues).
+
+| It says | What to try |
+|---|---|
+| `/dev/spidev0.0: No such file or directory` | The board's overlay is not loaded. Install it as [the board's own guide](https://github.com/M17-Project/SX1255_HAT-hw/blob/main/sw/README.md) says, and restart |
+| `/dev/spidev0.0: Permission denied` | Add your user to the groups: `sudo usermod -aG spi,gpio,audio $USER`, then log in again |
+| `there is no pin named SX1255_RESET` | As both above |
+| `no SX1255 answers` | Is the board pushed onto all 40 pins? |
+| `arecord is missing, ...` | `sudo apt install alsa-utils` |
+| `arecord: ... audio open error: ...` | `arecord -l` has to list a card `SX1255`. If it is busy, another program records from it |
+| `no samples come from the SX1255` | The chip was set up but sends no clock. Restart the Raspberry Pi |
+| `register ... of the SX1255 holds ...` | The chip has reset itself. Now and then is no harm. If it goes on, look at the power supply: `vcgencmd get_throttled` should say `0x0` |
+
 ### The radio is ready, but nothing is heard
 
 - Is the handheld in M17 mode, on the frequency in the `radio: ready` line?
 - The Pluto may be [a little off frequency](#the-frequency-is-a-little-off).
 - Try a fixed `gain_db`, for example `gain_db = 40`, especially if the handheld
-  is very close.
+  is very close. An SX1255 never sets it by itself: try values from 0 to 78.
 - Real handhelds have not been tested with this receiver yet. A recording of the
   problem is welcome in an issue.
 

@@ -79,6 +79,7 @@ licences() {
     mkdir "$2"
     cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" \
         "$2/rust-standard-library.html"
+    texts=$(rustc --print sysroot)/share/doc/rust/licenses
     # Our own crates are the ones with a path.
     cargo tree --locked -p hotspot -p m17-net --target "$1" -e normal,no-proc-macro \
         --prefix none --format '{p}' >"$work/crates"
@@ -88,6 +89,12 @@ licences() {
             find "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"$crate" -maxdepth 1 -type f \
                 \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'copyright*' \
                 -o -iname 'notice*' \) -exec cp -t "$2/$crate" {} +
+            # These may be had under Apache-2.0, but come without its text.
+            case $crate in
+            gpiocdev-[0-9]* | gpiocdev-uapi-[0-9]* | ioctl-sys-[0-9]*)
+                cp "$texts/Apache-2.0.txt" "$2/$crate/"
+                ;;
+            esac
             [ -n "$(ls "$2/$crate")" ] || fail "no licence text in $crate"
         done
     case $1 in
@@ -129,7 +136,9 @@ END
     aarch64)
         cat <<'END'
 It can only use the radio of the board it runs on. Copy hotspot.example.toml to
-hotspot.toml, and in it set your callsign and `uri = "local:"`. Then:
+hotspot.toml, and in it set your callsign. For M17's SX1255 board on a Raspberry Pi
+set `uri = "sx1255:"`: nobody has tried that yet, and it only receives. For a radio
+like the Pluto's set `uri = "local:"`. Then:
 
     ./hotspot hotspot.toml --check     # uses no radio
     ./hotspot hotspot.toml

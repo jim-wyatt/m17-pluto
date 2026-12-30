@@ -9,9 +9,9 @@ Small letters in callsigns, `module` and `suffix` become capitals.
 | Key | Default | Meaning |
 |---|---|---|
 | `callsign` | none, required | Your callsign |
-| `radio.uri` | `"ip:192.168.2.1"` | The Pluto's address, starting with `ip:` or `usb:`; `"local:"` on the Pluto itself |
+| `radio.uri` | `"ip:192.168.2.1"` | The Pluto's address, starting with `ip:` or `usb:`; `"local:"` on the Pluto itself. `"sx1255:"` for [M17's SX1255 board](#the-sx1255-board) |
 | `radio.frequency_mhz` | `441.150` | 70 to 6000. Your Pluto has to tune there. Transmitting allows only the ten channels below |
-| `radio.gain_db` | automatic | Receive gain in dB, -10 to 73. The Pluto does not reach both ends on every frequency |
+| `radio.gain_db` | automatic | Receive gain in dB, -10 to 73. The Pluto does not reach both ends on every frequency. An SX1255 has other limits |
 | `radio.ppm` | `0.0` | How far the Pluto tunes low, -200 to 200. A wrong value also moves your transmission off the channel. [How to find it](troubleshooting.md#the-frequency-is-a-little-off) |
 | `radio.can` | any | Relay and echo only transmissions with this channel access number, 0 to 15. Others are shown, and still keep the channel busy |
 | `transmit.enabled` | `false` | Allows transmitting; `--transmit` is needed too |
@@ -34,6 +34,27 @@ Small letters in callsigns, `module` and `suffix` become capitals.
 
 Transmit channels, in MHz: 440.925, 440.950, 440.975, 441.025, 441.050, 441.075,
 441.100, 441.125, 441.150, 441.175.
+
+### The SX1255 board
+
+The M17 Project's [SX1255 HAT](https://github.com/M17-Project/SX1255_HAT-hw) is a radio
+for the Raspberry Pi. **The hotspot only receives with it so far, and has never been
+tried with a real one.** It needs a 64-bit Raspberry Pi OS and the hotspot built for it,
+`arecord` from the package `alsa-utils`, and the board's overlay, which the board brings
+along or which is [installed by hand](https://github.com/M17-Project/SX1255_HAT-hw/blob/main/sw/README.md).
+
+```toml
+[radio]
+uri = "sx1255:"
+frequency_mhz = 441.150
+gain_db = 24.0
+```
+
+- `radio.frequency_mhz` is 400.02 to 510.
+- `radio.gain_db` is 0 to 78, and the hotspot takes the nearest that the chip has. The
+  chip cannot choose its gain by itself: without the setting it is 24. Which value is
+  best has to be tried.
+- Transmitting is refused, also into a file.
 
 ## Command line
 
