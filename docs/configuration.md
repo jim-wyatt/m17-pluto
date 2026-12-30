@@ -15,7 +15,7 @@ Small letters in callsigns, `module` and `suffix` become capitals.
 | `radio.ppm` | `0.0` | How far the Pluto tunes low, -200 to 200. A wrong value also moves your transmission off the channel. [How to find it](troubleshooting.md#the-frequency-is-a-little-off) |
 | `radio.can` | any | Relay and echo only transmissions with this channel access number, 0 to 15. Others are shown, and still keep the channel busy |
 | `transmit.enabled` | `false` | Allows transmitting; `--transmit` is needed too |
-| `transmit.gain_db` | `-30.0` | -89.75 to -20 |
+| `transmit.gain_db` | `-30.0` | -89.75 to -20. An SX1255 begins at -39 |
 | `transmit.can` | `0` | Channel access number of what is transmitted, 0 to 15 |
 | `reflector` | no section | Without it the hotspot only listens to the radio |
 | `reflector.host` | required | Name or address of the reflector, without the port |
@@ -38,9 +38,9 @@ Transmit channels, in MHz: 440.925, 440.950, 440.975, 441.025, 441.050, 441.075,
 ### The SX1255 board
 
 The M17 Project's [SX1255 HAT](https://github.com/M17-Project/SX1255_HAT-hw) is a radio
-for the Raspberry Pi. **The hotspot only receives with it so far, and has never been
-tried with a real one.** It needs a 64-bit Raspberry Pi OS and the hotspot built for it,
-`arecord` from the package `alsa-utils`, and the board's overlay, which the board brings
+for the Raspberry Pi. **The hotspot has never been tried with a real one**, neither to
+receive nor to transmit. It needs a 64-bit Raspberry Pi OS and the hotspot built for it,
+`arecord` and `aplay` from the package `alsa-utils`, and the board's overlay, which the board brings
 along or which is [installed by hand](https://github.com/M17-Project/SX1255_HAT-hw/blob/main/sw/README.md).
 
 ```toml
@@ -54,7 +54,32 @@ gain_db = 24.0
 - `radio.gain_db` is 0 to 78, and the hotspot takes the nearest that the chip has. The
   chip cannot choose its gain by itself: without the setting it is 24. Which value is
   best has to be tried.
-- Transmitting is refused, also into a file.
+- `transmit.gain_db` is -39 to -20, in dB below the most that the chip has. The hotspot
+  takes the nearest that the chip has and that is not more. -20 should be about -15 dBm,
+  going by the datasheet, or up to 5 dB more, going by what the board's maker measured
+  at full power. Nobody has measured it with this program.
+
+#### Transmit with the SX1255 board
+
+The same rules hold as for a Pluto: the ten channels, `enabled = true` and `--transmit`,
+at most 180 s at a time and 10 minutes in any 15. It also needs a watchdog, a program of
+its own that switches the transmitter off when the hotspot has ended or hangs. Without it
+the hotspot does not start with `--transmit`. On the Raspberry Pi, beside the unpacked
+release or your own build:
+
+```bash
+sudo install sx1255-watchdog /usr/local/bin/
+sudo install -m 644 device/sx1255-watchdog.service /etc/systemd/system/
+sudo systemctl enable --now sx1255-watchdog
+```
+
+`journalctl -u sx1255-watchdog` shows when it had to act. The watchdog asks the chip
+whether the transmitter is on, and Linux whether samples for it are coming. If none come
+for half a second, or if it is on for 185 s, the watchdog switches it off.
+
+**As nobody has tried this on a real board, connect a dummy load to the transmit
+connector first**, and look at the signal with another receiver. The board has no filter
+against harmonics that this project knows of: use a 70 cm filter before any antenna.
 
 ## Command line
 

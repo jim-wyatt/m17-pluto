@@ -1,7 +1,8 @@
 #!/bin/sh
-# boot.sh HOTSPOT: runs the aarch64 hotspot on an emulated Raspberry Pi 3, with Raspberry
+# boot.sh HOTSPOT WATCHDOG: runs the aarch64 programs hotspot and sx1255-watchdog on an emulated Raspberry Pi 3, with Raspberry
 # Pi's own Linux and the SX1255 board's overlay. There is no SX1255, so "no SX1255 answers"
-# is right. The emulator hangs if arecord records, as nothing drives the clock.
+# is right. The emulator hangs if arecord records or aplay plays, as nothing drives the
+# clock.
 #
 # $M17_SCRATCH/rpi holds, made by hand so far:
 #   Image    the kernel of the package linux-image-...-rpi-v8, unpacked
@@ -14,9 +15,13 @@
 set -eu
 here=$(realpath "$(dirname "$0")")
 hotspot=$(realpath "$1")
+watchdog=$(realpath "$2")
 scratch=${M17_SCRATCH:-$HOME/.cache/m17-scratch}
 cd "$scratch/rpi"
 cp "$hotspot" ird/bin/hotspot
+cp "$watchdog" ird/bin/sx1255-watchdog
+# One program under two names.
+ln -sf arecord ird/bin/aplay
 cp "$here/init" ird/init
 chmod +x ird/init
 (cd ird && find . | cpio -o -H newc --quiet | gzip -1) >ird.gz

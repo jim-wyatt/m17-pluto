@@ -28,7 +28,7 @@ use std::{
 
 // A Pluto's processor is 32-bit ARM. It has little room, and no place for this board.
 #[cfg(not(target_arch = "arm"))]
-mod board;
+pub mod board;
 
 /// Wait before trying a lost device again.
 const RECONNECT: Duration = Duration::from_secs(5);
@@ -90,19 +90,30 @@ impl Source {
         self.switches.deaf.store(deaf, Relaxed);
     }
 
-    /// The radio of the configuration, which may come and go. Its transmitter is
+    /// The Pluto of the configuration, which may come and go. Its transmitter is
     /// switched off each time it connects.
-    pub fn radio(radio: Radio) -> Self {
+    pub fn pluto(radio: Radio) -> Self {
+        Self::again_and_again(move |send, switches| {
+            Pluto::connect(&radio.uri)
+                .and_then(|p| listen(&p, &radio, send, switches))
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    /// The same for an SX1255, which the transmitter gets from `shared`.
+    #[cfg(not(target_arch = "arm"))]
+    pub fn board(radio: Radio, shared: board::Shared) -> Self {
+        Self::again_and_again(move |send, switches| {
+            board::connect(&radio, &shared, send, switches).map_err(|e| e.to_string())
+        })
+    }
+
+    fn again_and_again(
+        listen: impl Fn(&SyncSender<Heard>, &Switches) -> Result<(), String> + Send + 'static,
+    ) -> Self {
         Self::spawn(move |send, switches| {
             while !switches.stop.load(Relaxed) {
-                let result = match radio.is_sx1255() {
-                    #[cfg(not(target_arch = "arm"))]
-                    true => board::connect(&radio, send, switches).map_err(|e| e.to_string()),
-                    _ => Pluto::connect(&radio.uri)
-                        .and_then(|p| listen(&p, &radio, send, switches))
-                        .map_err(|e| e.to_string()),
-                };
-                if let Err(e) = result {
+                if let Err(e) = listen(send, switches) {
                     deliver(send, Heard::Failed(e));
                 }
                 let until = Instant::now() + RECONNECT;

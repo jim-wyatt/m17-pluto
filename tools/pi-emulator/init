@@ -18,4 +18,16 @@ grep SX1255_RESET /sys/kernel/debug/gpio
 kill $!
 wait $!
 echo "the hotspot ended with $?"
+# Without an SX1255 it has nothing to switch off.
+sx1255-watchdog &
+sleep 3
+kill -0 $! && echo "the watchdog runs"
+# What the watchdog reads, before and while something is played: half of what makes aplay
+# start, as the emulator would hang then.
+ls /proc/asound/SX1255/
+cat /proc/asound/SX1255/pcm1p/sub0/status
+(head -c 65536 /dev/zero; sleep 9) | aplay -q -D hw:SX1255,1 -t raw -f S32_LE -c 2 -r 48000 \
+    --period-size=1024 --buffer-size=16384 &
+sleep 2
+cat /proc/asound/SX1255/pcm1p/sub0/status /proc/asound/SX1255/pcm1p/sub0/hw_params
 poweroff -f

@@ -414,8 +414,9 @@ Not done or not measured:
   every transmission. They have not been repeated.
 - Only the ADALM-Pluto has been tried. The same program is meant for the
   PlutoSky R1, but has not run on one.
-- The hotspot can receive with [M17's SX1255 board](docs/configuration.md#the-sx1255-board)
-  for the Raspberry Pi, but has never done so with a real one. It cannot transmit with it.
+- [M17's SX1255 board](docs/configuration.md#the-sx1255-board) for the Raspberry Pi has
+  never been tried, neither to receive nor to transmit. All of it was tested with a
+  simulated chip.
 <!-- /site:not-done -->
 
 Limits:

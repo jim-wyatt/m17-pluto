@@ -173,8 +173,8 @@ function txRows(t) {
   if (t.on_air) return [['On the air' + who, 'big on'], ...from];
   if (t.refused) {
     return [['Transmitting refused', 'big warn'],
-      ['The transmit watchdog on the Pluto did not pass its last check.'],
-      ['Is the Pluto connected, and does tx-watchdog.sh run on it? The log below says more. ' +
+      ['The transmit watchdog did not pass its last check.'],
+      ['Is the radio connected, and does its watchdog run? The log below says more. ' +
         'The hotspot checks again every 5 minutes, and transmits once the watchdog passes.']];
   }
   if (t.resting) {

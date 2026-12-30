@@ -1,4 +1,7 @@
 //! M17's SX1255 board for the Raspberry Pi as a source.
+//!
+//! The chip is one for both directions, so the transmitter in `board_sink.rs` borrows it
+//! from here.
 
 use super::{Heard, Switches, deliver, follow};
 use crate::config::Radio;
@@ -7,23 +10,66 @@ use m17_radio::{
     hat::{Samples, Wires},
     sx1255::{Bus, SAMPLE_RATE, Settings, Sx1255},
 };
-use std::{io, sync::mpsc::SyncSender};
+use std::{
+    io,
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc::SyncSender},
+};
+
+/// The chip while it receives, for both threads. Nobody keeps it for long.
+pub struct Shared<B: Bus = Wires>(Arc<Mutex<Option<Sx1255<B>>>>);
+
+impl<B: Bus> Shared<B> {
+    pub(crate) fn chip(&self) -> MutexGuard<'_, Option<Sx1255<B>>> {
+        // A panic leaves it as it was, and what it holds is checked all the time.
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<B: Bus> Default for Shared<B> {
+    fn default() -> Self {
+        Shared(Arc::default())
+    }
+}
+
+impl<B: Bus> Clone for Shared<B> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+
+/// Takes the chip away again, which also switches it off.
+struct Lent<'a, B: Bus>(&'a Shared<B>);
+
+impl<B: Bus> Drop for Lent<'_, B> {
+    fn drop(&mut self) {
+        *self.0.chip() = None;
+    }
+}
 
 pub(super) fn connect(
     radio: &Radio,
+    shared: &Shared,
     send: &SyncSender<Heard>,
     switches: &Switches,
 ) -> io::Result<()> {
-    listen(Wires::open()?, Samples::start, radio, send, switches)
+    listen(
+        Wires::open()?,
+        Samples::start,
+        radio,
+        shared,
+        send,
+        switches,
+    )
 }
 
 /// Until it is told to stop, or the board fails. Fails itself if it cannot begin.
 ///
 /// The chip has to run before the samples can start.
-fn listen<B: Bus>(
+pub(crate) fn listen<B: Bus>(
     wires: B,
     start: impl FnOnce() -> io::Result<Samples>,
     radio: &Radio,
+    shared: &Shared<B>,
     send: &SyncSender<Heard>,
     switches: &Switches,
 ) -> io::Result<()> {
@@ -38,6 +84,8 @@ fn listen<B: Bus>(
     let mut raw = Vec::new();
     // Before that it is not known whether the sound card works.
     samples.read(&mut raw)?;
+    *shared.chip() = Some(chip);
+    let _lent = Lent(shared);
     deliver(
         send,
         Heard::Connected(format!("SX1255, gain {} dB", gain.db())),
@@ -47,7 +95,7 @@ fn listen<B: Bus>(
     follow(send, switches, |iq, second| {
         raw.clear();
         samples.read(&mut raw)?;
-        if second {
+        if second && let Some(chip) = &mut *shared.chip() {
             chip.check()?;
         }
         mixer.process(&mut raw);
@@ -112,7 +160,7 @@ mod tests {
                 let mut program = std::process::Command::new("sh");
                 Samples::from_program(program.args(["-c", &script]))
             };
-            if let Err(e) = listen(chip, start, &radio, send, switches) {
+            if let Err(e) = listen(chip, start, &radio, &Shared::default(), send, switches) {
                 deliver(send, Heard::Failed(e.to_string()));
             }
         })

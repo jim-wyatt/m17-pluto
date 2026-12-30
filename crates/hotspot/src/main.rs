@@ -10,7 +10,7 @@ use hotspot::{
     source::Source,
     status::{Fixed, RadioState, Report, Reporter, TxMode},
     summary::summary,
-    transmitter::{FileSink, Permit, Transmitter},
+    transmitter::{FileSink, Permit, Sink, Transmitter},
     web,
 };
 use m17_radio::file::Format;
@@ -75,6 +75,32 @@ fn main() -> ExitCode {
 /// Says which word is wrong.
 fn misused(what: String) -> String {
     format!("{what}; `hotspot --help` lists the options")
+}
+
+/// What the two directions of an SX1255 share. The program for a Pluto has none.
+#[cfg(not(target_arch = "arm"))]
+type Board = hotspot::source::board::Shared;
+#[cfg(target_arch = "arm")]
+type Board = ();
+
+/// Refuses a radio that would go on transmitting without us.
+fn radio_sink(permit: &Permit, config: &Config, board: &Board) -> Result<Box<dyn Sink>, String> {
+    #[cfg(not(target_arch = "arm"))]
+    if config.radio.is_sx1255() {
+        let sink = hotspot::board_sink::BoardSink::new(permit, config, board.clone())?;
+        return Ok(Box::new(sink));
+    }
+    let _ = board;
+    Ok(Box::new(PlutoSink::new(permit, config)?))
+}
+
+fn radio_source(config: &Config, board: &Board) -> Source {
+    #[cfg(not(target_arch = "arm"))]
+    if config.radio.is_sx1255() {
+        return Source::board(config.radio.clone(), board.clone());
+    }
+    let _ = board;
+    Source::pluto(config.radio.clone())
 }
 
 fn start() -> Result<(), String> {
@@ -170,16 +196,17 @@ fn start() -> Result<(), String> {
             reporter.log(&text);
         }
     };
+    let board = Board::default();
     let transmitter = match (transmit, tx_file) {
         (false, None) => None,
         (true, None) => {
             let permit = Permit::new(&config, true)?;
-            let sink = PlutoSink::new(&permit, &config).map_err(|e| format!("TX: {e}"))?;
+            let sink = radio_sink(&permit, &config, &board).map_err(|e| format!("TX: {e}"))?;
             log(format!(
                 "TX: the radio transmits on {:.4} MHz, gain {} dB",
                 config.radio.frequency_mhz, config.transmit.gain_db
             ));
-            Some(Transmitter::new(&permit, Box::new(sink)))
+            Some(Transmitter::new(&permit, sink))
         }
         (flag, Some(file)) => {
             let permit = Permit::new(&config, flag)?;
@@ -199,7 +226,7 @@ fn start() -> Result<(), String> {
             reporter.report(Report::Radio(state));
             source
         }
-        None => Source::radio(config.radio.clone()),
+        None => radio_source(&config, &board),
     };
     let stop = Arc::new(AtomicBool::new(false));
     ctrlc::set_handler({

@@ -38,9 +38,6 @@ pub struct Permit {
 
 impl Permit {
     pub fn new(config: &Config, flag: bool) -> Result<Self, String> {
-        if config.radio.is_sx1255() {
-            return Err("this version only receives with an SX1255".into());
-        }
         if !config.transmit.enabled {
             return Err("transmitting is off: transmit.enabled is not set".into());
         }
@@ -274,10 +271,10 @@ fn tell(sink: &dyn Sink, told: &mut Option<String>, flags: &Flags, notes: &Sende
     if refusal != *told {
         let _ = notes.send(match &refusal {
             Some(why) => format!(
-                "TX: transmitting is refused until the watchdog on the Pluto passes a check, \
+                "TX: transmitting is refused until the transmit watchdog passes a check, \
                  see docs/troubleshooting.md: {why}"
             ),
-            None => "TX: the watchdog on the Pluto works again, transmitting is possible".into(),
+            None => "TX: the transmit watchdog works again, transmitting is possible".into(),
         });
         *told = refusal;
     }
