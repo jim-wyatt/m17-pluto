@@ -7,6 +7,16 @@
 <meta name="color-scheme" content="light dark">
 <title>{{title}}</title>
 <meta name="description" content="{{description}}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{title}}">
+<meta property="og:description" content="{{description}}">
+<meta property="og:image" content="https://jim-wyatt.github.io/m17-pluto/status-page.png">
+<meta property="og:image:alt" content="The status page of the hotspot, with made-up example data">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="{{title}}">
+<meta name="twitter:description" content="{{description}}">
+<meta name="twitter:image" content="https://jim-wyatt.github.io/m17-pluto/status-page.png">
+{{canonical}}
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -31,9 +41,9 @@
 {{content}}
 </main>
 <footer>
-<p>GPL-3.0-or-later, see <a href="{{repo}}/LICENSE">LICENSE</a>. Version in the source: {{version}}.</p>
+<p>GPL-3.0-or-later, but for the <a href="hardware/sdr-board-3d.html">3D view of a board</a>: see <a href="{{repo}}/README.md#licence">licence</a>. Version in the source: {{version}}.</p>
 <p>Not affiliated with Analog Devices, the M17 Project, OpenRTX or Radtel.</p>
-<p>No scripts, no cookies, nothing loaded from other hosts by these pages.</p>
+<p>No cookies, and nothing loaded from other hosts by these pages. No scripts, but for the 3D view.</p>
 </footer>
 </body>
 </html>

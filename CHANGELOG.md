@@ -103,3 +103,6 @@ not been tried with a real handheld, and has transmitted only through a cable.
   the radio or a recording, and prints the `ppm` to set.
 - Optional scripts that build M17 firmware for the Radtel RT-950 Pro. That
   firmware has not been flashed or tried by this project.
+- The website shows a 3D view of a hotspot board in design. It has not been built and is
+  not for sale.
+- Forms to report how it did with your radio or board, and for ideas and questions.

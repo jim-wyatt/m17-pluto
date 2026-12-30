@@ -78,6 +78,18 @@ Used only for fuzzing (`fuzz/Cargo.lock`), in addition:
 | `firmware/rt950pro/tx-signal/stubs/peripherals/gpio.h` | GPL-3.0-or-later | carries the OpenRTX contributors' notice |
 | `firmware/rt950pro/rx-check/openrtx.cpp` | GPL-3.0-or-later | two functions follow OpenRTX's |
 
+## The 3D view of a board
+
+`site/hardware` is on the website and in this repository, and not in the downloads. The
+design and the page are the maintainer's, with
+[all rights reserved](LICENSES/LicenseRef-Board-Page.txt). In the page are also:
+
+| Component | Licence | Notes |
+|---|---|---|
+| [three.js](https://threejs.org) 0.186.1 | MIT | copyright 2010-2026 Three.js Authors |
+| [Geist](https://github.com/vercel/geist-font), a typeface | OFL-1.1 | copyright 2026 The Geist Project Authors |
+| 3D models of 27 standard parts from the [KiCad libraries](https://gitlab.com/kicad/libraries/kicad-packages3D) | CC-BY-SA-4.0, with an exception for designs and files made from them | converted to meshes, shapes not edited |
+
 ## Test data
 
 `crates/m17-radio/tests/data/openrtx_reference_48k.s16` is the first 3 seconds of

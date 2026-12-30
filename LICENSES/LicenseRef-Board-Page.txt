@@ -1,0 +1,11 @@
+The files in site/hardware show the design of a radio board that is being developed.
+
+All rights in the design, its pictures, and the page's text and code are reserved. You
+may view them on the project's website and in its repository. No other permission is
+given: not to copy, change, build or sell any of it.
+
+This does not cover the parts by others in the page: three.js (MIT), the Geist typeface
+(OFL-1.1), and models of standard parts from the KiCad libraries (CC-BY-SA-4.0, with
+their exception for designs).
+
+Nothing here limits the licence of the rest of the repository, GPL-3.0-or-later.
