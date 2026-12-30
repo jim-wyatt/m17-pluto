@@ -1,202 +1,16 @@
-//! The SX1255 backend with a chip that exists only here.
-//!
-//! The chip follows the tables of the datasheet (Rev. 3.1), and not the backend: what it
-//! does with a value, the backend does not know. It was never compared with a real one.
+//! The SX1255 backend and its watchdog, with a chip that exists only in the tests.
 
+#[path = "../src/fake_sx1255.rs"]
+mod fake;
+
+use fake::Wires;
 use m17_phy::{Complex32, IQ_RATE, mixer::Mixer, resample::Resampler, rx::Event, rx::Receiver};
 use m17_radio::{
     file::{self, Format},
-    sx1255::{Bus, Gain, SAMPLE_RATE, Settings, Sx1255, unpack},
+    sx1255::{Bus, Gain, SAMPLE_RATE, Settings, Sx1255, TxSettings, WatchdogProof, unpack},
+    watchdog::{Act, PAUSE, Watchdog, given},
 };
-use std::{cell::RefCell, io, rc::Rc, time::Duration};
-
-/// Reset value and writable bits of 0x00 to 0x13, from tables 5-1 to 5-5. Those that the
-/// datasheet marks with a star differ after a reset from what it recommends, and it does
-/// not say how. So they are something else here.
-const REGISTERS: [(u8, u8); 0x14] = [
-    (0x01, 0x0F),
-    (0xC0, 0xFF),
-    (0xE3, 0xFF),
-    (0x8E, 0xFF),
-    (0xC0, 0xFF),
-    (0xE3, 0xFF),
-    (0x8E, 0xFF),
-    (0x11, 0x00),
-    (0x20, 0x7F),
-    (0x20, 0x3F),
-    (0x60, 0x7F),
-    (0x02, 0x07),
-    (0x3F, 0xFF),
-    (0xE1, 0xFF),
-    (0x06, 0x07),
-    (0x00, 0xFF),
-    (0x02, 0x0F),
-    (0x00, 0x00),
-    (0x00, 0xFF),
-    (0x00, 0xFC),
-];
-
-#[derive(Debug, Default)]
-struct Chip {
-    registers: [u8; 0x14],
-    in_reset: bool,
-    /// How long the pin was high, and how long ago it went low.
-    pulse: Duration,
-    since_reset: Duration,
-    /// How long the receiver has been on.
-    receiving: Duration,
-    /// The frequency in use, which changes with the lowest byte.
-    rx_word: u32,
-    accesses: u32,
-    // What is wrong with it.
-    absent: Option<u8>,
-    version: Option<u8>,
-    never_locks: bool,
-    /// It reports that it sends no samples.
-    silent: bool,
-    /// This register keeps its value.
-    stuck: Option<usize>,
-    /// The wires fail from this access on.
-    fails_after: Option<u32>,
-}
-
-impl Chip {
-    fn power_up(&mut self) {
-        self.registers = REGISTERS.map(|(value, _)| value);
-        self.rx_word = 0xC0_E38E;
-        self.receiving = Duration::ZERO;
-    }
-
-    fn ready(&self) -> bool {
-        !self.in_reset && self.since_reset >= Duration::from_millis(5)
-    }
-
-    /// Table 4-7: bits per sample in mode B2 with the first set of factors, if the chip
-    /// can do it at all.
-    fn bits(&self) -> Option<u32> {
-        let (i2s, bridge) = (self.registers[0x12], self.registers[0x13]);
-        let divider = [1, 2, 4, 8, 12, 16, 24, 32, 48].get(usize::from(i2s & 0xF))?;
-        let m = u32::from(bridge >> 6 & 1);
-        let factor = (8 * 3u32.pow(m)) << (bridge >> 3 & 7);
-        assert_eq!(bridge >> 7, 0, "the second set is for 36 MHz");
-        assert_eq!(i2s >> 4 & 3, 2, "not plain I2S");
-        assert_eq!(i2s >> 6, 0, "one direction is off");
-        let bits = factor / 2 / divider;
-        (factor % (2 * divider) == 0 && (8..=32).contains(&bits)).then_some(bits)
-    }
-
-    fn rate(&self) -> u32 {
-        let bridge = self.registers[0x13];
-        32_000_000 / ((8 * 3u32.pow(u32::from(bridge >> 6 & 1))) << (bridge >> 3 & 7))
-    }
-
-    fn read(&self, address: u8) -> u8 {
-        let receives = self.registers[0] & 3 == 3;
-        let value = self.registers[usize::from(address)];
-        match address {
-            0x07 => self.version.unwrap_or(value),
-            0x11 => {
-                // 0.5 ms for the oscillator and 0.15 ms for the synthesizer.
-                let locked =
-                    receives && !self.never_locks && self.receiving >= Duration::from_micros(650);
-                u8::from(locked) << 1 | 1 << 2
-            }
-            0x13 => value | u8::from(receives && (self.silent || self.bits().is_none())) << 1,
-            _ => value,
-        }
-    }
-}
-
-#[derive(Clone, Default)]
-struct Wires(Rc<RefCell<Chip>>);
-
-impl Wires {
-    fn new(fault: impl FnOnce(&mut Chip)) -> Self {
-        let wires = Wires::default();
-        {
-            let mut chip = wires.0.borrow_mut();
-            chip.power_up();
-            // Left behind by another program: transmitting at full power.
-            chip.registers[0x00] = 0x0F;
-            chip.registers[0x08] = 0x3F;
-            fault(&mut chip);
-        }
-        wires
-    }
-
-    fn register(&self, address: usize) -> u8 {
-        self.0.borrow().registers[address]
-    }
-
-    fn access(&self) -> io::Result<()> {
-        let mut chip = self.0.borrow_mut();
-        chip.accesses += 1;
-        if chip.fails_after.is_some_and(|n| chip.accesses > n) {
-            return Err(io::Error::other("the wires fail"));
-        }
-        assert!(chip.ready(), "too soon after the reset");
-        Ok(())
-    }
-}
-
-impl Bus for Wires {
-    fn read(&mut self, address: u8) -> io::Result<u8> {
-        self.access()?;
-        let chip = self.0.borrow();
-        Ok(chip.absent.unwrap_or_else(|| chip.read(address)))
-    }
-
-    fn write(&mut self, address: u8, values: &[u8]) -> io::Result<()> {
-        self.access()?;
-        let mut chip = self.0.borrow_mut();
-        for (address, value) in (usize::from(address)..).zip(values) {
-            let (_, writable) = REGISTERS[address];
-            assert_eq!(value & !writable, 0, "bits of {address:#x} without a use");
-            match address {
-                // The transmitter, or a part of it.
-                0x00 => assert_eq!(value & 0x0C, 0, "the transmitter was switched on"),
-                0x0C => assert!(
-                    (1..=6).contains(&(value >> 5)),
-                    "a gain that is not to be used"
-                ),
-                0x12 | 0x13 => assert_eq!(chip.registers[0] & 2, 0, "the rate, while receiving"),
-                _ => {}
-            }
-            if chip.stuck != Some(address) {
-                chip.registers[address] = *value;
-            }
-            if address == 0x03 {
-                let [a, b, c] = [1, 2, 3].map(|i| u32::from(chip.registers[i]));
-                chip.rx_word = a << 16 | b << 8 | c;
-            }
-            if address == 0x00 && value & 2 == 0 {
-                chip.receiving = Duration::ZERO;
-            }
-        }
-        Ok(())
-    }
-
-    fn reset(&mut self, high: bool) -> io::Result<()> {
-        let mut chip = self.0.borrow_mut();
-        if chip.in_reset && !high {
-            assert!(chip.pulse >= Duration::from_micros(100), "a short reset");
-            chip.power_up();
-            chip.since_reset = Duration::ZERO;
-        }
-        chip.in_reset = high;
-        chip.pulse = Duration::ZERO;
-        Ok(())
-    }
-
-    fn sleep(&mut self, time: Duration) {
-        let mut chip = self.0.borrow_mut();
-        chip.since_reset += time;
-        chip.pulse += time;
-        if chip.registers[0] & 2 != 0 {
-            chip.receiving += time;
-        }
-    }
-}
+use std::time::Duration;
 
 const SETTINGS: Settings = Settings {
     channel_hz: 441.15e6,
@@ -220,7 +34,7 @@ fn it_receives_on_the_channel() {
     assert_eq!(wires.register(0x08), 0x00, "not the lowest transmit gain");
     let shift = chip.receive(&SETTINGS).unwrap();
     {
-        let chip = wires.0.borrow();
+        let chip = wires.chip();
         assert_eq!((chip.rate(), chip.bits()), (SAMPLE_RATE, Some(32)));
         let lo = f64::from(chip.rx_word) * 32e6 / 1_048_576.0;
         assert!((lo + shift - 441.15e6).abs() < 0.01);
@@ -239,7 +53,7 @@ fn it_receives_on_the_channel() {
         ..SETTINGS
     };
     let shift = chip.receive(&other).unwrap();
-    let lo = f64::from(wires.0.borrow().rx_word) * 32e6 / 1_048_576.0;
+    let lo = f64::from(wires.chip().rx_word) * 32e6 / 1_048_576.0;
     assert!((lo + shift - 440.925e6).abs() < 0.01);
     drop(chip);
     assert_eq!(wires.register(0x00), 0x00, "still awake");
@@ -286,7 +100,7 @@ fn wires_that_fail_at_any_moment_are_an_error() {
     let wires = Wires::new(|_| {});
     let mut chip = Sx1255::new(wires.clone()).unwrap();
     chip.receive(&SETTINGS).unwrap();
-    let all = wires.0.borrow().accesses;
+    let all = wires.chip().accesses;
     assert!(all > 20);
     for n in 0..all {
         let wires = Wires::new(|c| c.fails_after = Some(n));
@@ -302,12 +116,12 @@ fn a_reset_by_itself_is_noticed() {
     let wires = Wires::new(|_| {});
     let mut chip = Sx1255::new(wires.clone()).unwrap();
     chip.receive(&SETTINGS).unwrap();
-    wires.0.borrow_mut().power_up();
+    wires.chip().power_up();
     assert!(chip.check().is_err());
     // It can be set up again.
     chip.receive(&SETTINGS).unwrap();
     chip.check().unwrap();
-    wires.0.borrow_mut().never_locks = true;
+    wires.chip().never_locks = true;
     let error = chip.check().unwrap_err().to_string();
     assert!(error.contains("lost its lock"), "{error}");
 }
@@ -318,12 +132,12 @@ fn what_changes_behind_its_back_is_noticed() {
     let mut chip = Sx1255::new(wires.clone()).unwrap();
     chip.receive(&SETTINGS).unwrap();
     // The gain only, and it still receives.
-    wires.0.borrow_mut().registers[0x0C] ^= 0x02;
+    wires.chip().registers[0x0C] ^= 0x02;
     let error = chip.check().unwrap_err().to_string();
     assert!(error.contains("0x0c"), "{error}");
-    wires.0.borrow_mut().registers[0x0C] ^= 0x02;
+    wires.chip().registers[0x0C] ^= 0x02;
     chip.check().unwrap();
-    wires.0.borrow_mut().silent = true;
+    wires.chip().silent = true;
     let error = chip.check().unwrap_err().to_string();
     assert_eq!(error, "the chip sends no samples");
 }
@@ -408,4 +222,309 @@ fn samples_have_i_first_and_the_lowest_byte_first() {
         &mut iq,
     );
     assert_eq!(iq, [Complex32::new(0.5, -1.0)]);
+}
+
+const TX: TxSettings = TxSettings {
+    channel_hz: 441_150_000,
+    ppm: 0.0,
+    gain_db: -30.0,
+};
+
+/// A clock and a watchdog, both of the test.
+struct Beside {
+    wires: Wires,
+    watchdog: Watchdog,
+    now: Duration,
+}
+
+impl Beside {
+    fn new(wires: &Wires) -> Self {
+        Beside {
+            wires: wires.beside(),
+            watchdog: Watchdog::default(),
+            now: Duration::from_secs(1000),
+        }
+    }
+
+    /// Lets it look for so long, while so many samples come each time. Stops at an act, or
+    /// when the transmitter is off, and says when.
+    fn watch(&mut self, time: Duration, samples: u64) -> (Option<Act>, Duration) {
+        let start = self.now;
+        let mut count = 0;
+        while self.now < start + time {
+            count += samples;
+            let act = self.watchdog.look(&mut self.wires, self.now, Some(count));
+            let off = self.wires.register(0) & 0x0C == 0;
+            if act.is_some() || off {
+                return (act, self.now - start);
+            }
+            self.now += PAUSE;
+        }
+        (None, time)
+    }
+}
+
+fn receiving() -> (Wires, Sx1255<Wires>) {
+    let wires = Wires::new(|_| {});
+    let mut chip = Sx1255::new(wires.clone()).unwrap();
+    chip.receive(&SETTINGS).unwrap();
+    (wires, chip)
+}
+
+fn proof(wires: &Wires, chip: &mut Sx1255<Wires>) -> WatchdogProof {
+    chip.leave_to_watchdog(&TX).unwrap();
+    let (act, _) = Beside::new(wires).watch(Duration::from_secs(2), 0);
+    assert_eq!(act, None, "that is no news");
+    let proof = chip.watched().unwrap().unwrap();
+    chip.silence().unwrap();
+    proof
+}
+
+fn transmitting() -> (Wires, Sx1255<Wires>) {
+    let (wires, mut chip) = receiving();
+    let proof = proof(&wires, &mut chip);
+    assert_eq!(wires.chip().aired, [], "the check was on the air");
+    chip.transmit(&TX, proof).unwrap();
+    (wires, chip)
+}
+
+#[test]
+fn it_transmits_on_the_channel_and_goes_on_receiving() {
+    let (wires, mut chip) = transmitting();
+    chip.on_air().unwrap();
+    chip.check().unwrap();
+    {
+        let chip = wires.chip();
+        assert_eq!(chip.registers[0x00], 0x0F);
+        // 0 dB in the converter, and 30 dB less than the most in the mixer.
+        assert_eq!(chip.registers[0x08], 0x30);
+        let hz = f64::from(chip.tx_word()) * 32e6 / 1_048_576.0;
+        assert!((hz - 441.15e6).abs() < 15.3);
+        assert_eq!((chip.rate(), chip.bits()), (SAMPLE_RATE, Some(32)));
+        assert_eq!(chip.mistakes, [] as [String; 0]);
+    }
+    chip.silence().unwrap();
+    assert_eq!((wires.register(0x00), wires.register(0x08)), (0x03, 0x00));
+    assert!(chip.on_air().is_err());
+    chip.check().unwrap();
+}
+
+#[test]
+fn a_drop_or_a_panic_switches_it_off() {
+    let (wires, chip) = transmitting();
+    drop(chip);
+    assert_eq!(wires.register(0x00), 0x00);
+    let (wires, chip) = transmitting();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _chip = chip;
+        panic!("on purpose");
+    }));
+    assert!(result.is_err());
+    assert_eq!(wires.register(0x00), 0x00);
+    // Without SPI, the reset pin does it.
+    let (wires, chip) = transmitting();
+    wires.chip().fails_after = Some(0);
+    drop(chip);
+    expect_no_transmitter(&wires);
+}
+
+#[test]
+fn it_does_not_transmit_without_a_clock_or_elsewhere() {
+    let (wires, mut chip) = receiving();
+    for settings in [
+        TxSettings {
+            channel_hz: 441_000_000,
+            ..TX
+        },
+        TxSettings {
+            gain_db: -19.0,
+            ..TX
+        },
+    ] {
+        let proof = proof(&wires, &mut chip);
+        assert!(chip.transmit(&settings, proof).is_err());
+        assert_eq!(wires.chip().aired, []);
+    }
+    let wires = Wires::new(|_| {});
+    let mut chip = Sx1255::new(wires.clone()).unwrap();
+    let proof = proof(&wires, &mut chip);
+    let error = chip.transmit(&TX, proof).unwrap_err().to_string();
+    assert!(error.contains("no clock"), "{error}");
+    assert_eq!(wires.chip().aired, []);
+}
+
+#[test]
+fn it_stays_off_if_the_transmitter_does_not_lock() {
+    let (wires, mut chip) = receiving();
+    let proof = proof(&wires, &mut chip);
+    wires.chip().tx_never_locks = true;
+    let error = chip.transmit(&TX, proof).unwrap_err().to_string();
+    assert_eq!(error, "the transmitter's oscillator does not lock");
+    expect_no_transmitter(&wires);
+    assert_eq!(wires.chip().mistakes, [] as [String; 0]);
+    // It receives as before.
+    chip.check().unwrap();
+}
+
+/// Once, or from then on. In the end the transmitter is off, and there was nothing on the
+/// air that must not be.
+#[test]
+fn wires_that_fail_while_transmitting_leave_it_off() {
+    let (wires, mut chip) = receiving();
+    let start = wires.chip().accesses;
+    let proof_at = |wires: &Wires, chip: &mut Sx1255<Wires>| {
+        let proof = proof(wires, chip);
+        wires.chip().accesses = start;
+        proof
+    };
+    let first = proof_at(&wires, &mut chip);
+    chip.transmit(&TX, first).unwrap();
+    let all = wires.chip().accesses - start;
+    assert!(all > 15);
+    for once in [true, false] {
+        for n in start..start + all {
+            let (wires, mut chip) = receiving();
+            let proof = proof_at(&wires, &mut chip);
+            if once {
+                wires.chip().fails_at = Some(n + 1);
+            } else {
+                wires.chip().fails_after = Some(n);
+            }
+            let error = chip.transmit(&TX, proof).unwrap_err().to_string();
+            assert_eq!(error, "the wires fail", "{n}");
+            expect_no_transmitter(&wires);
+            assert_eq!(wires.chip().mistakes, [] as [String; 0], "{n}");
+        }
+    }
+}
+
+/// Then only the reset pin helps.
+#[test]
+fn a_transmitter_that_cannot_be_switched_off_is_held_in_reset() {
+    let (wires, mut chip) = transmitting();
+    wires.chip().stuck = Some(0x00);
+    assert!(chip.silence().is_err());
+    expect_no_transmitter(&wires);
+    let error = chip.check().unwrap_err().to_string();
+    assert!(error.contains("held in reset"), "{error}");
+}
+
+#[test]
+fn a_transmitter_that_is_cut_off_is_noticed() {
+    let (wires, mut chip) = transmitting();
+    // The amplifier alone.
+    wires.chip().registers[0] = 0x07;
+    assert!(chip.on_air().is_err());
+    wires.chip().registers[0] = 0x0F;
+    chip.on_air().unwrap();
+    wires.chip().tx_never_locks = true;
+    let error = chip.on_air().unwrap_err().to_string();
+    assert!(error.contains("lost its lock"), "{error}");
+}
+
+#[test]
+fn the_watchdog_cuts_off_a_transmitter_without_samples() {
+    let (wires, mut chip) = transmitting();
+    let mut beside = Beside::new(&wires);
+    // Nothing for a minute while they come.
+    let minute = Duration::from_secs(60);
+    assert_eq!(beside.watch(minute, 25_000), (None, minute));
+    let (act, after) = beside.watch(minute, 0);
+    assert_eq!(act, Some(Act::Off("no samples".into())));
+    assert!((500..=1000).contains(&after.as_millis()), "{after:?}");
+    // It goes on receiving, and the hotspot sees what has happened.
+    assert_eq!((wires.register(0x00), wires.register(0x08)), (0x03, 0x00));
+    chip.check().unwrap();
+    assert!(chip.on_air().is_err());
+    assert_eq!(wires.chip().mistakes, [] as [String; 0]);
+}
+
+#[test]
+fn the_watchdog_knows_the_time_limit() {
+    let (wires, _chip) = transmitting();
+    let mut beside = Beside::new(&wires);
+    let (act, after) = beside.watch(Duration::from_secs(300), 25_000);
+    assert_eq!(act, Some(Act::Off("on for too long".into())));
+    assert!((185_000..186_000).contains(&after.as_millis()), "{after:?}");
+    expect_no_transmitter(&wires);
+    // The next one has all of its time again.
+    wires.chip().registers[0] = 0x0F;
+    let (act, after) = beside.watch(Duration::from_secs(170), 25_000);
+    assert_eq!((act, after.as_secs()), (None, 170));
+}
+
+/// Without SPI the watchdog needs the reset pin, which it gets once the hotspot has ended.
+#[test]
+fn the_watchdog_resets_a_chip_that_does_not_listen() {
+    let faults: [fn(&mut fake::Chip); 2] = [|c| c.stuck = Some(0x00), |c| c.fails_after = Some(0)];
+    for fault in faults {
+        let (wires, chip) = transmitting();
+        // It was killed.
+        std::mem::forget(chip);
+        {
+            let mut chip = wires.chip();
+            fault(&mut chip);
+            chip.pin_taken = true;
+        }
+        let mut beside = Beside::new(&wires);
+        let (act, _) = beside.watch(Duration::from_secs(2), 0);
+        assert!(matches!(act, Some(Act::Failed(_))), "{act:?}");
+        assert!(wires.chip().transmits());
+        wires.chip().pin_taken = false;
+        let (act, _) = beside.watch(Duration::from_secs(2), 0);
+        let Some(Act::Off(why)) = act else {
+            panic!("{act:?}");
+        };
+        assert!(why.starts_with("no samples, with a reset"), "{why}");
+        // The next hotspot finds a chip that works.
+        assert!(!wires.chip().in_reset);
+        expect_no_transmitter(&wires);
+    }
+}
+
+/// Only the watchdog's own mark is a proof, and only after it was asked for.
+#[test]
+fn nothing_else_passes_for_the_watchdog() {
+    let (wires, mut chip) = receiving();
+    assert!(chip.watched().unwrap().is_none());
+    chip.leave_to_watchdog(&TX).unwrap();
+    assert!(!wires.chip().transmits());
+    assert!(chip.watched().unwrap().is_none());
+    // Another program switches off.
+    let mark = wires.register(0x06);
+    wires.beside().write(0x00, &[0x03]).unwrap();
+    assert!(chip.watched().unwrap().is_none());
+    // The mark, but the oscillator is on.
+    wires.beside().write(0x06, &[mark.wrapping_add(1)]).unwrap();
+    wires.beside().write(0x00, &[0x07]).unwrap();
+    assert!(chip.watched().unwrap().is_none());
+    // Both, but too late.
+    wires.beside().write(0x00, &[0x03]).unwrap();
+    assert!(chip.watched().unwrap().is_some());
+    chip.silence().unwrap();
+    assert!(chip.watched().unwrap().is_none());
+}
+
+#[test]
+fn the_watchdog_leaves_a_receiver_alone() {
+    let (wires, mut chip) = receiving();
+    let before = wires.chip().registers;
+    let (mut watchdog, mut beside) = (Watchdog::default(), wires.beside());
+    for n in 0..50 {
+        assert_eq!(watchdog.look(&mut beside, PAUSE * n, None), None);
+    }
+    assert_eq!(wires.chip().registers, before);
+    chip.check().unwrap();
+}
+
+/// Lines as Linux 6.18 writes them, sound/core/pcm.c.
+#[test]
+fn the_samples_given_to_linux_are_counted() {
+    let status = "state: RUNNING\nowner_pid   : 1234\ntrigger_time: 1234.567890123\n\
+                  tstamp      : 1240.123456789\ndelay       : 16000\navail       : 384\n\
+                  avail_max   : 1024\n-----\nhw_ptr      : 1048576\nappl_ptr    : 1064960\n";
+    assert_eq!(given(status), Some(1_064_960));
+    for none in ["closed\n", "", "appl_ptr    : x\n", "hw_ptr      : 5\n"] {
+        assert_eq!(given(none), None, "{none}");
+    }
 }

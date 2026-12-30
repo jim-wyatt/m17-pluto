@@ -2,6 +2,7 @@
 //!
 //! radio (`source`) -> `relay` -> reflector (`m17-net`) -> `playout` -> `Output`
 //!                                                              \-> `air` -> `transmitter` -> `pluto_sink`
+//!                                                                                      or `board_sink`
 //!
 //! `relay`, `playout` and `air` have no I/O and take the time as an argument.
 //! `run` connects them, and tells `status` what happens, for the page `web`
@@ -10,10 +11,16 @@
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
 pub mod air;
+// The board that a program for a Pluto has no use for.
+#[cfg(not(target_arch = "arm"))]
+pub mod board_sink;
 pub mod config;
 #[cfg(test)]
 #[path = "../../m17-radio/src/fake.rs"]
 mod fake;
+#[cfg(all(test, not(target_arch = "arm")))]
+#[path = "../../m17-radio/src/fake_sx1255.rs"]
+mod fake_sx1255;
 pub mod json;
 pub mod playout;
 pub mod pluto_sink;

@@ -13,7 +13,7 @@ checks or a release needs them.
 | `merge-pr.sh PR WORKTREE` | Merges a pull request, but only if every check is green |
 | `pr-times.sh BRANCH` | How long each check on GitHub took |
 | `program-size.sh WORKTREE` | The size of the Pluto's programs, plain and compressed |
-| `break-sx1255.py WORKTREE` | Breaks the SX1255 code in 19 ways, and says whether the tests notice |
+| `break-sx1255.py WORKTREE` | Breaks the SX1255 code in 59 ways, and says whether the tests notice |
 | `r1-emulator/` | Starts the PlutoSky R1's own Linux in QEMU |
 | `pi-emulator/` | Starts Raspberry Pi's Linux with the SX1255 board's overlay in QEMU |
 

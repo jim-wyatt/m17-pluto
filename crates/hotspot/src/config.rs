@@ -110,7 +110,8 @@ pub struct Transmit {
     pub enabled: bool,
     /// Channel access number, 0 to 15.
     pub can: u8,
-    /// From -89.75 to `TX_MAX_GAIN_DB`. 0 would be about 9 dBm on a Pluto.
+    /// From -89.75, or -39 on an SX1255, to `TX_MAX_GAIN_DB`. 0 would be about 9 dBm on a
+    /// Pluto.
     pub gain_db: f64,
 }
 
@@ -375,9 +376,14 @@ impl Config {
         if self.transmit.can > 15 {
             return Err("transmit.can must be 0 to 15".into());
         }
-        if !(-89.75..=TX_MAX_GAIN_DB).contains(&self.transmit.gain_db) {
+        let lowest = if sx1255 {
+            sx1255::TX_MIN_GAIN_DB
+        } else {
+            -89.75
+        };
+        if !(lowest..=TX_MAX_GAIN_DB).contains(&self.transmit.gain_db) {
             return Err(format!(
-                "transmit.gain_db must be -89.75 to {TX_MAX_GAIN_DB}"
+                "transmit.gain_db must be {lowest} to {TX_MAX_GAIN_DB}{with}"
             ));
         }
         if let Some(web) = &self.web

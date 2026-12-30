@@ -137,11 +137,14 @@ END
         cat <<'END'
 It can only use the radio of the board it runs on. Copy hotspot.example.toml to
 hotspot.toml, and in it set your callsign. For M17's SX1255 board on a Raspberry Pi
-set `uri = "sx1255:"`: nobody has tried that yet, and it only receives. For a radio
-like the Pluto's set `uri = "local:"`. Then:
+set `uri = "sx1255:"`: nobody has tried that yet. For a radio like the Pluto's set
+`uri = "local:"`. Then:
 
     ./hotspot hotspot.toml --check     # uses no radio
     ./hotspot hotspot.toml
+
+It only receives, unless you allow more. To transmit with an SX1255 it needs
+sx1255-watchdog, which is here, too. docs/configuration.md in the repository says how.
 END
         ;;
     x86_64)
@@ -212,11 +215,14 @@ for target in $targets; do
         cp crates/iio/libiio/COPYING_MIT.txt "$folder/licences/libiio-mit.txt"
     fi
     [ "$arch" != armv7 ] || cp -R --parents device/*.sh device/r1 device/README.md "$folder"
-    cp "${CARGO_TARGET_DIR:-target}/$triple/release/hotspot" \
-        "${CARGO_TARGET_DIR:-target}/$triple/release/m17-tunnel" "$folder"
+    built=${CARGO_TARGET_DIR:-target}/$triple/release
+    cp "$built/hotspot" "$built/m17-tunnel" "$folder"
+    if [ "$arch" = aarch64 ]; then
+        cp "$built/sx1255-watchdog" "$folder"
+        cp --parents device/sx1255-watchdog.service "$folder"
+    fi
     # The build must not carry the folder names of who made it.
-    ! grep -qF "$HOME" "$folder/hotspot" "$folder/m17-tunnel" ||
-        fail "the $arch programs contain $HOME"
+    ! grep -d skip -qF "$HOME" "$folder"/* || fail "the $arch programs contain $HOME"
     pack "$name-$arch"
 done
 

@@ -1,9 +1,10 @@
-//! The samples of the SX1255 board, from programs that stand in for `arecord`. The wires
-//! need the board, or a Raspberry Pi's kernel.
+//! The samples of the SX1255 board, with programs that stand in for `arecord` and `aplay`.
+//! The wires need the board, or a Raspberry Pi's kernel.
 
 #![cfg(not(target_arch = "arm"))]
 
-use m17_radio::hat::Samples;
+use m17_radio::hat::{Playback, Samples};
+use num_complex::Complex32;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -105,4 +106,57 @@ fn silence_is_an_error_before_long() {
     let error = samples.read(&mut Vec::new()).unwrap_err().to_string();
     assert_eq!(error, "no samples come from the SX1255");
     assert!((2..10).contains(&start.elapsed().as_secs()));
+}
+
+/// If this program is killed, `aplay` has to end too: its input does.
+#[test]
+fn what_is_played_arrives_whole_and_then_it_ends() {
+    let path = file("played.raw");
+    let script = format!("exec cat >'{}'", path.display());
+    let mut playback = Playback::to_program(Command::new("sh").args(["-c", &script])).unwrap();
+    for n in 1..=20 {
+        let z = Complex32::new(n as f32 / 32.0, 0.0);
+        playback.write(&vec![z; BLOCK]).unwrap();
+    }
+    playback.finish().unwrap();
+    let bytes = fs::read(&path).unwrap();
+    // 131 ms of silence first.
+    assert_eq!(bytes.len(), (16_384 + 20 * BLOCK) * 8);
+    assert!(bytes[..16_384 * 8].iter().all(|&b| b == 0));
+    let mut iq = Vec::new();
+    m17_radio::sx1255::unpack(&bytes[16_384 * 8..], &mut iq);
+    for (n, block) in (1..).zip(iq.chunks(BLOCK)) {
+        let want = 0.7 * n as f32 / 32.0;
+        assert!(
+            block
+                .iter()
+                .all(|z| (z.re - want).abs() < 1e-6 && z.im == 0.0)
+        );
+    }
+}
+
+#[test]
+fn a_player_that_does_not_end_is_ended() {
+    let path = file("player");
+    let _ = fs::remove_file(&path);
+    let script = format!(
+        "echo $$ >'{0}.new'; mv '{0}.new' '{0}'; cat >/dev/null; exec sleep 60",
+        path.display()
+    );
+    let playback = Playback::to_program(Command::new("sh").args(["-c", &script])).unwrap();
+    let process = format!("/proc/{}", fs::read_to_string(&path).unwrap().trim());
+    assert!(Path::new(&process).exists());
+    let start = Instant::now();
+    let error = playback.finish().unwrap_err().to_string();
+    assert_eq!(error, "the SX1255 does not finish");
+    assert!(start.elapsed() < Duration::from_secs(5));
+    assert!(!Path::new(&process).exists());
+}
+
+#[test]
+fn a_player_that_fails_at_the_end_is_an_error() {
+    let script = "cat >/dev/null; echo 'aplay: xrun:1630: write error' >&2; exit 1";
+    let playback = Playback::to_program(Command::new("sh").args(["-c", script])).unwrap();
+    let error = playback.finish().unwrap_err().to_string();
+    assert_eq!(error, "aplay: xrun:1630: write error");
 }

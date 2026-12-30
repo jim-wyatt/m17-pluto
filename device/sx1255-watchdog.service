@@ -1,0 +1,18 @@
+# Runs sx1255-watchdog on a Raspberry Pi with M17's SX1255 board, from the start and for
+# ever. See docs/configuration.md#transmit-with-the-sx1255-board.
+
+[Unit]
+Description=Transmit watchdog for the SX1255 board
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/local/bin/sx1255-watchdog
+Restart=always
+RestartSec=1
+DynamicUser=yes
+SupplementaryGroups=spi gpio
+ProtectHome=yes
+PrivateNetwork=yes
+
+[Install]
+WantedBy=multi-user.target

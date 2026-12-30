@@ -31,7 +31,7 @@ pub fn summary(config: &Config, tx: TxMode) -> String {
         (TxMode::Radio, Ok(_)) => "on".into(),
         (TxMode::File, Ok(_)) => "to a file, not the radio".into(),
         (TxMode::Off, Ok(_)) => "off, add --transmit to switch it on".into(),
-        (_, Err(_)) if !config.transmit.enabled && !radio.is_sx1255() => {
+        (_, Err(_)) if !config.transmit.enabled => {
             "off, it needs enabled = true under [transmit] and also --transmit".into()
         }
         (_, Err(why)) => format!("off, {why}"),

@@ -14,3 +14,4 @@ pub mod hat;
 pub mod pluto;
 pub mod sim;
 pub mod sx1255;
+pub mod watchdog;

@@ -59,10 +59,13 @@ what you see in an [issue](https://github.com/jim-wyatt/m17-pluto/issues).
 | `/dev/spidev0.0: Permission denied` | Add your user to the groups: `sudo usermod -aG spi,gpio,audio $USER`, then log in again |
 | `there is no pin named SX1255_RESET` | As both above |
 | `no SX1255 answers` | Is the board pushed onto all 40 pins? |
-| `arecord is missing, ...` | `sudo apt install alsa-utils` |
+| `arecord is missing, ...`, `aplay is missing, ...` | `sudo apt install alsa-utils` |
 | `arecord: ... audio open error: ...` | `arecord -l` has to list a card `SX1255`. If it is busy, another program records from it |
 | `no samples come from the SX1255` | The chip was set up but sends no clock. Restart the Raspberry Pi |
 | `register ... of the SX1255 holds ...` | The chip has reset itself. Now and then is no harm. If it goes on, look at the power supply: `vcgencmd get_throttled` should say `0x0` |
+| `the SX1255 had to be held in reset` | The hotspot could not switch the transmitter off over SPI, so it used the reset pin. Look at the power supply and the 40 pins before you transmit again |
+| `TX: ... samples came too late, leaving gaps` | The Raspberry Pi was busy with something else for more than 0.1 s |
+| `TX: ... something switched the transmitter off` | The watchdog did, or the chip has reset itself. `journalctl -u sx1255-watchdog` shows which |
 
 ### The radio is ready, but nothing is heard
 
@@ -202,12 +205,14 @@ Use one of the [ten channels](configuration.md), or leave transmitting off.
 `--check` reports this too. On a Pluto the hotspot then does not start at all,
 also not to receive: the log says `not started: ...` with the reason.
 
-### `error: TX: the transmit watchdog is not running on the board, see device/README.md...`
+### `error: TX: the transmit watchdog is not running ...`
 
 Install the [watchdog](../device/README.md#transmit-watchdog). On the Pluto,
-`ps | grep tx-watchdog` shows whether it runs.
+`ps | grep tx-watchdog` shows whether it runs. An SX1255 has
+[another one](configuration.md#transmit-with-the-sx1255-board):
+`systemctl status sx1255-watchdog`.
 
-### `TX: transmitting is refused until the watchdog on the Pluto passes a check, ...`
+### `TX: transmitting is refused until the transmit watchdog passes a check, ...`
 
 After every transmission the hotspot lets the watchdog switch the transmitter off,
 to see that it still works. This time it did not, or the radio failed, and the end
@@ -221,10 +226,12 @@ watchdog passes. The status page shows `Transmitting refused`. Receiving goes on
   one`: the watchdog is older than the hotspot, and `device/install-watchdog.sh`
   updates it. Or another program is using the same Pluto, such as a hotspot that is
   installed on it: stop that one with `sh /mnt/jffs2/hotspot.sh stop`.
+- `the transmit watchdog is not running, see docs/configuration.md`: the one for an
+  SX1255 has ended. `journalctl -u sx1255-watchdog` may say why.
 - Anything else is about the radio: see [The radio](#the-radio).
 
 The hotspot checks again every 5 minutes while nobody is heard, and when the radio
-is back after it was away. Then the log says `TX: the watchdog on the Pluto works
+is back after it was away. Then the log says `TX: the transmit watchdog works
 again, transmitting is possible`. If you restart the hotspot before that, it does not
 start with `--transmit`.
 

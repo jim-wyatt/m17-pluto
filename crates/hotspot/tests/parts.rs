@@ -783,6 +783,21 @@ fn an_sx1255_has_limits_of_its_own() {
             "gain_db = 78.1",
             "radio.gain_db must be 0 to 78 with an SX1255",
         ),
+        (
+            "sx1255:",
+            "[transmit]\ngain_db = -39.1",
+            "transmit.gain_db must be -39 to -20 with an SX1255",
+        ),
+        (
+            "sx1255:",
+            "[transmit]\ngain_db = -19.9",
+            "transmit.gain_db must be -39 to -20 with an SX1255",
+        ),
+        (
+            "ip:192.168.2.1",
+            "[transmit]\ngain_db = -90.0",
+            "transmit.gain_db must be -89.75 to -20",
+        ),
         ("ip:192.168.2.1", "gain_db = 74.0", "must be -10 to 73"),
         (
             "ip:192.168.2.1",
@@ -794,20 +809,33 @@ fn an_sx1255_has_limits_of_its_own() {
         assert!(error.contains(want), "{uri} {rest}: {error}");
     }
     parse("sx1255:", "frequency_mhz = 400.02\ngain_db = 78.0").unwrap();
+    parse("sx1255:", "[transmit]\ngain_db = -39.0").unwrap();
     parse("ip:192.168.2.1", "frequency_mhz = 145.0\ngain_db = -10.0").unwrap();
 }
 
-/// Not even into a file.
+/// The same as for a Pluto.
 #[test]
-fn an_sx1255_gets_no_permit() {
-    let config = |uri: &str| {
-        let text =
-            format!("callsign = \"W1AW\"\n[radio]\nuri = \"{uri}\"\n[transmit]\nenabled = true");
-        Config::parse(&text).unwrap()
+fn an_sx1255_needs_a_permit() {
+    let permit = |mhz: &str, enabled: bool, flag: bool| {
+        let text = format!(
+            "callsign = \"W1AW\"\n[radio]\nuri = \"sx1255:\"\nfrequency_mhz = {mhz}\n\
+             [transmit]\nenabled = {enabled}"
+        );
+        Permit::new(&Config::parse(&text).unwrap(), flag)
     };
-    assert!(Permit::new(&config("ip:192.168.2.1"), true).is_ok());
-    let refused = Permit::new(&config("sx1255:"), true).err().unwrap();
-    assert_eq!(refused, "this version only receives with an SX1255");
+    assert_eq!(
+        permit("441.150", true, true).unwrap().frequency_hz(),
+        441_150_000
+    );
+    for (mhz, enabled, flag, why) in [
+        ("441.150", false, true, "transmit.enabled"),
+        ("441.150", true, false, "--transmit"),
+        ("441.000", true, true, "not a hotspot channel"),
+        ("433.500", true, true, "not a hotspot channel"),
+    ] {
+        let refused = permit(mhz, enabled, flag).unwrap_err();
+        assert!(refused.contains(why), "{refused}");
+    }
 }
 
 #[test]
