@@ -170,17 +170,27 @@ work that you may license that way, and say where copied code or data came from.
 
 ## Making a release
 
-For the maintainer:
+For the maintainer. A version is `X.Y.Z`, or `X.Y.Z-alpha.N`, `-beta.N` or `-rc.N` for
+a preview, which GitHub marks as a pre-release and never shows as the latest release.
+Other versions are refused. The steps are the same for both, with `X.Y.Z` standing for
+the whole version, such as `0.1.0-alpha.1`:
 
-1. In a pull request, raise `version` in `Cargo.toml`, and in `CHANGELOG.md` put
-   the changes under `## [X.Y.Z] - DATE`. Correct the text there, in `README.md`
-   and in `SECURITY.md` that says there is no release. In `ci/release.sh`, check
-   what `about` says has run on hardware, and delete the targets that are not to
-   be released.
+1. In a pull request, set `version` in `Cargo.toml`, and bring both lock files up to
+   date:
+
+   ```bash
+   cargo update --workspace
+   cargo update --workspace --manifest-path fuzz/Cargo.toml
+   ```
+
+   In `CHANGELOG.md` put the changes under `## [X.Y.Z] - DATE`. Correct the text there,
+   in `README.md` and in `SECURITY.md` that says there is no release. In
+   `ci/release.sh`, check that what `about`, `dangers` and `preview` say is still true.
+   `targets` there lists the archives to publish.
 2. Look at the files of that pull request's dry run: at the bottom of its Release
-   run, under "Artifacts".
-3. Push a signed tag of the merged commit. GitHub builds it and makes a draft
-   release, which only you can see:
+   run, under "Artifacts". `notes.md` is the text of the release.
+3. Push a [signed tag](#the-key-for-tags) of the merged commit. GitHub builds it and
+   makes a draft release, which only you can see:
 
    ```bash
    git fetch origin
@@ -188,23 +198,48 @@ For the maintainer:
    git push origin vX.Y.Z
    ```
 
-   A tag whose commit is not part of `main` is refused.
+   Do this in a real terminal, as it asks for the passphrase of the key. A tag whose
+   commit is not part of `main`, or has another version, is refused. So is a second run
+   while there is a draft for the tag: delete the draft first, also one that a failed run
+   left unfinished.
 
 4. Download the files of the draft with `gh release download vX.Y.Z` and
    [check them](SECURITY.md#check-a-download). Try the programs.
-5. Publish it by hand, when it is complete. From then on its files and its tag
-   cannot be changed, and no file can be added. Only its text can.
+5. On GitHub, see that the tag shows "Verified" and, for a preview, that the draft is
+   marked as a pre-release. Then publish it by hand, when it is complete. From then on
+   its files and its tag cannot be changed, and no file can be added. Only its text and
+   that mark can.
+6. In another pull request, set `version` to the next number with `-dev`, as in step 1:
+   `0.1.0-dev` after `0.1.0-alpha.1`, and `0.2.0-dev` after `0.1.0`. `--version` then
+   tells a build of `main` from a release. A `-dev` version cannot be released.
 
 Nobody can move or delete a `v*` tag once it is pushed: a rule of the repository
-forbids it. So a mistake is followed by a new version. Before step 5, delete the
-draft first. If you must use the same number, switch the rule "version tags" off for
-as long as it takes to delete the tag, and on again. Signatures already made stay in a
-public log, which does no harm. After step 5, the tag can never be used again, even
-if you delete the release.
+forbids it. So after a mistake start again at step 1, with the next number. Before
+step 5, delete the draft first. If you must use the same number, switch the rule
+"version tags" off for as long as it takes to delete the tag, and on again. Signatures
+already made stay in a public log, which does no harm. After step 5, the tag can never be
+used again, even if you delete the release.
 
 To try the pipeline without a pull request, start the Release workflow by hand, or
 run `ci/release.sh --dry-run /some/new/folder`. That needs `cargo-cyclonedx`. A dry
 run signs and publishes nothing.
+
+### The key for tags
+
+Once, make an SSH key that is used for nothing else, with a passphrase. The last two
+lines have to be run inside the repository:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/m17-tags -C "tags of m17-pluto"
+git config gpg.format ssh
+git config user.signingkey ~/.ssh/m17-tags.pub
+```
+
+On GitHub, under Settings, "SSH and GPG keys", "New SSH key", add the content of
+`~/.ssh/m17-tags.pub` with the key type "Signing Key". GitHub then shows "Verified"
+beside the tag, if `git config user.email` is an address of your account. No rule of the
+repository asks for the signature, so step 5 does. Keep the other file,
+`~/.ssh/m17-tags`, to yourself.
 
 ## Governance
 

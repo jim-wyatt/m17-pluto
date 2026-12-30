@@ -1,5 +1,6 @@
 # Pushing a tag like v0.1.0 makes a draft release. Look at it, then publish it by
-# hand, see CONTRIBUTING.md. ci/release.sh does the work.
+# hand, see CONTRIBUTING.md. ci/release.sh does the work. One like v0.1.0-alpha.1
+# makes a pre-release, which GitHub never calls the latest.
 #
 # A pull request that changes the pipeline, or a start by hand, is a dry run: only
 # the build job runs, and its files stay with the run. A pull request can change
@@ -60,8 +61,9 @@ jobs:
           if-no-files-found: error
 
   # Apart from the build, so that nothing the build runs can write to GitHub or
-  # sign. It takes only files from it, and runs none of them. The signatures say
-  # which workflow and commit made the files, not that they are good.
+  # sign. It takes only files from it, and runs none of them: draft.sh is from the
+  # tagged commit. The signatures say which workflow and commit made the files, not
+  # that they are good.
   publish:
     name: Draft the release
     needs: build
@@ -73,6 +75,9 @@ jobs:
       id-token: write # to sign as this workflow
       attestations: write # to store the signatures
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
@@ -101,8 +106,7 @@ jobs:
       - run: |
           # One signed statement per line, for `gh attestation verify --bundle`.
           cat "$MADE" "$PARTS" >"release/$NAME.intoto.jsonl"
-          gh release create "$TAG" --draft --verify-tag --title "$TAG" \
-              --notes-file release/notes.md release/SHA256SUMS release/m17-hotspot-*
+          ci/draft.sh "$TAG" release
         env:
           NAME: ${{ steps.check.outputs.name }}
           MADE: ${{ steps.made.outputs.bundle-path }}
