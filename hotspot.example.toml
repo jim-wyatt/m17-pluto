@@ -16,7 +16,8 @@ uri = "ip:192.168.2.1"   # "local:" when the hotspot runs on the Pluto itself
 # 441.025, 441.050, 441.075, 441.100, 441.125, 441.150 and 441.175.
 frequency_mhz = 441.150
 # gain_db = 40           # receive gain, automatic if left out
-ppm = 0.0                # how far your Pluto tunes low
+ppm = 0.0                # how far your radio tunes low, at most 25 on a Pluto and 3 on an
+                         # SX1255
 # can = 0                # relay and echo only this channel access number, any if left out
 
 [transmit]

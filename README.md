@@ -431,7 +431,8 @@ Limits:
   hears nothing meanwhile. If transmissions from the reflector follow each other
   faster than that, the later ones lose their beginning.
 - A watchdog that ends while nothing is being sent is noticed only after the next
-  transmission.
+  transmission, which runs without it. With an SX1255 it is also noticed within about 5
+  minutes, if nobody is heard, but a transmission before that still runs without it.
 - Run one hotspot at a time: each switches the transmitter off when it connects to
   the Pluto, and so cuts the other's transmissions. Stop one that is installed on the
   Pluto before you start one on the computer.

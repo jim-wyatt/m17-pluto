@@ -140,6 +140,7 @@ mod tests {
         }
 
         fn reset(&mut self, _high: bool) -> io::Result<()> {
+            self.registers = [0; 0x80];
             Ok(())
         }
 
@@ -180,7 +181,7 @@ mod tests {
         );
         let mut recording = File::open(path).unwrap();
         let recording = file::read(&mut recording, Format::Cs16, usize::MAX / 8).unwrap();
-        for ppm in [-20.0, 0.0, 20.0] {
+        for ppm in [-3.0, 0.0, 3.0] {
             // The first 40 ms go into starting.
             let mut iq = vec![Complex32::default(); 5000];
             iq.extend(&recording);

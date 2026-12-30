@@ -63,9 +63,11 @@ what you see in an [issue](https://github.com/jim-wyatt/m17-pluto/issues).
 | `arecord: ... audio open error: ...` | `arecord -l` has to list a card `SX1255`. If it is busy, another program records from it |
 | `no samples come from the SX1255` | The chip was set up but sends no clock. Restart the Raspberry Pi |
 | `register ... of the SX1255 holds ...` | The chip has reset itself. Now and then is no harm. If it goes on, look at the power supply: `vcgencmd get_throttled` should say `0x0` |
+| `the reset pin does not reset the SX1255` | The hotspot needs that pin to switch the transmitter off when nothing else works, so it does not start without. Is the board pushed onto all 40 pins, and does `gpioinfo` show `SX1255_RESET` at GPIO25? |
 | `the SX1255 had to be held in reset` | The hotspot could not switch the transmitter off over SPI, so it used the reset pin. Look at the power supply and the 40 pins before you transmit again |
 | `TX: ... samples came too late, leaving gaps` | The Raspberry Pi was busy with something else for more than 0.1 s |
 | `TX: ... something switched the transmitter off` | The watchdog did, or the chip has reset itself. `journalctl -u sx1255-watchdog` shows which |
+| Every transmission ends so after half a second, and that log says `no samples` | Does `findmnt -no OPTIONS /proc` show `hidepid`? Then the watchdog cannot see whose samples they are. Mount `/proc` without it |
 
 ### The radio is ready, but nothing is heard
 
@@ -85,7 +87,8 @@ the frequency in MHz and add the result to `ppm`. For example, +882 Hz on
 
 The offset is the difference between the two stations. If your only reference is a
 handheld, its own error is part of it, often as much as 2 ppm. `ppm` moves your
-own transmissions by the same amount.
+own transmissions by the same amount. So the hotspot takes at most 25 for a Pluto and 3 for
+an SX1255: what needs more is a mistake, such as `20` for `2.0`.
 
 With a reference much better than 0.5 ppm, such as a generator locked to GPS,
 [`calibrate`](bench-tests.md#frequency) measures the value and says how certain
@@ -227,8 +230,11 @@ watchdog passes. The status page shows `Transmitting refused`. Receiving goes on
   updates it. Or another program is using the same Pluto, such as a hotspot that is
   installed on it: stop that one with `sh /mnt/jffs2/hotspot.sh stop`.
 - `the transmit watchdog is not running, see docs/configuration.md`: the one for an
-  SX1255 has ended. `journalctl -u sx1255-watchdog` may say why.
+  SX1255 has ended, or waits for the board. `journalctl -u sx1255-watchdog` may say why.
 - Anything else is about the radio: see [The radio](#the-radio).
+
+With an SX1255 this can also come while nothing is sent, as the hotspot looks every 4 to 5
+minutes.
 
 The hotspot checks again every 5 minutes while nobody is heard, and when the radio
 is back after it was away. Then the log says `TX: the transmit watchdog works

@@ -154,8 +154,11 @@ now receive and transmit with this radio, but none of this has been tried on a c
 - **Transmitting, with a watchdog (done in software).** The same ten channels, time
   limits, power limit and off-by-default rule as for the Pluto. A program of its own
   switches the chip off when the hotspot hangs or ends, and the hotspot does not transmit
-  without it.
-- **On the board.** Stages 3, 8, 10 and 11, repeated. The output power has to be
+  without it. An independent review of it has been worked in. What stays open is a crash of
+  Linux itself: [the configuration](docs/configuration.md#transmit-with-the-sx1255-board)
+  says what happens then.
+- **On the board.** The [first steps](docs/bench-tests.md#the-sx1255-board), then stages 3,
+  8, 10 and 11, repeated. The output power has to be
   measured before anything else is connected than a dummy load.
 
 ## M17 features

@@ -5,7 +5,7 @@ use m17_net::{
     link::DEFAULT_PORT,
 };
 use m17_radio::{
-    pluto::{Gain, TX_MAX_GAIN_DB},
+    pluto::{self, Gain, TX_MAX_GAIN_DB},
     sx1255,
 };
 use serde::{Deserialize, Deserializer, de};
@@ -38,7 +38,8 @@ pub struct Radio {
     pub frequency_mhz: f64,
     /// Receive gain in dB. If left out, a Pluto chooses it, and an SX1255 takes a fixed one.
     pub gain_db: Option<f64>,
-    /// How far this device tunes low, in parts per million.
+    /// How far this device tunes low, in parts per million. It moves the transmitter, so there
+    /// is a limit for each radio.
     pub ppm: f64,
     /// Relay and echo only this channel access number. Any if left out.
     pub can: Option<u8>,
@@ -354,8 +355,15 @@ impl Config {
                 tunes.end()
             ));
         }
-        if !(-200.0..=200.0).contains(&self.radio.ppm) {
-            return Err("radio.ppm must be -200 to 200".into());
+        let most = if sx1255 {
+            sx1255::MAX_PPM
+        } else {
+            pluto::MAX_PPM
+        };
+        if !(-most..=most).contains(&self.radio.ppm) {
+            return Err(format!(
+                "radio.ppm must be -{most} to {most}{with}, as the radio's crystal is not further off"
+            ));
         }
         // What the radio chip allows depends on the frequency, within this.
         let gains = if sx1255 {

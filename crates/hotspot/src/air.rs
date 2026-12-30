@@ -59,6 +59,9 @@ pub enum Order {
     Note(String),
     /// See whether transmitting is possible again. Only `run` asks for that.
     Check,
+    /// See whether it still is, after a pause. Only `run` asks for that, too. A
+    /// transmission that comes in between does not wait for it.
+    Recheck,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

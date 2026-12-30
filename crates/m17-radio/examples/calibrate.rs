@@ -13,11 +13,12 @@
 
 use m17_phy::Complex32;
 use m17_radio::file::{self, Format};
-use m17_radio::pluto::{Gain, Pluto, SAMPLE_RATE, Settings, tuning};
+use m17_radio::pluto::{Gain, MAX_PPM, Pluto, SAMPLE_RATE, Settings, tuning};
 use std::{error::Error, f64::consts::TAU, fs::File, io::BufReader, process::ExitCode};
 
-/// How far off a device is looked for. A Pluto is listed at 20 ppm.
-const SEARCH_PPM: f64 = 30.0;
+/// How far off a device is looked for: a little further than the hotspot can correct, to be
+/// able to say so.
+const SEARCH_PPM: f64 = MAX_PPM + 5.0;
 /// The DC spike sits where the device is tuned, so nothing this near counts.
 const DC_GUARD_HZ: f64 = 2_000.0;
 /// Parts of up to 0.7 s that have to agree.
@@ -227,6 +228,13 @@ impl Meter {
         let uncertainty = reference_ppm + calibration.measurement_ppm;
         if uncertainty > MAX_UNCERTAINTY_PPM {
             return Err(not_good_enough(uncertainty));
+        }
+        if calibration.ppm.abs() > MAX_PPM {
+            return Err(format!(
+                "the device would be off by {:.1} ppm, and the hotspot corrects {MAX_PPM} at \
+                 most: is the carrier really on that frequency?",
+                calibration.ppm
+            ));
         }
         Ok(calibration)
     }
@@ -474,6 +482,18 @@ mod tests {
         let why = meter.result(2.0).unwrap_err();
         assert!(why.contains("not good enough"), "{why}");
         assert!(refused(&iq[..384_000]).starts_with("too short"));
+    }
+
+    /// More likely, the carrier is not where it was said to be.
+    #[test]
+    fn a_device_further_off_than_can_be_corrected_is_an_error() {
+        for (ppm, fine) in [(24.5, true), (-24.5, true), (26.0, false), (-26.0, false)] {
+            let iq = samples(100_000.0 + F * ppm * 1e-6, 384_000, 6, 11);
+            let result = measure(F - 100_000.0, 384_000, &iq);
+            assert_eq!(result.is_ok(), fine, "{ppm}: {result:?}");
+            let why = result.err().unwrap_or_default();
+            assert!(fine || why.contains("corrects 25 at most"), "{why}");
+        }
     }
 
     #[test]

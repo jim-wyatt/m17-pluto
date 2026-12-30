@@ -85,6 +85,8 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - The hotspot can receive and transmit with the M17 Project's SX1255 board on a Raspberry
   Pi (`uri = "sx1255:"`). It has never been tried with a real board. To transmit it needs
   `sx1255-watchdog`, a program that switches the transmitter off if the hotspot does not.
+- `radio.ppm` is -25 to 25 for a Pluto and -3 to 3 for an SX1255. It could be up to 200,
+  which could move the transmitter by 88 kHz, also onto 441.000 MHz.
 - IQ recordings can be used in place of the radio, and the transmit signal can be
   written to a file. The M17 receivers of OpenRTX and SDRangel decode that file, in
   software.

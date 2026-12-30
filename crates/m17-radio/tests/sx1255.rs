@@ -7,10 +7,17 @@ use fake::Wires;
 use m17_phy::{Complex32, IQ_RATE, mixer::Mixer, resample::Resampler, rx::Event, rx::Receiver};
 use m17_radio::{
     file::{self, Format},
+    pluto::CHANNELS_HZ,
     sx1255::{Bus, Gain, SAMPLE_RATE, Settings, Sx1255, TxSettings, WatchdogProof, unpack},
-    watchdog::{Act, PAUSE, Watchdog, given},
+    watchdog::{Act, Alive, HOTSPOT, PAUSE, Watchdog, given, introduce, leave_in_reset},
 };
-use std::time::Duration;
+use std::{
+    fs,
+    os::unix::net::UnixDatagram,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
 
 const SETTINGS: Settings = Settings {
     channel_hz: 441.15e6,
@@ -67,6 +74,36 @@ fn a_chip_that_is_not_there_or_unknown_is_an_error() {
     }
     let error = Sx1255::new(Wires::new(|c| c.version = Some(0x21))).err();
     assert!(error.unwrap().to_string().contains("0x21"));
+}
+
+/// It is the last resort, so it has to work before it is needed. Another program had left
+/// the transmitter on.
+#[test]
+fn a_reset_pin_that_does_nothing_is_an_error() {
+    let wires = Wires::new(|c| c.pin_dead = true);
+    let error = Sx1255::new(wires.clone()).err().unwrap().to_string();
+    assert_eq!(error, "the reset pin does not reset the SX1255");
+    expect_no_transmitter(&wires);
+}
+
+/// The datasheet calls the upper bits of `MODE` unused. A real chip may put anything there.
+#[test]
+fn bits_without_a_meaning_do_not_matter() {
+    let wires = Wires::new(|c| c.unused = 0xF0);
+    let mut chip = Sx1255::new(wires.clone()).unwrap();
+    chip.receive(&SETTINGS).unwrap();
+    chip.check().unwrap();
+    let proof = proof(&wires, &mut chip);
+    chip.transmit(&TX, proof).unwrap();
+    chip.on_air().unwrap();
+    // The watchdog switches off without a reset, which would also end the receiver.
+    let (act, _) = Beside::new(&wires).watch(Duration::from_secs(2), 0);
+    assert_eq!(act, Some(Act::Off("no samples".into())));
+    chip.check().unwrap();
+    chip.silence().unwrap();
+    drop(chip);
+    assert!(!wires.chip().in_reset);
+    assert_eq!(wires.register(0x00), 0x00);
 }
 
 #[test]
@@ -505,6 +542,32 @@ fn nothing_else_passes_for_the_watchdog() {
     assert!(chip.watched().unwrap().is_none());
 }
 
+/// A chip that resets itself, as when its supply dips, is off, too. For some settings the
+/// last byte of its frequency is then what the watchdog would have made of it.
+#[test]
+fn a_chip_that_resets_itself_does_not_pass_for_the_watchdog() {
+    let mut met = 0;
+    for channel_hz in CHANNELS_HZ {
+        for hundredth in -300..=300 {
+            let ppm = f64::from(hundredth) / 100.0;
+            let wires = Wires::new(|_| {});
+            // In standby, as when the hotspot starts.
+            let mut chip = Sx1255::new(wires.clone()).unwrap();
+            let settings = TxSettings {
+                channel_hz,
+                ppm,
+                ..TX
+            };
+            chip.leave_to_watchdog(&settings).unwrap();
+            let last = wires.register(0x06);
+            wires.chip().power_up();
+            met += u32::from(wires.register(0x06) == last.wrapping_add(1));
+            assert!(chip.watched().unwrap().is_none(), "{channel_hz} {ppm}");
+        }
+    }
+    assert!(met > 10, "only {met}");
+}
+
 #[test]
 fn the_watchdog_leaves_a_receiver_alone() {
     let (wires, mut chip) = receiving();
@@ -518,13 +581,141 @@ fn the_watchdog_leaves_a_receiver_alone() {
 }
 
 /// Lines as Linux 6.18 writes them, sound/core/pcm.c.
+fn status(player: u32) -> String {
+    format!(
+        "state: RUNNING\nowner_pid   : {player}\ntrigger_time: 1234.567890123\n\
+         tstamp      : 1240.123456789\ndelay       : 16000\navail       : 384\n\
+         avail_max   : 1024\n-----\nhw_ptr      : 1048576\nappl_ptr    : 1064960\n"
+    )
+}
+
+/// Each test needs a name of its own.
+fn folder(name: &str) -> PathBuf {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
 #[test]
-fn the_samples_given_to_linux_are_counted() {
-    let status = "state: RUNNING\nowner_pid   : 1234\ntrigger_time: 1234.567890123\n\
-                  tstamp      : 1240.123456789\ndelay       : 16000\navail       : 384\n\
-                  avail_max   : 1024\n-----\nhw_ptr      : 1048576\nappl_ptr    : 1064960\n";
-    assert_eq!(given(status), Some(1_064_960));
+fn the_samples_a_hotspot_gives_to_linux_are_counted() {
+    let proc = folder("proc");
+    let process = |pid: u32, name: &str, parent: u32| {
+        let folder = proc.join(pid.to_string());
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("comm"), format!("{name}\n")).unwrap();
+        let status = format!("Name:\t{name}\nTgid:\t{pid}\nPid:\t{pid}\nPPid:\t{parent}\n");
+        fs::write(folder.join("status"), status).unwrap();
+    };
+    process(1, "systemd", 0);
+    process(1200, "hotspot", 1);
+    process(1234, "aplay", 1200);
+    assert_eq!(given(&status(1234), &proc), Some(1_064_960));
     for none in ["closed\n", "", "appl_ptr    : x\n", "hw_ptr      : 5\n"] {
-        assert_eq!(given(none), None, "{none}");
+        assert_eq!(given(none, &proc), None, "{none}");
     }
+    // Without a player that Linux knows.
+    assert_eq!(given(&status(99), &proc), None);
+    assert_eq!(given("appl_ptr    : 1064960\n", &proc), None);
+    // The hotspot was killed, and its player has not ended yet.
+    process(1234, "aplay", 1);
+    assert_eq!(given(&status(1234), &proc), None);
+    // Another program plays.
+    process(1300, "bash", 1);
+    process(1234, "aplay", 1300);
+    assert_eq!(given(&status(1234), &proc), None);
+    // Its parent has ended just now.
+    process(1234, "aplay", 1301);
+    assert_eq!(given(&status(1234), &proc), None);
+}
+
+/// With this computer's own `/proc`: a shell that calls itself as the hotspot does, and a
+/// player that it starts.
+#[test]
+fn a_player_whose_hotspot_is_killed_counts_for_nothing() {
+    let script = format!("echo {HOTSPOT} >/proc/$$/comm; sleep 30 >&2 & echo $!; read -r _");
+    let mut hotspot = Command::new("sh")
+        .args(["-c", &script])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut output = std::io::BufReader::new(hotspot.stdout.take().unwrap());
+    std::io::BufRead::read_line(&mut output, &mut line).unwrap();
+    let player: u32 = line.trim().parse().unwrap();
+    let proc = Path::new("/proc");
+    let before = given(&status(player), proc);
+    hotspot.kill().unwrap();
+    hotspot.wait().unwrap();
+    let alive = proc.join(player.to_string()).exists();
+    let after = given(&status(player), proc);
+    let _ = Command::new("kill").arg(player.to_string()).status();
+    assert_eq!((before, alive, after), (Some(1_064_960), true, None));
+}
+
+/// Somebody may have given its file another name, as this test has one.
+#[test]
+fn a_hotspot_is_known_whatever_its_file_is_called() {
+    let mut player = Command::new("sleep").arg("30").spawn().unwrap();
+    let count = || given(&status(player.id()), Path::new("/proc"));
+    let before = count();
+    introduce().unwrap();
+    let after = count();
+    player.kill().unwrap();
+    player.wait().unwrap();
+    assert_eq!((before, after), (None, Some(1_064_960)));
+}
+
+/// When the watchdog has ended, nothing else would switch the transmitter off.
+#[test]
+fn the_end_of_the_watchdog_leaves_the_chip_in_reset() {
+    let (wires, _chip) = transmitting();
+    let mut beside = wires.beside();
+    leave_in_reset(|high| beside.reset(high)).unwrap();
+    assert!(wires.chip().in_reset);
+    expect_no_transmitter(&wires);
+}
+
+/// Or it would restart the watchdog every few seconds.
+#[test]
+fn systemd_hears_from_the_watchdog_each_time_round() {
+    let path = folder("round").join("socket");
+    let systemd = UnixDatagram::bind(&path).unwrap();
+    systemd.set_nonblocking(true).unwrap();
+    let alive = Alive::to(Some(path.into()));
+    let (wires, _chip) = transmitting();
+    let (mut watchdog, mut beside) = (Watchdog::default(), wires.beside());
+    let mut acts = 0;
+    // Samples come at first, and then none.
+    for n in 0..10 {
+        let act = watchdog.round(&mut beside, PAUSE * n, Some(n.min(5).into()), &alive);
+        acts += u32::from(act.is_some());
+        let mut message = [0; 64];
+        assert_eq!(systemd.recv(&mut message).unwrap(), 10, "round {n}");
+    }
+    assert_eq!(acts, 1);
+    expect_no_transmitter(&wires);
+}
+
+#[test]
+fn systemd_is_told_that_the_watchdog_lives() {
+    let path = folder("notify").join("socket");
+    let systemd = UnixDatagram::bind(&path).unwrap();
+    systemd.set_read_timeout(Some(PAUSE)).unwrap();
+    let alive = Alive::to(Some(path.into()));
+    alive.tell();
+    let mut message = [0; 64];
+    let length = systemd.recv(&mut message).unwrap();
+    assert_eq!(&message[..length], b"WATCHDOG=1");
+    // Nobody reads it, and then nobody is there. Neither holds the watchdog up.
+    let start = Instant::now();
+    for _ in 0..5000 {
+        alive.tell();
+    }
+    drop(systemd);
+    alive.tell();
+    Alive::to(None).tell();
+    assert!(start.elapsed() < Duration::from_secs(5));
 }
