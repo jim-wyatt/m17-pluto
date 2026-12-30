@@ -1,0 +1,21 @@
+#!/bin/busybox sh
+# The first program of the emulated Raspberry Pi: shows what the board's overlay brings,
+# and runs the hotspot for a while.
+export PATH=/bin
+/bin/busybox --install -s /bin 2>/dev/null
+mount -t devtmpfs dev /dev
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t debugfs d /sys/kernel/debug
+while read -r m; do insmod "/mods/$m.ko" || echo "cannot load $m"; done </mods/order
+sleep 2
+ls -l /dev/spidev* /dev/gpiochip* /dev/snd
+arecord -l
+export LD_LIBRARY_PATH=/lib/aarch64-linux-gnu
+hotspot /etc/h.toml &
+sleep 10
+grep SX1255_RESET /sys/kernel/debug/gpio
+kill $!
+wait $!
+echo "the hotspot ended with $?"
+poweroff -f
