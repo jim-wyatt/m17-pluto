@@ -133,7 +133,8 @@ Done when all of these hold:
   the text of a text message, with everything from the air escaped and cut to
   length.
 - **Bit error rate test.** A bench tool counts the errors of one (done in software), and
-  another sends one into a load. The hotspot does neither.
+  another sends one into a load (done in software, not tried with a radio). The hotspot
+  does neither.
 - **Reflector.** A packet sent to a reflector's parrot comes back with the same type
   and contents. This works with a simulated reflector, which treats packets as a
   recorded real one did.

@@ -169,8 +169,8 @@ impl Transmitter {
     }
 
     /// Never waits. If the thread has fallen far behind, the order is lost, and
-    /// the thread stops for want of it.
-    pub fn send(&self, order: Order) {
+    /// the thread stops for want of it. Whether it was not lost.
+    pub fn send(&self, order: Order) -> bool {
         let key = order == Order::Key;
         if key {
             // Not left over from the one before, even if this one gets nowhere.
@@ -184,6 +184,12 @@ impl Transmitter {
         if key && !sent {
             self.flags.on_air.store(false, SeqCst);
         }
+        sent
+    }
+
+    /// Who is on the air for longer than this hangs.
+    pub fn patience(&self) -> Duration {
+        self.patience
     }
 
     /// From `Key` until the sink has stopped.
