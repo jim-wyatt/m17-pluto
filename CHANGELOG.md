@@ -64,6 +64,9 @@ not been tried with a real handheld, and has transmitted only through a cable.
   version 1.0. They pass on only what is addressed to them.
 - A bench tool that receives M17's bit error rate test, from the Pluto or a recording,
   and [counts the wrong bits](docs/bench-tests.md#bit-error-rate).
+- A bench tool that [sends such a test](docs/bench-tests.md#send-one-into-a-load) with a
+  Pluto into a dummy load, or writes it to a file. It has not been tried with a radio. The
+  hotspot does not send it.
 - Fewer frames and packets are lost near the limit of reception. In simulation at 8 dB
   of signal to noise, one voice frame in 3000 is lost instead of one in 400.
 - The log no longer promises an echo of a transmission with data, which never came.
@@ -102,3 +105,6 @@ not been tried with a real handheld, and has transmitted only through a cable.
   the radio or a recording, and prints the `ppm` to set.
 - Optional scripts that build M17 firmware for the Radtel RT-950 Pro. That
   firmware has not been flashed or tried by this project.
+- The website shows a 3D view of a hotspot board in design. It has not been built and is
+  not for sale.
+- Forms to report how it did with your radio or board, and for ideas and questions.

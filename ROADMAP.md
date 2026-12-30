@@ -25,10 +25,11 @@ may start before the stages it waits for are done, but it cannot be called done.
 | 6. Known gaps | ✓ Done | Close what a review of the code found | The watchdog is proved again after every transmission and restarted if it ends; a thread that hangs ends the program; every end of a transmission ramps down; a closed output does not stop the hotspot | 5 |
 | 7. Conformance vectors | ✓ Done | Check coding, framing and baseband against the M17 Project's [test vectors](https://github.com/M17-Project/m17-conformance) | Every vector for what the hotspot supports passes in CI, but for four with a clock error 20 times what the specification allows, and each one skipped is [listed with its reason](docs/conformance.md) | 5 |
 | 8. Limits on a real Pluto | ◐ Started | Show the transmit limits on hardware, into a dummy load | `device/bench/limits.sh` passes into a load; with the data cable pulled during a transmission, the transmitter is off within 3 s, three times out of three; the watchdog leaves a mark that no other program makes, so that nothing else passes for it | 6, a dummy load |
+| 8a. Preview release | ◐ Started | Programs to download for tests with a cable or a dummy load, before a real radio has been heard | The files were tried the way a stranger would; the hotspot was installed on the Pluto from its archive; it is published as a pre-release with its limits stated | 8 |
 | 9. Measurements | ◇ Planned | Know the level, frequency and harmonics of what is sent | Output follows the gain setting; the frequency error is measured against a reference and corrected; harmonics are measured with an instrument that is not the Pluto | 8, attenuators, a frequency reference, a spectrum analyser |
 | 10. Receive a handheld | ◇ Planned | Hear a real M17 radio | Ten transmissions of 10 s: ten right callsigns, ten clean ends, no frame lost; sensitivity is measured; every fault has a recording and a test | 6, a handheld with M17, attenuators |
 | 11. Heard by a radio | ◇ Planned | A real radio and a real reflector both ways | The handheld plays back its own ECHO; a reflector's parrot comes back on the air; an hour of live reflector traffic plays without a fault | 9, 10 |
-| 12. First release | ◇ Planned | Programs to download for x86_64 and the Pluto | Stages 6 to 11 are done; the release's files pass the checks in SECURITY.md | 11 |
+| 12. First release | ◇ Planned | `v0.1.0`: programs to download for x86_64 and the Pluto | Stages 6 to 11 are done; the release's files pass the checks in SECURITY.md | 11 |
 | 13. Into an antenna | ◇ Planned | Transmit over the air, legally and cleanly | A 70 cm filter is in line and the harmonics behind it are measured; a limit over several transmissions exists (done in software: 10 minutes in any 15); the identification question in the README is settled | 9, 11, a 70 cm filter |
 | 14. PlutoSky R1 | ◇ Planned | Move the hotspot to the R1, and make the Pluto the test radio | See [below](#plutosky-r1-stage-14) | 8, the board, attenuators |
 | 15. Link data in full | ◐ Started | Pass on every kind of stream and its metadata, and show it | See [features](docs/features.md): voice with data, text and position metadata, signatures and the channel access number are passed on unchanged where the rules allow, and shown on the status page | 7, 12 |
@@ -40,7 +41,7 @@ may start before the stages it waits for are done, but it cannot be called done.
 reference that every FPGA block is compared with, so an error in it would be
 copied into hardware.
 
-Stages 8 to 11, 13, 14 and 17 need hardware. The steps for 8 to 11 are in
+Stages 8 to 11, 13, 14, 16 and 17 need hardware. The steps for 8 to 11 are in
 [bench tests](docs/bench-tests.md). If you have it, a measurement is
 the most useful thing you can send: see
 [Contribute](https://jim-wyatt.github.io/m17-pluto/contribute.html).
@@ -132,7 +133,8 @@ Done when all of these hold:
   the text of a text message, with everything from the air escaped and cut to
   length.
 - **Bit error rate test.** A bench tool counts the errors of one (done in software), and
-  another sends one into a load. The hotspot does neither.
+  another sends one into a load (done in software, not tried with a radio). The hotspot
+  does neither.
 - **Reflector.** A packet sent to a reflector's parrot comes back with the same type
   and contents. This works with a simulated reflector, which treats packets as a
   recorded real one did.
@@ -184,6 +186,9 @@ today, and the stage where that changes.
   of those types are passed on like any other.
 - **More than one reflector, or choosing the module from the radio: undecided.**
 - **Encryption for the status page, and a hashed password: undecided.**
+- **A board of its own: in design, apart from these stages.** The
+  [website](https://jim-wyatt.github.io/m17-pluto/index.html#board) shows a model of it. It
+  has not been built.
 - **Other radios or boards: undecided.** Reports are welcome.
 
 ## Keeping this up to date

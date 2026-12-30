@@ -6,8 +6,9 @@ Bug reports, ideas and pull requests are welcome. Please follow the
 
 ## Reports and ideas
 
-Open an issue: <https://github.com/jim-wyatt/m17-pluto/issues>. The bug form asks for what
-is needed. Leave your callsign and any password out of what you attach.
+Open an issue: <https://github.com/jim-wyatt/m17-pluto/issues/new/choose>. There is a form
+for bugs, one for radios and boards you tried, and one for ideas and questions. Replace
+callsigns with N0CALL and remove passwords.
 
 ## Build and test
 
@@ -98,7 +99,8 @@ python3 -m http.server -b 127.0.0.1 -d target/site
   `cargo run --release -p m17-phy --example eye`.
 - `{{repo}}/PATH#ANCHOR` links to a file on GitHub, and the build checks that the
   file and heading exist.
-- No scripts, no style attributes, and nothing loaded from another host.
+- No scripts, no style attributes, and nothing loaded from another host. The one
+  exception is the 3D view in `site/hardware`, which `build.py` gives a policy of its own.
 
 A push to `main` publishes the site.
 

@@ -11,7 +11,7 @@ reflector" means from the radio to the reflector, "on the air" means from the
 reflector to the radio.
 
 A number under "Stage" is a roadmap stage. "Done" means it works today, as far
-as the tests of stages 1 to 5 show: in software and through a cable, not yet
+as the tests of stages 1 to 7 show: in software and through a cable, not yet
 with a real radio.
 
 ## Physical layer
@@ -21,7 +21,7 @@ with a real radio.
 | 4FSK at 4800 symbols/s, RRC filter, deviation | Sent and received | Done. Measured on hardware: 9 |
 | Preamble, LSF and stream sync bursts, end-of-transmission marker | Sent and received | Done |
 | Packet sync burst | Received, after an LSF that announces a packet | Done. Sending: 16 |
-| BERT preamble and sync burst | Received by a bench tool. The hotspot ignores such a transmission | Done. Sending: 16 |
+| BERT preamble and sync burst | Received and sent by bench tools. The hotspot ignores such a transmission | Done |
 | Randomizer, interleaver, puncturing, convolutional code, Golay, CRC | libm17's, sent and received | Done. Agrees with [independent vectors](conformance.md) |
 | Fixed polarity | A signal of inverted polarity is rejected | Done |
 | Tolerances (carrier 1 kHz, symbol rate 100 ppm, deviation 5 %) | The receiver is tested with carrier and clock errors in simulation. Our transmitter is not measured | 9 |
@@ -78,8 +78,8 @@ with a real radio.
 
 | Feature | Today | Stage |
 |---|---|---|
-| Receiving a packet from the radio | Decoded and checked with its CRC. The log says who sent it, its size and its type. Agrees with [independent vectors](conformance.md) | Done. With a radio: 11 |
-| Passing it to the reflector | If its callsign is in `relay_from`, unchanged. `ECHO` does not answer packets | Done. With a radio: 11 |
+| Receiving a packet from the radio | Decoded and checked with its CRC. The log says who sent it, its size and its type. Agrees with [independent vectors](conformance.md) | Done. With a radio: 16 |
+| Passing it to the reflector | If its callsign is in `relay_from`, unchanged. `ECHO` does not answer packets | Done. With a radio: 16 |
 | A packet from the reflector | Checked, because reflectors pass on damaged ones. Shown in the log and on the status page | 16: on the air |
 | Transmitting a packet | None | 16 |
 | Packet types: raw, AX.25, APRS, 6LoWPAN, IPv4, SMS, Winlink, and any other number | To the reflector, unchanged whatever the type. The status page names these and shows the text of a text message | 16: decide which go on the air |
@@ -90,8 +90,8 @@ with a real radio.
 
 | Feature | Today | Stage |
 |---|---|---|
-| Receiving a bit error rate test | A [bench tool](bench-tests.md#bit-error-rate) finds the place in the sequence and counts wrong bits, from the Pluto or a recording. Agrees with [independent vectors](conformance.md) and with a signal from another M17 program | Done. With a radio: 11 |
-| Transmitting one | None | 16, as a bench tool. Never from or to a reflector |
+| Receiving a bit error rate test | A [bench tool](bench-tests.md#bit-error-rate) finds the place in the sequence and counts wrong bits, from the Pluto or a recording. Agrees with [independent vectors](conformance.md) and with a signal from another M17 program | Done. With a radio: 16 |
+| Transmitting one | A [bench tool](bench-tests.md#send-one-into-a-load), into a dummy load or a file. In a file, the preamble, the first four frames and the end marker equal [independent vectors](conformance.md), a test checks the other frames against the sequence in the specification, and SDRangel recognises it. Not tried with a radio | 16. Never from or to a reflector |
 
 ## Reflector link
 

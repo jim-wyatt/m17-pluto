@@ -15,3 +15,6 @@ m17-radio.workspace = true
 m17-sys.workspace = true
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+
+[dev-dependencies]
+serde_json = "1"

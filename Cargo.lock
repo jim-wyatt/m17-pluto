@@ -182,6 +182,7 @@ dependencies = [
  "m17-radio",
  "m17-sys",
  "serde",
+ "serde_json",
  "toml",
 ]
 

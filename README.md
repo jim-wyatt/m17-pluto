@@ -7,8 +7,9 @@
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18930/badge)](https://www.bestpractices.dev/projects/18930)
 [![Licence: GPL-3.0-or-later](https://img.shields.io/badge/licence-GPL--3.0--or--later-blue)](LICENSE)
 
-A hotspot for M17 amateur digital voice. The radio is an ADALM-Pluto. The program
-runs on a Linux PC or on the Pluto itself.
+M17 is an open digital voice mode for amateur radio, and a hotspot is a low-power
+station at home that links your handheld to other stations over the internet. This one
+uses an ADALM-Pluto as its radio, and runs on a Linux PC or on the Pluto itself.
 
 ![The status page: a station heard on the radio, the reflector link, the radio, the transmitter and the last stations heard](docs/status-page.png)
 
@@ -20,15 +21,16 @@ The website, with how it works and the plan for the FPGA:
 What comes next, and in what order: the [roadmap](ROADMAP.md).
 
 <!-- site:experimental -->
-**It is experimental and has no release yet. It has not yet received a real
-handheld, and has transmitted only through a cable.**
+**It is experimental. There is no release yet: a first preview to download is being
+prepared. It has not yet received a real handheld, and has transmitted only through a
+cable.**
 <!-- /site:experimental -->
 
 What it does:
 
 - receives M17 voice and logs who is talking;
-- relays the callsigns you list to one reflector, and can transmit what the
-  reflector sends;
+- relays your callsign, and others you list, to one reflector, and can transmit what
+  the reflector sends;
 - records a transmission addressed to `ECHO` and sends it back to you;
 - serves a read-only status page;
 - keeps the transmitter off unless you switch it on in two places.
@@ -39,8 +41,15 @@ What to know before you start:
 - **Transmitting is limited to ten channels of one US region's band plan**
   (SERA, 440.925 to 441.175 MHz). If that plan is not yours, do not transmit with
   it. You can still receive.
-- Nothing has been transmitted into an antenna, and harmonics and frequency
-  accuracy have not been measured.
+- **Never connect a handheld's antenna socket to the Pluto.** It destroys the
+  input.
+- Nothing has been transmitted into an antenna. Never do so without a 70 cm
+  filter: one Pluto's own receiver heard the third harmonic only about 5 dB below
+  the signal. Harmonics have not been measured with an instrument, nor frequency
+  accuracy.
+- **The Pluto switches its own transmitter on at every power-up**, until the
+  hotspot or the [watchdog](device/README.md#transmit-watchdog) switches it off. Keep
+  a dummy load on the transmit port, also to receive only.
 - Packets, such as text messages, go from the radio to the reflector, but not from the
   reflector to the radio. The [status page](#status-page) shows them.
 <!-- /site:warnings -->
@@ -51,9 +60,9 @@ More in [Status and limits](#status-and-limits).
 
 | For | You need |
 |---|---|
-| Trying it on a recording | A computer with Ubuntu 26.04, or Windows with WSL2 running it |
-| Receiving | Also an ADALM-Pluto (tested with firmware v0.40) and an M17 radio |
-| Transmitting | Also an amateur radio licence, a dummy load or a filter and antenna, and the [transmit watchdog](device/README.md#transmit-watchdog) on the Pluto |
+| Trying it on a recording | A computer with Ubuntu 26.04 on x86_64, or Windows with WSL2 running it |
+| Receiving | Also an ADALM-Pluto (tested with firmware v0.40), a dummy load for its transmit port, and an M17 radio |
+| Transmitting | Also an amateur radio licence, a dummy load, and the [transmit watchdog](device/README.md#transmit-watchdog) on the Pluto |
 
 The receive frequency can be set from 70 MHz to 6 GHz, but your Pluto has to
 tune there. A stock Pluto tunes 325 to 3800 MHz.
@@ -223,7 +232,8 @@ If the hotspot runs on a Pluto, see [Internet for a Pluto](#internet-for-a-pluto
 Transmitting needs all of these:
 
 1. An amateur radio licence that covers it.
-2. A dummy load on the transmit port, or a filter for the band and an antenna.
+2. A dummy load on the transmit port. An antenna is [stage 13](ROADMAP.md#stages), and
+   never without a 70 cm filter.
 3. `frequency_mhz` set to one of the ten channels: 440.925, 440.950, 440.975,
    441.025, 441.050, 441.075, 441.100, 441.125, 441.150 or 441.175.
 4. The [transmit watchdog](device/README.md#transmit-watchdog) running on the
@@ -233,7 +243,7 @@ Transmitting needs all of these:
 `target/release/hotspot hotspot.toml --check` refuses an enabled transmitter on
 another frequency. It cannot check the watchdog; the hotspot does that when it
 starts and after every transmission. If the watchdog fails, the hotspot
-[refuses to transmit](docs/troubleshooting.md#tx-transmitting-is-refused-until-the-watchdog-on-the-pluto-passes-a-check-)
+[refuses to transmit](docs/troubleshooting.md#tx-transmitting-is-refused-until-the-transmit-watchdog-passes-a-check-)
 until it works again.
 
 Limits in the software: no transmission longer than 180 s, then a pause of 10 s, at
@@ -370,18 +380,20 @@ The hotspot has no voice codec. It passes Codec2 frames through unchanged.
 ## Status and limits
 
 <!-- site:measured -->
-Measured on 27 and 28 December 2026 with one ADALM-Pluto, firmware v0.40, its own
+Measured from 27 to 30 December 2026 with one ADALM-Pluto, firmware v0.40, its own
 transmitter cabled to its own receiver at -40 dB:
 
-- From the radio to a simulated reflector on the PC, for 90 minutes: 663
-  transmissions of up to 8 s, 69,500 frames, all arrived exactly as sent.
-- From that reflector to the radio, for 90 minutes: 795 transmissions at least a
-  second apart, 85,440 frames, all arrived.
+- From the radio to a simulated reflector on the PC, for 90 minutes: 602
+  transmissions of up to 8 s, 61,913 frames, all arrived exactly as sent.
+- From that reflector to the radio, for 90 minutes: 673 transmissions arrived whole, and
+  615 went on the air. The radio heard 608 of them whole, counted in frames; the first 79
+  were also compared byte by byte. The limit of 10 minutes in any 15 left out 58 and cut
+  off 5, and 2 were joined midway after such a rest.
 - An earlier version received 291 transmissions of 1 to 160 s whole: 37,044
   frames, none lost.
 - ECHO sent back all 75 frames of a test transmission.
-- The hotspot used about 41 % of the Pluto's processor and 3 MB of memory. An
-  open status page added under 1 %.
+- The hotspot used about 41 % of the Pluto's processor while receiving, and 3 to 4 MB of
+  memory. An open status page added under 1 %.
 - With the program killed while transmitting, the watchdog switched the
   transmitter off in about 1 s. A transmission of 196 s was cut off at 180 s. When
   a sender vanished, the transmitter was off after 2.6 s.
@@ -410,8 +422,6 @@ Not done or not measured:
   Pluto's own receiver heard the third harmonic (1323 MHz) only about 5 dB below the
   signal: use a 70 cm filter before any antenna.
 - Nobody has pulled the USB cable by hand during a transmission.
-- The two tests of 90 minutes are from before the hotspot checked the watchdog after
-  every transmission. They have not been repeated.
 - Only the ADALM-Pluto has been tried. The same program is meant for the
   PlutoSky R1, but has not run on one.
 - [M17's SX1255 board](docs/configuration.md#the-sx1255-board) for the Raspberry Pi has
@@ -476,7 +486,10 @@ security problems privately, see [SECURITY.md](SECURITY.md).
 
 ## Licence
 
-GPL-3.0-or-later: see [LICENSE](LICENSE). [THIRD-PARTY.md](THIRD-PARTY.md) lists
+GPL-3.0-or-later, but for `site/hardware`: see [LICENSE](LICENSE). That folder is the 3D
+view of a board in design on the [website](https://jim-wyatt.github.io/m17-pluto/index.html#board).
+All rights in the design are reserved: you may look at it, not reuse it. No program needs
+it, and it is not in the downloads. [THIRD-PARTY.md](THIRD-PARTY.md) lists
 the code and data by others, among them libm17 and libiio, and their licences.
 
 This project is not affiliated with Analog Devices, the M17 Project, OpenRTX or

@@ -10,7 +10,16 @@
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+// The name that `bert_tx.rs` knows this crate by.
+#[cfg(test)]
+extern crate self as hotspot;
+
 pub mod air;
+// A bench tool, here only to be tried with the pretended radio. The hotspot has none of it.
+#[cfg(test)]
+#[path = "../examples/bert_tx.rs"]
+#[allow(dead_code)]
+mod bert_tx;
 // The board that a program for a Pluto has no use for.
 #[cfg(not(target_arch = "arm"))]
 pub mod board_sink;
