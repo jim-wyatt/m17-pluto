@@ -1,0 +1,39 @@
+name: My radio or board
+description: You tried it with a handheld, a Pluto or a Linux system, whether it worked or not
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        This is the feedback the project needs most, also when all of it worked.
+        Issues are public. Replace callsigns with N0CALL and remove passwords
+        from everything you paste or attach. Report security problems privately,
+        not here.
+  - type: textarea
+    id: hardware
+    attributes:
+      label: What did you use?
+      description: >-
+        The handheld and its firmware, the Pluto or other board and its firmware,
+        and the computer and its Linux system. Leave out what you did not use.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version, and how you installed it
+      placeholder: Output of `hotspot --version` and "download", or the commit if you built it
+    validations:
+      required: true
+  - type: textarea
+    id: heard
+    attributes:
+      label: What did you do, and what was heard or seen?
+      description: Say what worked and what did not.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Replace callsigns with N0CALL.
+      render: text

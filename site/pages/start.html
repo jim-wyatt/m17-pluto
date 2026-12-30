@@ -7,13 +7,13 @@
 <thead><tr><th scope="col">What you have</th><th scope="col">What you can do</th></tr></thead>
 <tbody>
 <tr><th scope="row">A computer</th><td><a href="#recording">Decode the recording</a> that comes with the source</td></tr>
-<tr><th scope="row">Also an ADALM-Pluto and an M17 radio</th><td><a href="#receive">Receive</a> and log who is talking, and relay to a reflector</td></tr>
-<tr><th scope="row">Also a licence, a dummy load or filtered antenna, and the watchdog</th><td><a href="#transmit">Transmit</a>, on ten channels of one US region's band plan</td></tr>
+<tr><th scope="row">Also an ADALM-Pluto, a dummy load for its transmit port, and an M17 radio</th><td><a href="#receive">Receive</a> and log who is talking, and relay to a reflector</td></tr>
+<tr><th scope="row">Also a licence and the watchdog</th><td><a href="#transmit">Transmit</a>, on ten channels of one US region's band plan</td></tr>
 </tbody>
 </table>
 
 <h2 id="recording">Decode the recording</h2>
-<p>You need Ubuntu 26.04, or Windows with WSL2 running it. First install the build tools, libiio and Rust: <a href="{{repo}}/README.md#quick-start-receive">step 1 of the quick start</a>. Then:</p>
+<p>You need Ubuntu 26.04 on x86_64, or Windows with WSL2 running it. First install the build tools, libiio and Rust: <a href="{{repo}}/README.md#quick-start-receive">step 1 of the quick start</a>. Then:</p>
 <div class="scroll" role="region" tabindex="0" aria-label="Commands to decode the recording">
 <pre><code>git clone --recurse-submodules https://github.com/jim-wyatt/m17-pluto.git
 cd m17-pluto &amp;&amp; cargo build --release -p hotspot
@@ -32,11 +32,11 @@ recording: finished</code></pre>
 <p class="note">The recording was made by another M17 program, not by this one. It plays no sound: the hotspot has no voice codec.</p>
 
 <h2 id="receive">Receive with a Pluto</h2>
-<p>The Pluto has been tested with firmware v0.40. Plug it in, then follow <a href="{{repo}}/README.md#quick-start-receive">steps 5 and 6 of the quick start</a>. Set your radio to the same frequency, use low power, and talk.</p>
+<p>The Pluto has been tested with firmware v0.40. Put a dummy load on its transmit port first, also to receive only: the Pluto switches its transmitter on at every power-up. Then plug it in and follow <a href="{{repo}}/README.md#quick-start-receive">steps 5 and 6 of the quick start</a>. Set your radio to the same frequency, use low power, and talk.</p>
 <div class="warning">
 <!-- readme: handheld -->
 </div>
-<p>No real handheld has been received yet. If you try one, please <a href="contribute.html#measure">say what happened</a>.</p>
+<p>No real handheld has been received yet. If you try one, please <a href="https://github.com/jim-wyatt/m17-pluto/issues/new/choose">say what happened</a>, whether it worked or not.</p>
 <ul>
 <li><a href="{{repo}}/README.md#link-to-a-reflector">Link to a reflector</a></li>
 <li><a href="{{repo}}/README.md#status-page">Watch in a browser</a></li>
@@ -48,8 +48,10 @@ recording: finished</code></pre>
 <h2 id="transmit">Transmit</h2>
 <p>Transmitting is off unless you switch it on in two places. You need an amateur
 radio licence that covers it, and the frequency list may not fit where you live. Nothing has been
-transmitted into an antenna yet, and harmonics have not been measured: use a dummy load, or a filter for
-the band before any antenna. Read these first:</p>
+transmitted into an antenna yet. Use a dummy load. Never use an antenna without a 70 cm filter: one
+Pluto's own receiver heard the third harmonic only about 5 dB below the signal. In the USA it is open
+whether a hotspot may transmit voice unattended (47 CFR 97.109(d)): listen to it while it can transmit,
+and be able to switch it off. Other countries have other rules. Read these first:</p>
 <ul>
 <li><a href="{{repo}}/README.md#transmitting">What transmitting needs, and the limits in the software</a></li>
 <li><a href="{{repo}}/device/README.md#transmit-watchdog">The transmit watchdog on the Pluto</a></li>
