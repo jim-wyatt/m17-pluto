@@ -1,7 +1,12 @@
 //! Transmit a numbered test pattern, for a receiver on the bench. This switches
-//! the transmitter on, with everything that guards the hotspot's own.
+//! the transmitter on. It has the hotspot's channels, highest power, limit of 180 s and
+//! watchdog. In place of the limit of 10 minutes in any 15, it waits after sending.
 //!
-//! cargo run --release -p hotspot --example bench -- CONFIG FRAMES --transmit
+//! cargo run --release -p hotspot --example bench -- CONFIG FRAMES --transmit [--no-rest]
+//!
+//! `--no-rest` is for whoever starts this again and again, and keeps to that limit.
+
+mod rest;
 
 use hotspot::{
     air::Order,
@@ -20,7 +25,7 @@ fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let [path, frames, flag @ ..] = args.as_slice() else {
-        return Err("usage: bench CONFIG FRAMES --transmit".into());
+        return Err("usage: bench CONFIG FRAMES --transmit [--no-rest]".into());
     };
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let config = Config::parse(&text)?;
@@ -28,7 +33,8 @@ fn main() -> Result<(), String> {
     if !(1..=4000).contains(&frames) {
         return Err("1 to 4000 frames".into());
     }
-    let permit = Permit::new(&config, flag == ["--transmit"])?;
+    let no_rest = flag == ["--transmit", "--no-rest"];
+    let permit = Permit::new(&config, no_rest || flag == ["--transmit"])?;
     let lsf = Lsf::new(&config.callsign, "@ALL", TYPE_VOICE_STREAM).map_err(|e| e.to_string())?;
     let mut orders = vec![
         Order::Key,
@@ -47,22 +53,26 @@ fn main() -> Result<(), String> {
     let sink = PlutoSink::new(&permit, &config)?;
     println!("the watchdog works");
     let transmitter = Transmitter::new(&permit, Box::new(sink));
-    let mut due = Instant::now();
+    let start = Instant::now();
+    let (mut due, mut kept) = (start, true);
     for order in orders {
         sleep(due.saturating_duration_since(Instant::now()));
         if matches!(order, Order::Symbols(_)) {
             due += Duration::from_millis(40);
         }
-        transmitter.send(order);
+        kept &= transmitter.send(order);
     }
     while transmitter.on_air() {
         sleep(Duration::from_millis(10));
     }
-    match transmitter.note() {
-        Some(note) => Err(note),
-        None => {
-            println!("sent {frames} frames");
-            Ok(())
-        }
+    let lost = || (!kept).then(|| "it takes the signal too slowly, so a frame was lost".into());
+    let result = transmitter.note().or_else(lost).map_or(Ok(()), Err);
+    match &result {
+        Ok(()) => println!("sent {frames} frames"),
+        Err(note) => println!("failed: {note}"),
     }
+    if !no_rest {
+        rest::rest(start.elapsed(), || false, |line| println!("{line}"));
+    }
+    result
 }

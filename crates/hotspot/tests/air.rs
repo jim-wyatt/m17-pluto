@@ -100,7 +100,7 @@ impl Bench {
                     Receiver::default().process(&iq, &mut events);
                     all.push(events);
                 }
-                Order::Note(_) | Order::Check => {}
+                Order::Note(_) | Order::Check | Order::Recheck => {}
             }
         }
         assert!(!keyed, "left on the air");

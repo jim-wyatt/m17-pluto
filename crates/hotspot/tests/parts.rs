@@ -809,6 +809,19 @@ fn an_sx1255_has_limits_of_its_own() {
             "[transmit]\ngain_db = -19.9",
             "transmit.gain_db must be -39 to -20 with an SX1255",
         ),
+        // A typing error of 2.0, and what puts 441.025 on the calling frequency.
+        ("sx1255:", "ppm = 20.0", "radio.ppm must be -3 to 3 with an"),
+        (
+            "sx1255:",
+            "ppm = -3.01",
+            "radio.ppm must be -3 to 3 with an",
+        ),
+        (
+            "ip:192.168.2.1",
+            "ppm = -56.7",
+            "radio.ppm must be -25 to 25,",
+        ),
+        ("local:", "ppm = 25.1", "radio.ppm must be -25 to 25,"),
         (
             "ip:192.168.2.1",
             "[transmit]\ngain_db = -90.0",
@@ -825,7 +838,8 @@ fn an_sx1255_has_limits_of_its_own() {
         assert!(error.contains(want), "{uri} {rest}: {error}");
     }
     parse("sx1255:", "frequency_mhz = 400.02\ngain_db = 78.0").unwrap();
-    parse("sx1255:", "[transmit]\ngain_db = -39.0").unwrap();
+    parse("sx1255:", "ppm = 3.0\n[transmit]\ngain_db = -39.0").unwrap();
+    parse("ip:192.168.2.1", "ppm = -25.0").unwrap();
     parse("ip:192.168.2.1", "frequency_mhz = 145.0\ngain_db = -10.0").unwrap();
 }
 

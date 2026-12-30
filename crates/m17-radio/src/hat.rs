@@ -3,7 +3,10 @@
 //!
 //! It has never been tried with a board.
 
-use crate::sx1255::{Bus, SAMPLE_RATE, pack, unpack};
+use crate::{
+    sx1255::{Bus, SAMPLE_RATE, pack, unpack},
+    watchdog::leave_in_reset,
+};
 use gpiocdev::{Request, line::Value};
 use num_complex::Complex32;
 use spidev::{SpiModeFlags, Spidev, SpidevOptions, SpidevTransfer};
@@ -26,11 +29,13 @@ const SPI_HZ: u32 = 1_000_000;
 /// Found by its name, which comes with the board. On a Pi without one, whatever is at this
 /// pin is left alone.
 const RESET_LINE: &str = "SX1255_RESET";
+/// What the watchdog calls itself when it has that pin.
+const WATCHDOG: &str = "sx1255-watchdog";
 /// The board's overlay calls the sound card so. Its device 0 is the receiver, and 1 the
 /// transmitter.
 const SOUND: &str = "hw:SX1255,0";
 const SOUND_OUT: &str = "hw:SX1255,1";
-/// What Linux tells about the transmitter's samples.
+/// What Linux tells about the transmitter's samples, see `watchdog::given`.
 pub const SOUND_OUT_STATUS: &str = "/proc/asound/SX1255/pcm1p/sub0/status";
 
 /// Samples in a block: 40 ms.
@@ -107,6 +112,15 @@ impl Wires {
     }
 }
 
+/// Resets the chip, which switches its transmitter off, but only if no other program has the
+/// reset pin. For when the watchdog ends. Raspberry Pi's Linux leaves the pin high after
+/// that, so the chip stays in reset until a hotspot starts. If it did not, the transmitter
+/// would be off all the same.
+pub fn reset_unused() -> io::Result<()> {
+    let pin = Reset::take(WATCHDOG)?;
+    leave_in_reset(|high| pin.set(high))
+}
+
 fn open_spi() -> io::Result<Spidev> {
     let mut spi = Spidev::open(SPI).map_err(|e| within(SPI, &e))?;
     let options = SpidevOptions::new()
@@ -138,7 +152,7 @@ impl Bus for Wires {
     fn reset(&mut self, high: bool) -> io::Result<()> {
         let reset = match self.reset.take() {
             Some(reset) => reset,
-            None => Reset::take("sx1255-watchdog")?,
+            None => Reset::take(WATCHDOG)?,
         };
         let result = reset.set(high);
         // For the next hotspot. The board pulls the pin low.

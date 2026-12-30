@@ -30,10 +30,15 @@ Safety:
 | 1.2 **TRANSMITS**: every way of stopping | Load on transmit | `device/bench/limits.sh dummy-load YOURCALL`, built as in [device/bench](../device/bench/README.md) | 5 lines `ok`, 0 `FAILED` |
 | 1.3 **TRANSMITS**: the data cable is pulled | Load on transmit; the Pluto powered through its **power** socket, so that it stays on | `device/bench/pull.sh dummy-load YOURCALL hand`, see [device/bench](../device/bench/README.md#the-usb-cable-is-pulled) | Transmitter off within 3 s of the pull, 3 times of 3 |
 | 1.4 **TRANSMITS**: the same, hotspot on the Pluto | As 1.3; hotspot on the Pluto with `--transmit`, fed through `m17-tunnel` ([how](#feeding-the-hotspot-from-a-simulated-reflector)) | Send 60 s, pull the data cable after 10 s, plug it in again after a minute, then on the Pluto `grep hotspot: /var/log/messages` and `cat /sys/bus/iio/devices/iio:device*/out_altvoltage1_TX_LO_powerdown` | The `TX: end` line says at most 12 s, and the file reads `1` |
-| 1.5 **TRANSMITS**: heat | Load on transmit | Five transmissions of 170 s with 10 s between, [fed from a simulated reflector](#feeding-the-hotspot-from-a-simulated-reflector); touch the load after the fourth, when it is hottest | 3 `TX: end` lines of 169 to 172 s, a fourth of 75 to 95 s that ends `cut off after 10 minutes on the air in 15`, and no fifth |
+| 1.5 **TRANSMITS**: a bit error rate test goes out | Load on transmit; the hotspot of 1.4 stopped | [`bert_tx`](#send-one-into-a-load) for 60 s | It says `sent 1500 frames, 60.0 s; the transmitter is off`, and no `error`. That shows only that it can be sent: nothing receives it |
+| 1.6 **TRANSMITS**: heat | Load on transmit | Five transmissions of 170 s with 10 s between, [fed from a simulated reflector](#feeding-the-hotspot-from-a-simulated-reflector); touch the load after the fourth, when it is hottest | 3 `TX: end` lines of 169 to 172 s, a fourth of 75 to 95 s that ends `cut off after 10 minutes on the air in 15`, and no fifth |
 
 A cable that also powers the Pluto proves nothing in 1.3 and 1.4: pulling it
 switches the Pluto off.
+
+Leave 15 minutes without a transmission before 1.6, and again before part 2. The hotspot
+keeps to 10 minutes on the air in any 15, but knows nothing of what was sent before it
+started, by itself or by another program.
 
 ## 2. Attenuators
 
@@ -145,7 +150,8 @@ A frame that is lost says little about how close the others were. M17 has a test
 that: the transmitter sends a known sequence of bits, and the receiver counts the wrong
 ones. It needs a transmitter that can do this. `m17-mod --bert` of
 [m17-cxx-demod](https://github.com/mobilinkd/m17-cxx-demod) makes such a signal; whether
-a handheld can depends on its firmware. The hotspot itself cannot send it.
+a handheld can depends on its firmware. The hotspot itself does not send it, but
+[a tool](#send-one-into-a-load) does.
 
 ```bash
 cargo run --release -p m17-radio --example bert -- 441.150 --gain 40
@@ -161,6 +167,71 @@ far; the count begins anew after an end marker. `--file` counts in a recording m
 - In a bad burst the specification has the receiver stop counting and find its place
   again. So with a bad signal the true rate is higher, in simulation up to twice as high. The
   program says how often it happened.
+
+#### Send one, into a load
+
+**`bert_tx` TRANSMITS with a Pluto.** The test carries no callsign, so it is for a dummy
+load and never for an antenna. It has not been tried with a radio yet. It takes the
+hotspot's configuration, with `enabled = true` under `[transmit]`, and a time of 1 to 179
+seconds. `dummy-load` says that there is a load on the transmit port:
+
+```bash
+cargo run --release -p hotspot --example bert_tx -- hotspot.toml 60 --transmit dummy-load
+```
+
+It goes the hotspot's own way to the radio, so these limits hold here, too: the ten
+channels, at most -20 dB, 180 s, and no transmission without the
+[watchdog](../device/README.md#transmit-watchdog). The limit of 10 minutes in any 15 is not
+part of that way. In place of it, the tool sends one test and then waits, with the
+transmitter off, for three quarters of the time it was on. So starting it again and again
+keeps to the limit. It knows nothing of what other programs sent.
+
+Ctrl-C ends the test early, with an end marker. **Wait until it says that the transmitter is
+off.** A second Ctrl-C does not wait: the transmitter may still be on until the watchdog on
+the Pluto switches it off. If in doubt, unplug the Pluto. During the wait after the test,
+Ctrl-C ends the tool, which says how long not to transmit.
+
+To count the errors, another radio has to receive the test. If `bert` runs on the same Pluto,
+**start it first and stop it last**: it switches the transmitter off when it connects and
+when it ends. With loads on both ports it may hear too little to count anything. This has
+not been tried.
+
+This writes the same signal to a file and uses no radio. `bert --file` counts in it:
+
+```bash
+cargo run --release -p hotspot --example bert_tx -- hotspot.toml 10 --transmit --tx-iq test.cs16
+cargo run --release -p m17-radio --example bert -- --file test.cs16 cs16 384000
+```
+
+## The SX1255 board
+
+The first steps with M17's board on a Raspberry Pi, which nobody has taken yet. Do them in
+this order. Set it up as in [the configuration](configuration.md#the-sx1255-board).
+
+Safety: **a 50 ohm load on the transmit connector from the first step to the last, and never
+an antenna.** Nothing but a terminator, or a handheld through 60 dB, on the receive
+connector. If something stays on, pull the Raspberry Pi's plug: a restart does not reset
+the chip.
+
+**Until step 4.5 is measured, do not leave a hotspot with `--transmit` alone on an
+antenna**, also if nothing is to be sent. Every 4 to 5 minutes its check of the watchdog has
+the transmit oscillator on for 0.5 to 0.8 s, and nobody knows yet what leaks out.
+
+| Step | Run | Pass |
+|---|---|---|
+| 4.1 The board is found | `ls /dev/spidev0.0`; `gpioinfo \| grep SX1255`; `arecord -l`; `aplay -l` | Each shows the board. The card is called `SX1255`, with recording as device 0 and playing as device 1 |
+| 4.2 Receive | The hotspot without `--transmit` | `radio: SX1255, ...`, which also means that its registers read back and that the reset pin works. No `overrun` in an hour |
+| 4.3 A handheld | Steps 3.1 and 3.2 with the hotspot | Your callsign, and not a mirror image: a wrong order of I and Q decodes nothing. Write down the best `gain_db` |
+| 4.4 The watchdog alone | Start it, stop the hotspot, reset the chip: with `gpioset`, set the pin `SX1255_RESET` to 1 and then back to 0, as the chip does nothing while it is 1. Then set register 0x00 to 0x05 with the board's own tool | It reads 0x01 again within a second. In the log is no line, as nothing was on the air |
+| 4.5 **TRANSMITS**, by mistake at most: the check | `--transmit`, and nothing to send. Another receiver at the load, or close to it | The hotspot starts. Write down what is heard on the channel during the check, 0.5 to 0.8 s at the start and every 4 to 5 minutes. The datasheet does not say how much the switched-off amplifier lets through |
+| 4.6 Receive during the check | As 4.5, with a handheld that begins to send just then | Its callsign appears as usual |
+| 4.7 **TRANSMITS**: the first time | `gain_db = -39.0`, one echo of 15 s | `TX: end`, no `samples came too late`, no `something switched the transmitter off` |
+| 4.8 **TRANSMITS**: another receiver | As 4.7, received by SDRangel or a handheld | It decodes. Write down the frequency error with `ppm = 0.0`, the deviation, the level of the other sideband, of the carrier in the middle, at 125 kHz and its multiples, and of the harmonics |
+| 4.9 **TRANSMITS**: the carrier | As 4.7. Look at the first 0.13 s, before the signal begins | Its level below the signal is written down. The datasheet gives 8 dB below a signal at -10 dBFS, before a calibration that the hotspot does not do. That would be about 15 dB below ours, and may cost others some range |
+| 4.10 **TRANSMITS**: power | `gain_db` at -39, -30 and -20, a power meter in place of the load | Written down. -20 should be about -15 dBm, and no more than -10 |
+| 4.11 **TRANSMITS**: something hangs or is killed | During a transmission: `kill -9` the hotspot; `kill -STOP` the hotspot; `kill -STOP` its `aplay` | Off within a second, 3 times of 3, and the log of the watchdog says `no samples` |
+| 4.12 **TRANSMITS**: the watchdog is stopped | With the hotspot running and nothing sent or heard: `systemctl stop sx1255-watchdog`, and wait for the refusal. Then `systemctl start sx1255-watchdog`, and wait again. Then `kill -STOP` the watchdog, and wait 10 s | The log says that transmitting is refused, before anything is sent. That can take until the next check, about 5 minutes; a transmission before it would run without a watchdog. After the start, up to 5 minutes later: `the transmit watchdog works again`. After `kill -STOP`, `systemctl status` shows that systemd has started it again |
+| 4.13 **TRANSMITS**: the system goes down | During a transmission: `systemctl reboot`; then `reboot -f` | The first ends in silence. For the second, write down how long the carrier stays |
 
 ## SDRangel
 
@@ -208,6 +279,9 @@ Done on 28 December 2026 with SDRangel 8.4.0, both ways:
 "Sound as" means that the energy in bands of 200 Hz follows that of `c2dec`, Codec2's own
 decoder, with a correlation of 0.86. The same speech shifted by 2 s has 0.25.
 
+A file from [`bert_tx`](#send-one-into-a-load) was tried on 29 December 2026: SDRangel
+recognised the test at once and stayed with it for all of its 10 s.
+
 What to know about version 8.4.0:
 
 - It ends (`Assertion 'synced' failed`) when it takes noise for a bit error rate test,
@@ -233,7 +307,7 @@ module = "A"
 ```
 
 Then, in two terminals beside the hotspot, run the reflector and send from
-another callsign (4250 frames are 170 s; this is 1.5):
+another callsign (4250 frames are 170 s; this is 1.6):
 
 ```bash
 cargo run --release -p m17-net --example reflector
@@ -259,7 +333,8 @@ link the two with `m17-tunnel`, as in
 | 1.2 limits.sh | ok/FAILED: | | |
 | 1.3 Cable pulled | off after s, s, s | | |
 | 1.4 Cable pulled, on the Pluto | s | | |
-| 1.5 Heat | ends of 170 s: /3, then s | | |
+| 1.5 Bit error rate test sent | frames: | | |
+| 1.6 Heat | ends of 170 s: /3, then s | | |
 | 2.1 Gain steps | dB, dB, dB | | |
 | 2.2 Harmonics, first look | dB, dB below | | |
 | 2.3 Frequency | ppm ± | | reference: |

@@ -147,12 +147,17 @@ mod tests {
     use super::*;
     use crate::{
         air::{Air, Order},
+        bert_tx::{Stop, send},
         fake::{Fake, Fault},
         packets::PacketRefusal,
         transmitter::Transmitter,
     };
     use m17_net::packet::PacketDatagram;
-    use std::time::{Duration, Instant};
+    use m17_phy::IQ_RATE;
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
 
     fn sink(fake: &Fake) -> Result<PlutoSink<Fake>, String> {
         let text = "callsign = \"W1AW\"\n[transmit]\nenabled = true\ngain_db = -40.0";
@@ -341,6 +346,77 @@ mod tests {
                 assert!(step > 60);
             }
         }
+    }
+
+    /// The bench tool `bert_tx` goes the hotspot's way: it cannot transmit for longer.
+    #[test]
+    fn a_bit_error_rate_test_is_cut_off_after_180_s() {
+        const FRAME: usize = m17_sys::FRAME_SYMBOLS * 80;
+        for (seconds, cut) in [(2, false), (200, true)] {
+            let fake = Fake::new(1);
+            let text = "callsign = \"W1AW\"\n[transmit]\nenabled = true";
+            let permit = Permit::new(&Config::parse(text).unwrap(), true).unwrap();
+            let t = Transmitter::new(&permit, Box::new(sink(&fake).unwrap()));
+            let aired = Cell::new(0);
+            // Not kept: they are half a gigabyte.
+            let count = || aired.set(aired.get() + fake.board().aired.drain(..).len());
+            // Faster than a real one, but the limit counts samples, too. Fewer frames are
+            // under way than the transmitter's queue holds.
+            let mut asked = 0;
+            let pace = |n: u32| {
+                asked = n as usize;
+                wait(|| {
+                    count();
+                    n as usize <= aired.get() / FRAME + 20 || !t.on_air()
+                });
+            };
+            let result = send(&t, 25 * seconds, &Stop::default(), pace);
+            count();
+            let board = fake.board();
+            assert!(board.is_off() && board.mistakes.is_empty());
+            assert_eq!(board.on_air.len(), 1);
+            // With the silence before and after it.
+            let time = aired.get() as f64 / f64::from(IQ_RATE);
+            if cut {
+                let error = result.unwrap_err();
+                assert!(error.contains("the time limit was reached"), "{error}");
+                assert!(!error.contains("lost"), "{error}");
+                assert!((179.9..180.3).contains(&time), "{time} s");
+                // The tool notices, and does not go on for the 20 s that are left.
+                assert!(asked < 25 * 182, "{asked}");
+            } else {
+                assert_eq!(result, Ok(25 * seconds));
+                assert!((2.08..2.5).contains(&time), "{time} s");
+            }
+        }
+    }
+
+    /// Nor does it wait for ever for a thread that hangs.
+    #[test]
+    fn a_bit_error_rate_test_gives_up_as_the_hotspot_does() {
+        struct Hangs;
+        impl Sink for Hangs {
+            fn start(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn write(&mut self, _: &[Complex32]) -> io::Result<()> {
+                loop {
+                    thread::park();
+                }
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut t = Transmitter::with_limit(Box::new(Hangs), Duration::from_secs(180));
+        assert_eq!(t.patience(), Duration::from_secs(220));
+        t.patience = Duration::from_millis(300);
+        let start = Instant::now();
+        let result = send(&t, 5, &Stop::default(), |_| {});
+        assert!(result.unwrap_err().contains("does not come to an end"));
+        assert!(start.elapsed() >= t.patience && t.on_air());
+        // Dropping it would wait for the thread.
+        std::mem::forget(t);
     }
 
     #[test]

@@ -1,18 +1,33 @@
-# Runs sx1255-watchdog on a Raspberry Pi with M17's SX1255 board, from the start and for
-# ever. See docs/configuration.md#transmit-with-the-sx1255-board.
+# Runs sx1255-watchdog on a Raspberry Pi with M17's SX1255 board, from early in the boot
+# until late in the shutdown. See docs/configuration.md#transmit-with-the-sx1255-board.
 
 [Unit]
 Description=Transmit watchdog for the SX1255 board
+# A restart does not switch the chip off, so this must not wait for the rest of the system.
+# It gives up what the defaults would bring: waiting for sysinit.target, and an end in the
+# shutdown. The latter is below. Before sysinit.target also means that every usual service,
+# and whoever is logged in, ends first, a hotspot that hangs included.
+DefaultDependencies=no
+After=systemd-udevd.service systemd-udev-trigger.service
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
 StartLimitIntervalSec=0
 
 [Service]
+# It waits by itself until Linux has found the board.
 ExecStart=/usr/local/bin/sx1255-watchdog
+# When it has ended, for whatever reason: the chip goes into reset, unless a hotspot has the
+# reset pin.
+ExecStopPost=-/usr/local/bin/sx1255-watchdog --reset
 Restart=always
 RestartSec=1
+# It says that it lives every 0.2 s.
+WatchdogSec=5
+TimeoutStopSec=5
 DynamicUser=yes
 SupplementaryGroups=spi gpio
 ProtectHome=yes
 PrivateNetwork=yes
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=sysinit.target

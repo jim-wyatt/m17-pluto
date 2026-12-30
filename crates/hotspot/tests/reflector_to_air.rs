@@ -96,7 +96,7 @@ impl World {
                 Order::Key => self.on_air.push((ms, None)),
                 Order::Unkey => self.stops = Some(self.now + self.tail),
                 Order::Note(text) => self.notes.push(text),
-                Order::Symbols(_) | Order::Check => {}
+                Order::Symbols(_) | Order::Check | Order::Recheck => {}
             }
         }
         if self.stops.is_some_and(|t| self.now >= t) {

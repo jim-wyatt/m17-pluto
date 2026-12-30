@@ -190,7 +190,7 @@ impl World {
                         assert!(allowed.any(|(_, p)| frames(p).unwrap() == sent));
                     }
                 }
-                Order::Check => unreachable!("only `run` asks for that"),
+                Order::Check | Order::Recheck => unreachable!("only `run` asks for that"),
                 Order::Note(text) => assert!(text.len() < 200 && !text.contains('\n')),
             }
         }

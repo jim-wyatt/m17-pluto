@@ -12,7 +12,7 @@ Small letters in callsigns, `module` and `suffix` become capitals.
 | `radio.uri` | `"ip:192.168.2.1"` | The Pluto's address, starting with `ip:` or `usb:`; `"local:"` on the Pluto itself. `"sx1255:"` for [M17's SX1255 board](#the-sx1255-board) |
 | `radio.frequency_mhz` | `441.150` | 70 to 6000. Your Pluto has to tune there. Transmitting allows only the ten channels below |
 | `radio.gain_db` | automatic | Receive gain in dB, -10 to 73. The Pluto does not reach both ends on every frequency. An SX1255 has other limits |
-| `radio.ppm` | `0.0` | How far the Pluto tunes low, -200 to 200. A wrong value also moves your transmission off the channel. [How to find it](troubleshooting.md#the-frequency-is-a-little-off) |
+| `radio.ppm` | `0.0` | How far the radio tunes low, -25 to 25 for a Pluto and -3 to 3 for an SX1255: their crystals are not further off. A wrong value also moves your transmission off the channel. [How to find it](troubleshooting.md#the-frequency-is-a-little-off) |
 | `radio.can` | any | Relay and echo only transmissions with this channel access number, 0 to 15. Others are shown, and still keep the channel busy |
 | `transmit.enabled` | `false` | Allows transmitting; `--transmit` is needed too |
 | `transmit.gain_db` | `-30.0` | -89.75 to -20. An SX1255 begins at -39 |
@@ -87,6 +87,8 @@ gain_db = 24.0
 - `radio.gain_db` is 0 to 78, and the hotspot takes the nearest that the chip has. The
   chip cannot choose its gain by itself: without the setting it is 24. Which value is
   best has to be tried.
+- `radio.ppm` is -3 to 3. The board's crystal is good to 0.5 ppm, so leave it at 0 until
+  you have measured something else.
 - `transmit.gain_db` is -39 to -20, in dB below the most that the chip has. The hotspot
   takes the nearest that the chip has and that is not more. -20 should be about -15 dBm,
   going by the datasheet, or up to 5 dB more, going by what the board's maker measured
@@ -107,11 +109,33 @@ sudo systemctl enable --now sx1255-watchdog
 ```
 
 `journalctl -u sx1255-watchdog` shows when it had to act. The watchdog asks the chip
-whether the transmitter is on, and Linux whether samples for it are coming. If none come
-for half a second, or if it is on for 185 s, the watchdog switches it off.
+whether the transmitter is on, and Linux whether a hotspot's samples for it are coming. If
+none come for half a second, or if it is on for 185 s, the watchdog switches it off. What
+another program plays on the board's sound card does not count.
+
+The hotspot sees whether the watchdog works when it starts, after every transmission, and
+every 4 to 5 minutes while nothing is sent and nobody is heard. For the last, a
+transmission does not have to wait. If the watchdog hangs, systemd starts it again.
+
+During each check the transmit oscillator is on for 0.5 to 0.8 s, with the amplifier off.
+What leaks out is not known. So do not leave a hotspot with `--transmit` alone on an
+antenna before [step 4.5](bench-tests.md#the-sx1255-board) is measured.
+
+When the system goes down, the watchdog ends after the usual services and logged-in users,
+and so after any hotspot among them, and puts the chip in reset. The chip stays in reset
+until a hotspot starts, also after `systemctl stop sx1255-watchdog`.
+
+**What nothing here protects against:** the board has its own supply from the Raspberry Pi's
+5 V pins, and a restart of the Raspberry Pi does not reset the chip. If Linux itself
+crashes (a kernel panic) or hangs during a transmission, or is restarted by force
+(`reboot -f`), none of our programs runs. The transmitter then stays on, with a plain
+carrier, until the watchdog starts again early in the next boot. After a panic, Linux waits
+for ever unless it is told otherwise, so the transmitter would stay on until you pull the
+plug. With ` panic=10` at the end of the line in `/boot/firmware/cmdline.txt` it restarts
+after 10 s. Nobody has tried this with a board.
 
 **As nobody has tried this on a real board, connect a dummy load to the transmit
-connector first**, and look at the signal with another receiver. The board has no filter
+connector first**, and take [the first steps in this order](bench-tests.md#the-sx1255-board). The board has no filter
 against harmonics that this project knows of: use a 70 cm filter before any antenna.
 
 ## Command line

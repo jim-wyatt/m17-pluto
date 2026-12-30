@@ -9,6 +9,7 @@ use m17_phy::{Complex32, IQ_RATE, resample::Resampler};
 use m17_radio::{
     hat::{Playback, Wires},
     sx1255::{Bus, SAMPLE_RATE, Sx1255, TxSettings, WATCHDOG, WatchdogProof},
+    watchdog::introduce,
 };
 use std::{
     io,
@@ -20,6 +21,10 @@ use std::{
 /// chip.
 const TAIL: usize = IQ_RATE as usize / 100;
 
+/// How old the last proof of the watchdog may get while nothing is sent. The check for a new
+/// one takes 0.5 to 0.8 s, with nothing on the air, and the receiver goes on.
+const STALE: Duration = Duration::from_secs(4 * 60);
+
 /// Borrows the chip from the source, which starts it anew when it fails.
 pub struct BoardSink<B: Bus = Wires> {
     shared: Shared<B>,
@@ -27,6 +32,9 @@ pub struct BoardSink<B: Bus = Wires> {
     settings: TxSettings,
     /// For the next transmission, or why there can be none.
     proof: Result<WatchdogProof, String>,
+    /// When the watchdog was last seen to work, or not to.
+    seen: Instant,
+    stale: Duration,
     running: Option<(Playback, Resampler)>,
 }
 
@@ -35,7 +43,9 @@ type Start = Box<dyn Fn() -> io::Result<Playback> + Send>;
 impl BoardSink {
     /// Refuses to work without the watchdog. The source must not have the board yet.
     pub fn new(permit: &Permit, config: &Config, shared: Shared) -> Result<Self, String> {
-        Wires::open()
+        // The watchdog knows our samples by the name.
+        introduce()
+            .and_then(|()| Wires::open())
             .and_then(|wires| Self::with(permit, config, shared, wires, Box::new(Playback::start)))
             .map_err(|e| format!("{e}; {}", config.radio.advice()))
     }
@@ -55,18 +65,31 @@ impl<B: Bus + Send> BoardSink<B> {
             gain_db: config.transmit.gain_db,
         };
         let mut chip = Some(Sx1255::new(wires)?);
-        let proof = check_watchdog(&settings, |work| work(chip.as_mut()))?;
+        let proof = check_watchdog(&settings, |work| work(chip.as_mut()), &|| false)?;
+        let proof = proof.ok_or_else(failed)?;
         Ok(BoardSink {
             shared,
             start,
             settings,
             proof: Ok(proof),
+            seen: Instant::now(),
+            stale: STALE,
             running: None,
         })
     }
 
-    fn check_watchdog(&self) -> io::Result<WatchdogProof> {
-        check_watchdog(&self.settings, |work| work(self.shared.chip().as_mut()))
+    /// `None` if a transmission is `wanted` before there is an answer.
+    fn look(&self, wanted: &dyn Fn() -> bool) -> io::Result<Option<WatchdogProof>> {
+        let with = |work: &mut dyn FnMut(Option<&mut Sx1255<B>>)| work(self.shared.chip().as_mut());
+        check_watchdog(&self.settings, with, wanted)
+    }
+
+    /// For the next transmission.
+    fn renew(&mut self) {
+        let proof = self.look(&|| false);
+        let proof = proof.and_then(|proof| proof.ok_or_else(failed));
+        self.proof = proof.map_err(|e| e.to_string());
+        self.seen = Instant::now();
     }
 
     fn key(&mut self) -> io::Result<()> {
@@ -119,7 +142,7 @@ impl<B: Bus + Send> Sink for BoardSink<B> {
         }
         let finished = self.finish();
         self.running = None;
-        self.proof = self.check_watchdog().map_err(|e| e.to_string());
+        self.renew();
         if let Err(why) = &self.proof {
             return Err(io::Error::other(why.clone()));
         }
@@ -131,16 +154,31 @@ impl<B: Bus + Send> Sink for BoardSink<B> {
     }
 
     fn check(&mut self) {
-        self.proof = self.check_watchdog().map_err(|e| e.to_string());
+        self.renew();
+    }
+
+    fn recheck(&mut self, wanted: &dyn Fn() -> bool) {
+        if self.seen.elapsed() < self.stale {
+            return;
+        }
+        self.proof = match self.look(wanted) {
+            Ok(Some(proof)) => Ok(proof),
+            // The last one still counts. The end of the transmission gives a new one.
+            Ok(None) => return,
+            Err(e) => Err(e.to_string()),
+        };
+        self.seen = Instant::now();
     }
 }
 
 /// See whether the watchdog works: leave it the oscillator to switch off, with nothing on
 /// the air. `with` lends the chip, each time for a moment only, as the receiver needs it.
+/// `None` if it was `wanted` for something else before the watchdog has acted.
 fn check_watchdog<B: Bus>(
     settings: &TxSettings,
     mut with: impl FnMut(&mut dyn FnMut(Option<&mut Sx1255<B>>)),
-) -> io::Result<WatchdogProof> {
+    wanted: &dyn Fn() -> bool,
+) -> io::Result<Option<WatchdogProof>> {
     let mut on_chip =
         |work: &mut dyn FnMut(&mut Sx1255<B>) -> io::Result<Option<WatchdogProof>>| {
             let mut result = Err(away());
@@ -156,7 +194,10 @@ fn check_watchdog<B: Bus>(
     let proof = left.and_then(|_| {
         loop {
             if let Some(proof) = on_chip(&mut |chip| chip.watched())? {
-                return Ok(proof);
+                return Ok(Some(proof));
+            }
+            if wanted() {
+                return Ok(None);
             }
             if Instant::now() > deadline {
                 return Err(io::Error::other(
@@ -247,7 +288,7 @@ mod tests {
 
         /// `script` is a shell's, and stands in for `aplay`.
         fn sink(&self, script: &str) -> io::Result<BoardSink<Fake>> {
-            let text = "callsign = \"W1AW\"\n[radio]\nuri = \"sx1255:\"\nppm = 20.0\n\
+            let text = "callsign = \"W1AW\"\n[radio]\nuri = \"sx1255:\"\nppm = 2.5\n\
                         [transmit]\nenabled = true";
             let config = Config::parse(text).unwrap();
             let permit = Permit::new(&config, true).unwrap();
@@ -343,7 +384,7 @@ mod tests {
         bench.assert_off();
         // As far off as the board is, but for the chip's steps.
         let hz = f64::from(bench.fake.chip().aired.last().unwrap().0) * 32e6 / 1_048_576.0;
-        assert!((hz - 441.15e6 - 8823.0).abs() < 15.3, "{hz}");
+        assert!((hz - 441.15e6 - 1102.9).abs() < 15.3, "{hz}");
         bench.shared.chip().as_mut().unwrap().check().unwrap();
 
         let (mut iq, mut resampled) = (Vec::new(), Vec::new());
@@ -426,6 +467,87 @@ mod tests {
         assert!(t.note().unwrap().contains("works again"));
         assert_eq!(t.note(), None);
         assert!(bench.aired() > aired);
+        bench.assert_off();
+    }
+
+    /// The hotspot has to know, or it would go on talking to nobody.
+    #[test]
+    fn a_transmission_that_the_watchdog_cuts_off_ends() {
+        let bench = Bench::new();
+        let mut sink = bench.sink(PLAY).unwrap();
+        bench.receive();
+        sink.start().unwrap();
+        let iq = [Complex32::new(1.0, 0.0); 15_360];
+        sink.write(&iq).unwrap();
+        bench.fake.beside().write(0x00, &[0x03]).unwrap();
+        let error = sink.write(&iq).unwrap_err().to_string();
+        assert_eq!(error, "something switched the transmitter off");
+        assert!(sink.stop().is_err());
+        // The watchdog works, so there can be another.
+        assert_eq!(sink.refusal(), None);
+        bench.assert_off();
+    }
+
+    /// Without this, the next transmission would be the first to run unwatched, and the
+    /// last.
+    #[test]
+    fn a_watchdog_that_has_ended_is_noticed_before_the_next_transmission() {
+        let bench = Bench::new();
+        let mut sink = bench.sink(PLAY).unwrap();
+        bench.receive();
+        bench.watched.store(false, SeqCst);
+        // It was seen just now.
+        let before = bench.fake.chip().accesses;
+        sink.recheck(&|| false);
+        assert_eq!(bench.fake.chip().accesses, before);
+        assert_eq!(sink.refusal(), None);
+        sink.stale = Duration::ZERO;
+        sink.recheck(&|| false);
+        assert!(sink.refusal().unwrap().contains("watchdog is not running"));
+        assert!(sink.start().is_err());
+        assert_eq!(bench.aired(), 0);
+        bench.assert_off();
+        // It receives all the time.
+        bench.shared.chip().as_mut().unwrap().check().unwrap();
+
+        bench.watched.store(true, SeqCst);
+        sink.recheck(&|| false);
+        assert_eq!(sink.refusal(), None);
+        assert!(sink.seen.elapsed() < Duration::from_secs(1));
+    }
+
+    /// Nor does it cost the transmission its proof.
+    #[test]
+    fn a_transmission_does_not_wait_for_the_check_of_an_old_proof() {
+        let bench = Bench::new();
+        let mut sink = bench.sink(PLAY).unwrap();
+        bench.receive();
+        // This check would take 2 s, and fail.
+        bench.watched.store(false, SeqCst);
+        sink.stale = Duration::ZERO;
+        let oscillator = || bench.fake.register(0) & 0x04 != 0;
+        // It is wanted at once.
+        sink.recheck(&|| {
+            assert!(oscillator());
+            true
+        });
+        assert!(!oscillator(), "the oscillator is still on");
+        assert_eq!((bench.aired(), sink.refusal()), (0, None));
+        let t = Transmitter::with_limit(Box::new(sink), Duration::from_secs(180));
+        t.send(Order::Recheck);
+        wait(oscillator);
+        assert_eq!(bench.aired(), 0);
+        let asked = Instant::now();
+        t.send(Order::Key);
+        wait(|| bench.aired() > 0);
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        t.send(Order::Symbols(m17_sys::preamble()));
+        t.send(Order::Unkey);
+        wait(|| !t.on_air());
+        // It went out. The end of it shows that there is no watchdog.
+        let said = t.note().unwrap();
+        assert!(said.contains("watchdog is not running"), "{said}");
+        assert!(t.refused());
         bench.assert_off();
     }
 

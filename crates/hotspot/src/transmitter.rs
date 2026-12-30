@@ -26,6 +26,8 @@ const SLOW_START: Duration = Duration::from_millis(900);
 /// thread hangs. A lost link takes many accesses that each run into their timeout,
 /// and the watchdog does not wait for any of this.
 const STOPPING: Duration = Duration::from_secs(40);
+/// How often to ask whether the last proof of the watchdog is too old.
+const PAUSE: Duration = Duration::from_secs(60);
 /// Rise and fall of the signal. Hard edges would splatter over the band.
 const RAMP: usize = (IQ_RATE * 0.002) as usize;
 
@@ -76,6 +78,10 @@ pub trait Sink: Send {
     }
     /// See whether it still has to refuse. This may take a few seconds.
     fn check(&mut self) {}
+    /// See whether it would have to refuse by now, if the last time is long ago. It is asked
+    /// now and then while nothing is sent. Give up, and leave everything as it was, as soon
+    /// as `wanted` says that a transmission waits.
+    fn recheck(&mut self, _wanted: &dyn Fn() -> bool) {}
 }
 
 /// Writes transmissions to a file, at the speed of a radio.
@@ -125,6 +131,8 @@ pub struct Transmitter {
     flags: Arc<Flags>,
     /// Who is on the air for longer than this hangs.
     pub(crate) patience: Duration,
+    /// How often to send `Recheck` while nothing else is sent.
+    pub(crate) pause: Duration,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -168,13 +176,14 @@ impl Transmitter {
             notes,
             flags,
             patience: limit + STOPPING,
+            pause: PAUSE,
             thread: Some(thread),
         }
     }
 
     /// Never waits. If the thread has fallen far behind, the order is lost, and
-    /// the thread stops for want of it.
-    pub fn send(&self, order: Order) {
+    /// the thread stops for want of it. Whether it was not lost.
+    pub fn send(&self, order: Order) -> bool {
         let key = order == Order::Key;
         if key {
             // Not left over from the one before, even if this one gets nowhere.
@@ -193,6 +202,12 @@ impl Transmitter {
         if key && !sent {
             self.flags.on_air.store(false, SeqCst);
         }
+        sent
+    }
+
+    /// Who is on the air for longer than this hangs.
+    pub fn patience(&self) -> Duration {
+        self.patience
     }
 
     /// From `Key` until the sink has stopped.
@@ -327,6 +342,11 @@ fn work(
                 sink.check();
                 tell(&*sink, &mut refusal, flags, notes);
             }
+            Order::Recheck => {
+                // `send` says so before the order is here.
+                sink.recheck(&|| flags.on_air.load(SeqCst) || flags.ending.load(SeqCst));
+                tell(&*sink, &mut refusal, flags, notes);
+            }
             // The rest of a transmission that failed is skipped.
             _ => {}
         }
@@ -361,7 +381,7 @@ fn transmission(
                 true
             }
             // Not for a transmission, but the limit below still counts.
-            Ok(Order::Note(_) | Order::Check) => false,
+            Ok(Order::Note(_) | Order::Check | Order::Recheck) => false,
             Ok(Order::Key) => break "a new one started",
             Err(e) => {
                 starved.store(e == RecvTimeoutError::Timeout, SeqCst);

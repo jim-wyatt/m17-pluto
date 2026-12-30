@@ -179,7 +179,7 @@ impl World {
                     self.stops = Some(self.now + self.tail);
                 }
                 Order::Note(text) => self.notes.push(text),
-                Order::Check => unreachable!(),
+                Order::Check | Order::Recheck => unreachable!(),
             }
         }
         if self.stops.is_some_and(|t| self.now >= t) {

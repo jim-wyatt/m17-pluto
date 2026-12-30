@@ -23,8 +23,9 @@ wrong. Ours loses no voice frame and no packet up to 2000 Hz, 500 ppm, 20 % of d
 and at 15 dB of signal to noise. It rejects a signal that is upside down. Packets whose
 clock is off by 2000 ppm are lost, but none is delivered wrong, as their CRC fails.
 
-Bit error rate tests are received by a bench tool of their own, and nothing sends one
-yet. None of the three kinds of transmission is taken for another.
+Bit error rate tests are received by a bench tool of their own, and sent by another: a
+test finds the symbols of the vector with four frames in the file it writes. None of the
+three kinds of transmission is taken for another.
 
 The transmitter is measured in software, before the Pluto: its deviation, its shape and
 the power beside the channel.
