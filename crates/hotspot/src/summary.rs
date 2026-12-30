@@ -27,9 +27,17 @@ pub fn summary(config: &Config, tx: TxMode) -> String {
         ),
         Some(web) => format!("http://{}/", web.listen),
     };
+    let mut packets = String::new();
+    if config.transmit.packets {
+        let types = config.transmit.packet_types.iter().map(u32::to_string);
+        packets = format!(
+            ", also packets of type {}",
+            types.collect::<Vec<_>>().join(", ")
+        );
+    }
     let transmitter = match (tx, Permit::new(config, true)) {
-        (TxMode::Radio, Ok(_)) => "on".into(),
-        (TxMode::File, Ok(_)) => "to a file, not the radio".into(),
+        (TxMode::Radio, Ok(_)) => format!("on{packets}"),
+        (TxMode::File, Ok(_)) => format!("to a file, not the radio{packets}"),
         (TxMode::Off, Ok(_)) => "off, add --transmit to switch it on".into(),
         (_, Err(_)) if !config.transmit.enabled => {
             "off, it needs enabled = true under [transmit] and also --transmit".into()

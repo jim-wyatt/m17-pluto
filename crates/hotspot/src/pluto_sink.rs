@@ -146,11 +146,18 @@ fn transmit<H: Hardware>(
 mod tests {
     use super::*;
     use crate::{
-        air::Order,
+        air::{Air, Order},
+        bert_tx::{Stop, send},
         fake::{Fake, Fault},
+        packets::PacketRefusal,
         transmitter::Transmitter,
     };
-    use std::time::{Duration, Instant};
+    use m17_net::packet::PacketDatagram;
+    use m17_phy::IQ_RATE;
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
 
     fn sink(fake: &Fake) -> Result<PlutoSink<Fake>, String> {
         let text = "callsign = \"W1AW\"\n[transmit]\nenabled = true\ngain_db = -40.0";
@@ -201,7 +208,7 @@ mod tests {
         wait(|| !t.on_air());
     }
 
-    fn wait(done: impl Fn() -> bool) {
+    fn wait(mut done: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         while !done() {
             assert!(Instant::now() < deadline);
@@ -238,6 +245,49 @@ mod tests {
         assert!(t.note().unwrap().contains("works again"));
         assert_eq!((t.note(), fake.board().on_air.len()), (None, 3));
         assert!(fake.board().is_off() && fake.board().mistakes.is_empty());
+    }
+
+    /// After a packet the watchdog is checked, as after every transmission. If that
+    /// fails, the next packet is not even queued.
+    #[test]
+    fn a_packet_ends_with_a_check_of_the_watchdog() {
+        let fake = Fake::new(1);
+        let sink = Box::new(sink(&fake).unwrap());
+        let t = Transmitter::with_limit(sink, Duration::from_secs(180));
+        let lsf = m17_sys::Lsf::new("N0CALL", "W1AW", 0).unwrap();
+        let packet = PacketDatagram::new(lsf, b"\x05Hi\0".to_vec()).unwrap();
+        for watchdog in [Some(Duration::from_millis(500)), None] {
+            // Another one each time, as nobody wants to wait for the gap here.
+            let mut air = Air::new("W1AW", None, 0).unwrap().with_packets(&[5], 1);
+            let sent = fake.board().on_air.len();
+            let bites = fake.board().bites;
+            fake.board().watchdog = watchdog;
+            assert!(air.packet(Instant::now(), &packet).is_ok());
+            let mut orders = Vec::new();
+            wait(|| {
+                air.poll(Instant::now(), &mut orders);
+                orders.contains(&Order::Unkey)
+            });
+            for order in orders {
+                if !matches!(order, Order::Note(_)) {
+                    t.send(order);
+                }
+            }
+            wait(|| !t.on_air());
+            // Without the proof it may have gone wrong.
+            assert_eq!(t.complete(), watchdog.is_some());
+            air.finished(Instant::now());
+            air.set_refused(t.refused());
+            let board = fake.board();
+            assert_eq!(board.on_air.len(), sent + 1);
+            assert!(board.is_off() && board.mistakes.is_empty());
+            assert_eq!(board.bites > bites, watchdog.is_some());
+            let next = air.packet(Instant::now(), &packet);
+            match watchdog {
+                Some(_) => assert!(next.is_ok()),
+                None => assert_eq!(next, Err(PacketRefusal::Watchdog)),
+            }
+        }
     }
 
     /// Two transmissions and a check, with each fault at each step. The next one is
@@ -296,6 +346,77 @@ mod tests {
                 assert!(step > 60);
             }
         }
+    }
+
+    /// The bench tool `bert_tx` goes the hotspot's way: it cannot transmit for longer.
+    #[test]
+    fn a_bit_error_rate_test_is_cut_off_after_180_s() {
+        const FRAME: usize = m17_sys::FRAME_SYMBOLS * 80;
+        for (seconds, cut) in [(2, false), (200, true)] {
+            let fake = Fake::new(1);
+            let text = "callsign = \"W1AW\"\n[transmit]\nenabled = true";
+            let permit = Permit::new(&Config::parse(text).unwrap(), true).unwrap();
+            let t = Transmitter::new(&permit, Box::new(sink(&fake).unwrap()));
+            let aired = Cell::new(0);
+            // Not kept: they are half a gigabyte.
+            let count = || aired.set(aired.get() + fake.board().aired.drain(..).len());
+            // Faster than a real one, but the limit counts samples, too. Fewer frames are
+            // under way than the transmitter's queue holds.
+            let mut asked = 0;
+            let pace = |n: u32| {
+                asked = n as usize;
+                wait(|| {
+                    count();
+                    n as usize <= aired.get() / FRAME + 20 || !t.on_air()
+                });
+            };
+            let result = send(&t, 25 * seconds, &Stop::default(), pace);
+            count();
+            let board = fake.board();
+            assert!(board.is_off() && board.mistakes.is_empty());
+            assert_eq!(board.on_air.len(), 1);
+            // With the silence before and after it.
+            let time = aired.get() as f64 / f64::from(IQ_RATE);
+            if cut {
+                let error = result.unwrap_err();
+                assert!(error.contains("the time limit was reached"), "{error}");
+                assert!(!error.contains("lost"), "{error}");
+                assert!((179.9..180.3).contains(&time), "{time} s");
+                // The tool notices, and does not go on for the 20 s that are left.
+                assert!(asked < 25 * 182, "{asked}");
+            } else {
+                assert_eq!(result, Ok(25 * seconds));
+                assert!((2.08..2.5).contains(&time), "{time} s");
+            }
+        }
+    }
+
+    /// Nor does it wait for ever for a thread that hangs.
+    #[test]
+    fn a_bit_error_rate_test_gives_up_as_the_hotspot_does() {
+        struct Hangs;
+        impl Sink for Hangs {
+            fn start(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn write(&mut self, _: &[Complex32]) -> io::Result<()> {
+                loop {
+                    thread::park();
+                }
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut t = Transmitter::with_limit(Box::new(Hangs), Duration::from_secs(180));
+        assert_eq!(t.patience(), Duration::from_secs(220));
+        t.patience = Duration::from_millis(300);
+        let start = Instant::now();
+        let result = send(&t, 5, &Stop::default(), |_| {});
+        assert!(result.unwrap_err().contains("does not come to an end"));
+        assert!(start.elapsed() >= t.patience && t.on_air());
+        // Dropping it would wait for the thread.
+        std::mem::forget(t);
     }
 
     #[test]

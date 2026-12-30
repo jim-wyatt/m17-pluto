@@ -189,6 +189,27 @@ fn check_says_what_the_settings_mean() {
         assert!(said.lines().any(|l| l == line), "{line}: {said}");
     }
     assert!(!said.contains("correct horse"), "{said}");
+
+    let start = "callsign = \"W1AW\"\n[transmit]\nenabled = true\n";
+    for (n, (more, want)) in [
+        ("", "transmitter: on"),
+        ("packet_types = [0]", "transmitter: on"),
+        (
+            "packets = true",
+            "transmitter: on, also packets of type 5, 2",
+        ),
+        (
+            "packets = true\npacket_types = [5]",
+            "transmitter: on, also packets of type 5",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let path = config(&format!("packets-{n}"), &format!("{start}{more}\n"));
+        let (_, said, error) = hotspot(&[&path, "--check", "--transmit"]);
+        assert!(said.lines().any(|l| l == want), "{want}: {said}{error}");
+    }
 }
 
 #[test]
@@ -252,6 +273,56 @@ fn an_sx1255_transmits_only_when_told_to() {
     assert!(ok, "{error}");
     let off = "transmitter: off, add --transmit to switch it on\n";
     assert!(said.contains(off), "{said}");
+}
+
+/// A mistake in the service must not look like a watchdog that runs.
+#[cfg(not(target_arch = "arm"))]
+#[test]
+fn the_watchdog_of_an_sx1255_takes_no_other_option() {
+    for args in [&["--hold"][..], &["--reset", "now"]] {
+        let program = env!("CARGO_BIN_EXE_sx1255-watchdog");
+        let output = Command::new(program).args(args).output().unwrap();
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success() && said.contains("usage"), "{said}");
+    }
+}
+
+/// It has to begin before the rest of the system and end after it, as the chip keeps
+/// transmitting through a restart. systemd says whether it understands the file.
+#[cfg(not(target_arch = "arm"))]
+#[test]
+fn the_service_of_that_watchdog_covers_the_whole_time() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../device/sx1255-watchdog.service"
+    );
+    let text = fs::read_to_string(file).unwrap();
+    for line in [
+        "DefaultDependencies=no",
+        "Before=sysinit.target shutdown.target",
+        "Conflicts=shutdown.target",
+        "WantedBy=sysinit.target",
+        "ExecStopPost=-/usr/local/bin/sx1255-watchdog --reset",
+        "Restart=always",
+        "WatchdogSec=5",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}");
+    }
+    let program = env!("CARGO_BIN_EXE_sx1255-watchdog");
+    let text = text.replace("/usr/local/bin/sx1255-watchdog", program);
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("systemd");
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join("sx1255-watchdog.service");
+    fs::write(&file, text).unwrap();
+    // Not every system has it.
+    let verify = Command::new("systemd-analyze")
+        .arg("verify")
+        .arg(file)
+        .output();
+    if let Ok(output) = verify {
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(!said.contains("sx1255-watchdog.service:"), "{said}");
+    }
 }
 
 /// A recording takes the place of the radio, so this needs none.

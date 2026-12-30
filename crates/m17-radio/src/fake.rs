@@ -24,6 +24,10 @@ const TX_GAINS: [&str; 2] = [
 ];
 /// Where the watchdog counts.
 const MARK: &str = "dac out altvoltage3 phase";
+/// Of the SERA band plan, in kHz. Typed in from the plan, not taken from the program.
+const CHANNELS_KHZ: [u32; 10] = [
+    440_925, 440_950, 440_975, 441_025, 441_050, 441_075, 441_100, 441_125, 441_150, 441_175,
+];
 const OFF_DB: f64 = -89.75;
 /// Of both converters: underflow is bit 0, overflow is bit 2.
 const STATUS: u32 = 0x8000_0088;
@@ -258,7 +262,11 @@ impl Board {
             name.ends_with(" scale") && !number(value, String::new).is_ok_and(|v| v == 0.0)
         });
         let rate = self.number("phy sampling_frequency") / self.number("dac divider");
+        let hz = self.number(TX_FREQUENCY);
+        // 25 ppm, and what it reads back low.
+        let near = |khz: &u32| (hz - f64::from(*khz) * 1e3).abs() < 11_032.0;
         for (wrong, what) in [
+            (!CHANNELS_KHZ.iter().any(near), "off the channels"),
             (tones, "test tones"),
             ((rate - 384e3).abs() > 1.0, "the wrong sample rate"),
             (

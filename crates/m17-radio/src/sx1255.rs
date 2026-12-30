@@ -28,6 +28,10 @@ const RANGE_HZ: RangeInclusive<f64> = 400e6..=510e6;
 const LO_OFFSET_HZ: f64 = 20_000.0;
 /// Where it can receive, in MHz.
 pub const CHANNELS_MHZ: RangeInclusive<f64> = 400.02..=510.0;
+/// The most that `ppm` may be, either way. The board's oscillator is good to 0.5 ppm. So a
+/// larger value is a mistake, and it would move the transmitter. With this one the signal
+/// stays inside its own 12.5 kHz, however wrong the value is.
+pub const MAX_PPM: f64 = 3.0;
 /// The most gain, in dB.
 pub const MAX_GAIN_DB: f64 = 78.0;
 /// The lowest transmit gain, in dB below the highest. `TX_MAX_GAIN_DB` is the most that
@@ -42,6 +46,9 @@ const TX_AMPLITUDE: f32 = 0.7;
 pub const WATCHDOG: Duration = Duration::from_secs(2);
 
 pub(crate) const MODE: u8 = 0x00;
+/// The bits of `MODE` that mean something. The datasheet calls the others unused, and does
+/// not promise what they read.
+pub(crate) const MODE_BITS: u8 = 0x0F;
 const RX_FREQUENCY: u8 = 0x01;
 const TX_FREQUENCY: u8 = 0x04;
 /// The lowest byte of the transmitter's frequency. The watchdog counts here each time it
@@ -73,6 +80,9 @@ const TX_LOCKED: u8 = 1 << 0;
 const RX_LOCKED: u8 = 1 << 1;
 const I2S_ERROR: u8 = 1 << 1;
 
+/// Not what a reset leaves in `RX_FREQUENCY`, which is 0xC0.
+const BEFORE_RESET: u8 = 0x3F;
+
 /// How long the oscillator and the synthesizer may take. The datasheet says 0.65 ms.
 const LOCK_TRIES: u32 = 100;
 const LOCK_PAUSE: Duration = Duration::from_millis(1);
@@ -93,7 +103,7 @@ pub trait Bus {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
     pub channel_hz: f64,
-    /// How far the board tunes low, in parts per million.
+    /// How far the board tunes low, in parts per million: `MAX_PPM` at most.
     pub ppm: f64,
     pub gain: Gain,
 }
@@ -166,7 +176,7 @@ pub struct WatchdogProof(());
 pub struct TxSettings {
     /// One of `CHANNELS_HZ`.
     pub channel_hz: u32,
-    /// How far the board tunes low, in parts per million.
+    /// How far the board tunes low, in parts per million: `MAX_PPM` at most.
     pub ppm: f64,
     /// From `TX_MIN_GAIN_DB` to `TX_MAX_GAIN_DB`. 0 would be all that the chip has.
     pub gain_db: f64,
@@ -211,14 +221,16 @@ pub struct Sx1255<B: Bus> {
     bus: B,
     /// What the registers have to hold, but for those of the transmitter.
     expected: Vec<(u8, u8)>,
-    /// What `MARK` holds once the watchdog has acted.
-    marked: Option<u8>,
+    /// What the transmitter's frequency holds once the watchdog has counted in its last
+    /// byte, `MARK`.
+    marked: Option<[u8; 3]>,
     /// It could not be switched off in any other way than by holding it in reset.
     held: bool,
 }
 
 impl<B: Bus> Sx1255<B> {
-    /// Resets the chip.
+    /// Resets the chip, and sees that the reset pin does that: it is the last resort when SPI
+    /// fails, here and for the watchdog.
     pub fn new(bus: B) -> io::Result<Self> {
         let mut chip = Sx1255 {
             bus,
@@ -226,11 +238,8 @@ impl<B: Bus> Sx1255<B> {
             marked: None,
             held: false,
         };
-        // 0.1 ms and 5 ms are enough, section 6.2.2.
-        chip.bus.reset(true)?;
-        chip.bus.sleep(Duration::from_millis(1));
-        chip.bus.reset(false)?;
-        chip.bus.sleep(Duration::from_millis(10));
+        // First of all, whatever another program has left behind.
+        chip.reset()?;
         match chip.bus.read(VERSION)? {
             V1A => {}
             // What the wires say if nothing drives them.
@@ -241,8 +250,24 @@ impl<B: Bus> Sx1255<B> {
                 )));
             }
         }
+        // Off, even if the pin does nothing.
+        chip.standby()?;
+        chip.put(RX_FREQUENCY, BEFORE_RESET)?;
+        chip.reset()?;
+        if chip.bus.read(RX_FREQUENCY)? == BEFORE_RESET {
+            return Err(invalid("the reset pin does not reset the SX1255".into()));
+        }
         chip.standby()?;
         Ok(chip)
+    }
+
+    fn reset(&mut self) -> io::Result<()> {
+        // 0.1 ms and 5 ms are enough, section 6.2.2.
+        self.bus.reset(true)?;
+        self.bus.sleep(Duration::from_millis(1));
+        self.bus.reset(false)?;
+        self.bus.sleep(Duration::from_millis(10));
+        Ok(())
     }
 
     /// Everything off but the oscillator, and the lowest transmit gain.
@@ -306,8 +331,11 @@ impl<B: Bus> Sx1255<B> {
         }
         self.silence()?;
         self.prepare(word)?;
-        self.put(MODE, RECEIVE | TX_PARTS)?;
+        // The amplifier only once the oscillator is where it should be. The chip has a bit
+        // for each, and libsx1255 does it in this order, too.
+        self.put(MODE, RECEIVE | TX_FRONT)?;
         self.wait_for(TX_LOCKED, "transmitter")?;
+        self.put(MODE, RECEIVE | TX_PARTS)?;
         self.put(TX_GAIN, gain)
     }
 
@@ -332,7 +360,8 @@ impl<B: Bus> Sx1255<B> {
         let (word, _) = settings.registers()?;
         self.prepare(word)?;
         self.put(MODE, self.mode() | TX_FRONT)?;
-        self.marked = Some((word as u8).wrapping_add(1));
+        let [_, high, middle, low] = word.to_be_bytes();
+        self.marked = Some([high, middle, low.wrapping_add(1)]);
         Ok(())
     }
 
@@ -340,8 +369,13 @@ impl<B: Bus> Sx1255<B> {
     pub fn watched(&mut self) -> io::Result<Option<WatchdogProof>> {
         // In this order, as the watchdog marks last.
         let mark = self.bus.read(MARK)?;
-        let off = self.bus.read(MODE)? == self.mode();
-        Ok((off && self.marked == Some(mark)).then_some(WatchdogProof(())))
+        let off = self.bus.read(MODE)? & MODE_BITS == self.mode();
+        // A chip that has reset itself is off, too, and its last byte could be the right one
+        // by chance. The others are not those of any channel then.
+        let high = self.bus.read(TX_FREQUENCY)?;
+        let middle = self.bus.read(TX_FREQUENCY + 1)?;
+        let marked = self.marked == Some([high, middle, mark]);
+        Ok((off && marked).then_some(WatchdogProof(())))
     }
 
     /// Returns where the channel then is in the received samples, in Hz.
@@ -400,7 +434,7 @@ impl<B: Bus> Sx1255<B> {
             let (address, value) = self.expected[i];
             let got = self.bus.read(address)?;
             let ours = match address {
-                MODE => !TX_PARTS,
+                MODE => MODE_BITS & !TX_PARTS,
                 // The rest of this register is not ours to write.
                 BRIDGE => !I2S_ERROR,
                 _ => 0xFF,
@@ -428,7 +462,8 @@ impl<B: Bus> Sx1255<B> {
 
     fn verify(&mut self, address: u8, value: u8) -> io::Result<()> {
         let got = self.bus.read(address)?;
-        if got != value {
+        let ours = if address == MODE { MODE_BITS } else { 0xFF };
+        if got & ours != value {
             return Err(differs(address, value, got));
         }
         Ok(())
@@ -456,7 +491,7 @@ impl<B: Bus> Drop for Sx1255<B> {
             .bus
             .write(MODE, &[0])
             .and_then(|()| self.bus.read(MODE));
-        if !asleep.is_ok_and(|mode| mode == 0) {
+        if !asleep.is_ok_and(|mode| mode & MODE_BITS == 0) {
             let _ = self.bus.reset(true);
             self.bus.sleep(Duration::from_millis(1));
         }
@@ -479,8 +514,10 @@ fn tune(channel_hz: f64, ppm: f64) -> io::Result<(u32, f64)> {
 }
 
 fn check_ppm(ppm: f64) -> io::Result<()> {
-    if !(-200.0..=200.0).contains(&ppm) {
-        return Err(invalid(format!("a correction of {ppm} ppm")));
+    if !(-MAX_PPM..=MAX_PPM).contains(&ppm) {
+        return Err(invalid(format!(
+            "a correction of {ppm} ppm, and an SX1255 may have {MAX_PPM} at most"
+        )));
     }
     Ok(())
 }
@@ -541,7 +578,7 @@ mod tests {
 
     #[test]
     fn the_rounding_of_the_frequency_is_made_up_for() {
-        for (channel, ppm) in [(441.15e6, 0.0), (440.925e6, 2.5), (441.175e6, -20.0)] {
+        for (channel, ppm) in [(441.15e6, 0.0), (440.925e6, 2.5), (441.175e6, -3.0)] {
             let (word, shift) = tune(channel, ppm).unwrap();
             let lo = f64::from(word) * 32e6 / 1_048_576.0;
             assert!((lo + shift - channel * (1.0 + ppm * 1e-6)).abs() < 1e-3);
@@ -607,7 +644,7 @@ mod tests {
             gain_db: -30.0,
         };
         for channel_hz in CHANNELS_HZ {
-            for ppm in [-200.0, 0.0, 2.5, 200.0] {
+            for ppm in [-3.0, 0.0, 2.5, 3.0] {
                 let settings = TxSettings {
                     channel_hz,
                     ppm,
@@ -620,7 +657,7 @@ mod tests {
         for channel_hz in [0, 441_000_000, 441_150_001, 435_000_000, 446_000_000] {
             assert!(TxSettings { channel_hz, ..fine }.registers().is_err());
         }
-        for ppm in [200.1, -200.1, f64::NAN, f64::INFINITY] {
+        for ppm in [3.01, -3.01, 20.0, f64::NAN, f64::INFINITY] {
             assert!(TxSettings { ppm, ..fine }.registers().is_err());
         }
         for gain_db in [-19.9, 0.0, 5.0, -39.1, f64::NAN] {
@@ -658,7 +695,8 @@ mod tests {
             (f64::NAN, 0.0),
             (f64::INFINITY, 0.0),
             (-441e6, 0.0),
-            (441e6, 201.0),
+            (441e6, 3.01),
+            (441e6, -3.01),
             (441e6, f64::NAN),
         ] {
             assert!(tune(channel, ppm).is_err(), "{channel} {ppm}");

@@ -1,0 +1,2 @@
+# Not open source and not needed to build: stays out of every source archive.
+site/hardware export-ignore

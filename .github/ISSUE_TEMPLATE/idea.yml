@@ -1,0 +1,16 @@
+name: Idea or question
+description: Something you would like it to do, or something you want to know
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Issues are public. Replace callsigns with N0CALL and remove passwords
+        from everything you paste or attach. Report security problems privately,
+        not here.
+  - type: textarea
+    id: what
+    attributes:
+      label: Your idea or question
+    validations:
+      required: true

@@ -4,13 +4,22 @@
 //!                                                              \-> `air` -> `transmitter` -> `pluto_sink`
 //!                                                                                      or `board_sink`
 //!
-//! `relay`, `playout` and `air` have no I/O and take the time as an argument.
+//! `relay`, `playout`, `packets` and `air` have no I/O and take the time as an argument.
 //! `run` connects them, and tells `status` what happens, for the page `web`
 //! serves.
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
+// The name that `bert_tx.rs` knows this crate by.
+#[cfg(test)]
+extern crate self as hotspot;
+
 pub mod air;
+// A bench tool, here only to be tried with the pretended radio. The hotspot has none of it.
+#[cfg(test)]
+#[path = "../examples/bert_tx.rs"]
+#[allow(dead_code)]
+mod bert_tx;
 // The board that a program for a Pluto has no use for.
 #[cfg(not(target_arch = "arm"))]
 pub mod board_sink;
@@ -22,6 +31,7 @@ mod fake;
 #[path = "../../m17-radio/src/fake_sx1255.rs"]
 mod fake_sx1255;
 pub mod json;
+pub mod packets;
 pub mod playout;
 pub mod pluto_sink;
 pub mod relay;

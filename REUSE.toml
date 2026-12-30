@@ -15,3 +15,10 @@ path = "crates/m17-radio/tests/data/openrtx_reference_48k.s16"
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright 2020-2026 OpenRTX Contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
+
+# On the website only: all rights reserved, see THIRD-PARTY.md.
+[[annotations]]
+path = "site/hardware/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 jim-wyatt (https://github.com/jim-wyatt)", "2010-2026 Three.js Authors", "2026 The Geist Project Authors (https://github.com/vercel/geist-font)"]
+SPDX-License-Identifier = "LicenseRef-Board-Page AND MIT AND OFL-1.1"

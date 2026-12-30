@@ -98,7 +98,7 @@ first converts it to 384 kS/s, in place of the radio chip and the decimator.</p>
 
 <ol>
 <li><strong>What and when.</strong> <a href="{{repo}}/crates/hotspot/src/air.rs">air.rs</a>
-decides what goes on the air: traffic from the reflector, or an echo. It waits while somebody is
+decides what goes on the air: voice from the reflector, an echo, or packets if they are switched on. It waits while somebody is
 heard, fills short gaps with silence, and ends a transmission just under 180 s.
 It also keeps the transmitter off for a while after 10 minutes on the air in any 15.</li>
 <li><strong>Frame builder.</strong> libm17 turns each 16 bytes of voice into 192 symbols. A
@@ -148,9 +148,9 @@ again.</li>
 
 <h2 id="load">What it costs</h2>
 
-<p><span class="state measured">● Measured</span> The whole hotspot, running on the Pluto, used
-about 43 % of its processor and 3 MB of memory. How that divides over the steps above has not been
-measured. More on the <a href="status.html">status page</a>.</p>
+<p>What the whole hotspot takes of the Pluto's processor is under
+<a href="status.html">status and limits</a>. How that divides over the steps above has not been
+measured.</p>
 
 <h2 id="tested">How the chain is tested</h2>
 
@@ -159,5 +159,5 @@ receiver is also tested with
 <a href="{{repo}}/crates/m17-radio/tests/data/README.md">signals that other M17 programs made</a>,
 with noise and with carrier and clock errors added. The other way round, OpenRTX's receiver has
 <a href="{{repo}}/firmware/rt950pro/README.md#check-the-hotspots-transmitter">decoded what this
-transmitter sends</a>, also in software. No real handheld has been received yet, and no radio has
+transmitter sends</a>, and so has <a href="{{repo}}/docs/bench-tests.md#sdrangel">SDRangel's</a>, both in software. No real handheld has been received yet, and no radio has
 decoded the transmitter.</p>

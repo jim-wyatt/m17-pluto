@@ -43,10 +43,15 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - Packets, such as text messages, are passed from the radio to the reflector, if they
   come from a callsign in `relay_from`, are whole and are not encrypted. The log says
   who sent them, their size and their type, and the status page also shows the text of
-  a text message. Those from the reflector are checked and shown, but do not go on the
-  air yet. Until a packet from the radio has ended, the
-  hotspot does not transmit: it used to take the channel for free after a quarter of a
-  second.
+  a text message. Those from the reflector are checked and shown. Until a packet from the
+  radio has ended, the hotspot does not transmit: it used to take the channel for free
+  after a quarter of a second.
+- `transmit.packets` also transmits [packets from the
+  reflector](docs/configuration.md#packets-from-the-reflector). It is off by default. Text
+  messages and APRS go out, others only if listed in `transmit.packet_types`: at most 6 a
+  minute, on a clear channel and after voice. The log and the status page say what
+  became of each that was taken. What is in them is not checked. OpenRTX's receiver
+  decodes them in software, and no radio has yet.
 - The status page shows the text and the position that a station sends next to its
   voice, and, like the log, a channel access number other than 0 and streams that are
   not plain voice. Text and position are not written to the log.
@@ -64,6 +69,9 @@ not been tried with a real handheld, and has transmitted only through a cable.
   version 1.0. They pass on only what is addressed to them.
 - A bench tool that receives M17's bit error rate test, from the Pluto or a recording,
   and [counts the wrong bits](docs/bench-tests.md#bit-error-rate).
+- A bench tool that [sends such a test](docs/bench-tests.md#send-one-into-a-load) with a
+  Pluto into a dummy load, or writes it to a file. It has not been tried with a radio. The
+  hotspot does not send it.
 - Fewer frames and packets are lost near the limit of reception. In simulation at 8 dB
   of signal to noise, one voice frame in 3000 is lost instead of one in 400.
 - The log no longer promises an echo of a transmission with data, which never came.
@@ -85,6 +93,8 @@ not been tried with a real handheld, and has transmitted only through a cable.
 - The hotspot can receive and transmit with the M17 Project's SX1255 board on a Raspberry
   Pi (`uri = "sx1255:"`). It has never been tried with a real board. To transmit it needs
   `sx1255-watchdog`, a program that switches the transmitter off if the hotspot does not.
+- `radio.ppm` is -25 to 25 for a Pluto and -3 to 3 for an SX1255. It could be up to 200,
+  which could move the transmitter by 88 kHz, also onto 441.000 MHz.
 - IQ recordings can be used in place of the radio, and the transmit signal can be
   written to a file. The M17 receivers of OpenRTX and SDRangel decode that file, in
   software.
@@ -100,3 +110,6 @@ not been tried with a real handheld, and has transmitted only through a cable.
   the radio or a recording, and prints the `ppm` to set.
 - Optional scripts that build M17 firmware for the Radtel RT-950 Pro. That
   firmware has not been flashed or tried by this project.
+- The website shows a 3D view of a hotspot board in design. It has not been built and is
+  not for sale.
+- Forms to report how it did with your radio or board, and for ideas and questions.

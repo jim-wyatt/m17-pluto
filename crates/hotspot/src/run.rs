@@ -3,6 +3,7 @@
 use crate::{
     air::{Air, Order},
     config::{Config, Reflector},
+    packets::Fate,
     playout::{Playout, Step},
     print_line,
     relay::{Action, Recorder, Refusal, Relay},
@@ -111,8 +112,7 @@ impl Chatter {
     /// `None` if there were enough of these lines within the last minute, and else
     /// what to add to this one.
     fn line(&mut self, now: Instant) -> Option<&'static str> {
-        let minute = Duration::from_secs(60);
-        if self.since.is_none_or(|since| now >= since + minute) {
+        if self.is_over(now) {
             (self.since, self.lines) = (Some(now), 0);
         }
         self.lines += 1;
@@ -121,6 +121,19 @@ impl Chatter {
             MAX_LINES => Some("; no more of these for a minute"),
             _ => None,
         }
+    }
+
+    fn is_over(&self, now: Instant) -> bool {
+        self.since
+            .is_none_or(|since| now >= since + Duration::from_secs(60))
+    }
+
+    /// Once the minute is over: how many got no line, if any did not.
+    fn hidden(&mut self, now: Instant) -> Option<u32> {
+        if self.lines <= MAX_LINES || !self.is_over(now) {
+            return None;
+        }
+        Some(std::mem::take(self).lines - MAX_LINES)
     }
 }
 
@@ -152,18 +165,23 @@ pub fn run(
         }
         None => (None, Duration::ZERO, String::new()),
     };
+    let seed = RandomState::new().hash_one(0);
     let mut air = match transmitter {
         Some(transmitter) => {
             let name = config.reflector.as_ref().and_then(|r| r.name.as_deref());
             let air = Air::new(&config.callsign, name, config.transmit.can);
-            Some((air.map_err(|e| e.to_string())?, transmitter))
+            let mut air = air.map_err(|e| e.to_string())?;
+            if config.transmit.packets {
+                air = air.with_packets(&config.transmit.packet_types, seed);
+            }
+            Some((air, transmitter))
         }
         None => None,
     };
     let mut echo = Recorder::default();
     let mut orders = Vec::new();
     let destination = config.reflector.as_ref().and_then(Reflector::destination);
-    let mut relay = Relay::new(&config.relay_from(), RandomState::new().hash_one(0) as u16)
+    let mut relay = Relay::new(&config.relay_from(), seed as u16)
         .only_can(config.radio.can)
         .to(destination);
     let mut playout = Playout::new(delay);
@@ -185,6 +203,8 @@ pub fn run(
     let mut pending = Vec::new();
     // The transmitter refuses to start, and when to let it check again.
     let (mut refused, mut check_at) = (false, Instant::now());
+    // When a transmitter that does not refuse was last asked to see whether it still can.
+    let mut asked_at = Instant::now();
     // The radio was away. Perhaps it has started again, or is another one.
     let mut returned = false;
     // For how long the radio has been silent, while it works, and for how long the
@@ -211,19 +231,36 @@ pub fn run(
         last_pass = now;
         silent = silent.map(|t| t + passed);
         sending += passed;
+        if let Some(count) = chatter.hidden(now) {
+            log(format!("NET: {count} more packets are not in the log"));
+        }
         match event {
             Some(client::Event::Frame(packet)) => playout.push(now, packet),
             Some(client::Event::End { stream_id, .. }) => playout.close(stream_id),
             Some(client::Event::Packet(p)) => {
-                if let Some(end) = chatter.line(now) {
+                let verdict = air.as_mut().map(|(air, _)| air.packet(now, &p));
+                let (number, fate) = match verdict {
+                    Some(Ok(number)) => (Some(number), "waiting to be transmitted"),
+                    Some(Err(why)) => (None, why.text()),
+                    None => (None, ""),
+                };
+                // Few enough may wait that each of them gets a line.
+                let line = match number {
+                    Some(_) => Some(""),
+                    None => chatter.line(now),
+                };
+                if let Some(end) = line {
                     let (src, dst) = (p.lsf().src(), p.lsf().dst());
+                    let comma = if fate.is_empty() { "" } else { ", " };
                     log(format!(
-                        "NET: packet {src} -> {dst}, {}{end}",
+                        "NET: packet {src} -> {dst}, {}{comma}{fate}{end}",
                         describe(p.packet())
                     ));
                     reports.report_with(|| Report::NetPacket {
                         lsf: *p.lsf(),
                         packet: Packet::new(p.packet()),
+                        fate: Some(fate).filter(|f| !f.is_empty()),
+                        number,
                     });
                 }
             }
@@ -456,6 +493,7 @@ pub fn run(
             }
         }
         if let Some((air, transmitter)) = &mut air {
+            air.set_voice_waits(playout.next_due().is_some());
             air.poll(now, &mut orders);
             for order in orders.drain(..) {
                 match order {
@@ -467,7 +505,12 @@ pub fn run(
                             sending = Duration::ZERO;
                             reports.report_with(|| Report::Tx {
                                 on: true,
-                                who: talker.or(echoed).map_or(String::new(), |l: Lsf| l.src()),
+                                who: match air.packet_from() {
+                                    Some(from) => from.into(),
+                                    None => {
+                                        talker.or(echoed).map_or(String::new(), |l: Lsf| l.src())
+                                    }
+                                },
                             });
                         }
                         transmitter.send(order);
@@ -479,7 +522,9 @@ pub fn run(
             }
             if keyed && !transmitter.on_air() {
                 keyed = false;
-                if transmitter.starved() {
+                if transmitter.complete() {
+                    air.completed(now);
+                } else if transmitter.starved() {
                     air.interrupted(now);
                 } else {
                     air.finished(now);
@@ -503,7 +548,22 @@ pub fn run(
                 returned = false;
                 check_at = now + RECHECK;
             }
+            // Only while the radio is there, and nobody is heard or about to be sent.
+            let waits = playout.next_due().is_some() || air.busy(now);
+            if now.saturating_duration_since(asked_at) >= transmitter.pause
+                && !(keyed || refused || waits || silent.is_none())
+            {
+                transmitter.send(Order::Recheck);
+                asked_at = now;
+            }
             air.set_refused(refused);
+            for fate in air.fates() {
+                let Fate { number, text, .. } = fate;
+                if !fate.sent {
+                    log(format!("TX: the packet from {} is {text}", fate.from));
+                }
+                reports.report(Report::NetPacketFate { number, fate: text });
+            }
             reports.set_refused(refused);
             reports.set_resting(air.resting());
             source.set_deaf(air.deaf(now));
@@ -642,6 +702,21 @@ mod tests {
         )
         .unwrap();
         lines
+    }
+
+    #[test]
+    fn a_flood_of_packets_is_counted_and_not_listed() {
+        let mut chatter = Chatter::default();
+        let start = Instant::now();
+        let lines: Vec<_> = (0..10_000).map(|n| chatter.line(start + n * MS)).collect();
+        assert_eq!(lines.iter().flatten().count(), 20);
+        assert!(lines[19].unwrap().contains("no more of these"));
+        // Without another one, and once.
+        assert_eq!(chatter.hidden(start + 59_999 * MS), None);
+        assert_eq!(chatter.hidden(start + 60_000 * MS), Some(9980));
+        assert_eq!(chatter.hidden(start + 60_001 * MS), None);
+        assert_eq!(chatter.line(start + 60_002 * MS), Some(""));
+        assert_eq!(chatter.hidden(start + 200_000 * MS), None);
     }
 
     /// The hotspot's user asks for an echo.
@@ -784,6 +859,61 @@ mod tests {
             stop.fetch_or(line.contains("no echo: transmitting is refused"), Relaxed);
         });
         assert_eq!(*state.lock().unwrap(), (0, 1));
+    }
+
+    /// So that a transmission after a long pause does not find an old proof. Not while
+    /// somebody is heard, nor while the radio is away.
+    #[test]
+    fn a_transmitter_that_rests_is_asked_now_and_then() {
+        struct Resting(Arc<Mutex<u32>>);
+        impl Sink for Resting {
+            fn start(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn write(&mut self, _: &[Complex32]) -> io::Result<()> {
+                Ok(())
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn recheck(&mut self, _wanted: &dyn Fn() -> bool) {
+                *self.0.lock().unwrap() += 1;
+            }
+        }
+        let count: Arc<Mutex<u32>> = Arc::default();
+        let seen = Arc::clone(&count);
+        let source = Source::spawn(move |send, _| {
+            let during = |what: &dyn Fn()| {
+                let before = *seen.lock().unwrap();
+                what();
+                *seen.lock().unwrap() - before
+            };
+            // It is not there yet.
+            assert_eq!(during(&|| sleep(400 * MS)), 0);
+            send.send(Connected("a radio".into())).unwrap();
+            assert!((2..=8).contains(&during(&|| sleep(900 * MS))));
+            // Somebody else's, whose every frame is heard.
+            let lsf = Lsf::new("N0CALL", "@ALL", TYPE_VOICE_STREAM).unwrap();
+            let talk = || {
+                for _ in 0..10 {
+                    send.send(Radio(Event::Lsf(lsf))).unwrap();
+                    sleep(50 * MS);
+                }
+            };
+            // One may have been on its way.
+            assert!(during(&talk) <= 1);
+            let end = Event::End { timed_out: false };
+            send.send(Radio(end)).unwrap();
+            assert!(during(&|| sleep(900 * MS)) >= 1);
+            send.send(Finished).unwrap();
+        });
+        let sink = Resting(Arc::clone(&count));
+        let mut transmitter = Transmitter::with_limit(Box::new(sink), 180_000 * MS);
+        transmitter.pause = 200 * MS;
+        let lines = log_of(source, Some(transmitter), |_, _| ());
+        // The source has come to its end, and not in a panic.
+        let end = lines.last().unwrap();
+        assert!(end.contains("recording: finished"), "{end}");
     }
 
     /// The time counts from the start of a transmission, not of the program.

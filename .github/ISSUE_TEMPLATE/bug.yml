@@ -18,8 +18,11 @@ body:
   - type: input
     id: version
     attributes:
-      label: Version or commit
-      placeholder: "`git rev-parse --short HEAD`"
+      label: Version, and how you installed it
+      description: >-
+        The output of `hotspot --version`, and whether you downloaded it. If you
+        built it, the commit (`git rev-parse --short HEAD`).
+      placeholder: the commit you built
     validations:
       required: true
   - type: dropdown
@@ -43,7 +46,7 @@ body:
     id: config
     attributes:
       label: Configuration
-      description: Your hotspot.toml, without your callsign and any password.
+      description: Your hotspot.toml, with N0CALL as the callsign and without any password.
       render: toml
   - type: textarea
     id: log

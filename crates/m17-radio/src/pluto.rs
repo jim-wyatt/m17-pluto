@@ -27,6 +27,12 @@ const TX_OFF_GAIN_DB: f64 = -89.75;
 /// that is about 9 dBm, and the receiver takes 2.5 dBm.
 pub const TX_MAX_GAIN_DB: f64 = -20.0;
 
+/// The most that the transmitter's `ppm` may be, either way. A Pluto's crystal is off by up
+/// to 25 ppm. So a larger value is a mistake. This one moves the transmitter by 11 kHz, which
+/// keeps the signal clear of 441.000 MHz. Nothing here can know whether the value is right:
+/// with the wrong sign, a crystal that is off by as much adds to it.
+pub const MAX_PPM: f64 = 25.0;
+
 /// Receive this far below the signal, to keep it away from the DC spike.
 const LO_OFFSET_HZ: f64 = 100_000.0;
 
@@ -114,7 +120,7 @@ pub struct Settings {
 pub struct TxSettings {
     /// One of `CHANNELS_HZ`.
     pub channel_hz: u32,
-    /// How far the device tunes low, in parts per million.
+    /// How far the device tunes low, in parts per million: `MAX_PPM` at most.
     pub ppm: f64,
     /// From -89.75 to `TX_MAX_GAIN_DB`. 0 would be about 9 dBm.
     pub gain_db: f64,
@@ -127,8 +133,11 @@ impl TxSettings {
         if !CHANNELS_HZ.contains(&self.channel_hz) {
             return refuse(format!("{} Hz is not a hotspot channel", self.channel_hz));
         }
-        if !(-200.0..=200.0).contains(&self.ppm) {
-            return refuse(format!("a correction of {} ppm", self.ppm));
+        if !(-MAX_PPM..=MAX_PPM).contains(&self.ppm) {
+            return refuse(format!(
+                "a correction of {} ppm, and a Pluto may have {MAX_PPM} at most",
+                self.ppm
+            ));
         }
         if !(TX_OFF_GAIN_DB..=TX_MAX_GAIN_DB).contains(&self.gain_db) {
             return refuse(format!("a transmit gain of {} dB", self.gain_db));
@@ -782,7 +791,7 @@ mod tests {
                 ..SETTINGS
             },
             TxSettings {
-                ppm: 201.0,
+                ppm: 25.1,
                 ..SETTINGS
             },
             TxSettings {
@@ -919,7 +928,7 @@ mod tests {
         for channel_hz in [0, 441_000_000, 441_150_001, 436_000_000, 2_450_000_000] {
             assert!(TxSettings { channel_hz, ..ok }.lo_hz().is_err());
         }
-        for ppm in [201.0, -201.0, f64::NAN, f64::INFINITY] {
+        for ppm in [25.1, -25.1, 200.0, f64::NAN, f64::INFINITY] {
             assert!(TxSettings { ppm, ..ok }.lo_hz().is_err());
         }
         for gain_db in [0.0, -19.75, -90.0, f64::NAN] {

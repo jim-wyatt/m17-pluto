@@ -12,11 +12,13 @@ Small letters in callsigns, `module` and `suffix` become capitals.
 | `radio.uri` | `"ip:192.168.2.1"` | The Pluto's address, starting with `ip:` or `usb:`; `"local:"` on the Pluto itself. `"sx1255:"` for [M17's SX1255 board](#the-sx1255-board) |
 | `radio.frequency_mhz` | `441.150` | 70 to 6000. Your Pluto has to tune there. Transmitting allows only the ten channels below |
 | `radio.gain_db` | automatic | Receive gain in dB, -10 to 73. The Pluto does not reach both ends on every frequency. An SX1255 has other limits |
-| `radio.ppm` | `0.0` | How far the Pluto tunes low, -200 to 200. A wrong value also moves your transmission off the channel. [How to find it](troubleshooting.md#the-frequency-is-a-little-off) |
+| `radio.ppm` | `0.0` | How far the radio tunes low, -25 to 25 for a Pluto and -3 to 3 for an SX1255: their crystals are not further off. A wrong value also moves your transmission off the channel. [How to find it](troubleshooting.md#the-frequency-is-a-little-off) |
 | `radio.can` | any | Relay and echo only transmissions with this channel access number, 0 to 15. Others are shown, and still keep the channel busy |
 | `transmit.enabled` | `false` | Allows transmitting; `--transmit` is needed too |
 | `transmit.gain_db` | `-30.0` | -89.75 to -20. An SX1255 begins at -39 |
 | `transmit.can` | `0` | Channel access number of what is transmitted, 0 to 15 |
+| `transmit.packets` | `false` | Transmits [packets from the reflector](#packets-from-the-reflector) too. `transmit.enabled` and `--transmit` are still needed |
+| `transmit.packet_types` | `[5, 2]` | Which types of packets: 5 is a text message, 2 is APRS |
 | `reflector` | no section | Without it the hotspot only listens to the radio |
 | `reflector.host` | required | Name or address of the reflector, without the port |
 | `reflector.port` | `17000` | Its UDP port |
@@ -34,6 +36,37 @@ Small letters in callsigns, `module` and `suffix` become capitals.
 
 Transmit channels, in MHz: 440.925, 440.950, 440.975, 441.025, 441.050, 441.075,
 441.100, 441.125, 441.150, 441.175.
+
+### Packets from the reflector
+
+With `packets = true` under `[transmit]`, the hotspot transmits packets that come from the
+reflector, such as text messages. **No radio has received one from it yet.** Without
+the setting they are only shown.
+
+Anybody who can reach the reflector can send packets, and they go out under your
+callsign. So few are let through:
+
+- only the types in `packet_types`. The numbers are those of the M17 specification, such
+  as 0 raw, 1 AX.25, 2 APRS, 3 6LoWPAN, 4 IPv4, 5 text message and 6 Winlink;
+- only from a callsign, only whole ones, and none that is marked as encrypted;
+- at most 6 in a minute, and the next one 3 s after the last at the earliest;
+- only while nobody is heard, and not before half a second after somebody was. Voice and
+  echoes go first.
+  Four packets can wait, for 30 s each. The rest are dropped.
+
+The time limits for the transmitter count packets too. The longest packet takes about
+1.5 s. If a voice transmission from the reflector begins during one, it can lose its
+beginning.
+
+**The hotspot does not check what is in a packet**, only the number of its type and the mark
+for encryption. Whoever sends one can put anything into it, and you answer for what your
+station transmits. Think twice before you list other types: raw data, IP and Winlink packets
+can hide their meaning, and in the USA 47 CFR 97.113(a)(4) does not allow messages that are
+encoded to do so.
+
+For each packet that was taken, the log and the status page say whether it went out, and
+[why not](troubleshooting.md#not-transmitted-). Of those that were refused at once, they show
+at most 20 in a minute. The log then says how many more there were.
 
 ### The SX1255 board
 
@@ -54,6 +87,8 @@ gain_db = 24.0
 - `radio.gain_db` is 0 to 78, and the hotspot takes the nearest that the chip has. The
   chip cannot choose its gain by itself: without the setting it is 24. Which value is
   best has to be tried.
+- `radio.ppm` is -3 to 3. The board's crystal is good to 0.5 ppm, so leave it at 0 until
+  you have measured something else.
 - `transmit.gain_db` is -39 to -20, in dB below the most that the chip has. The hotspot
   takes the nearest that the chip has and that is not more. -20 should be about -15 dBm,
   going by the datasheet, or up to 5 dB more, going by what the board's maker measured
@@ -74,11 +109,33 @@ sudo systemctl enable --now sx1255-watchdog
 ```
 
 `journalctl -u sx1255-watchdog` shows when it had to act. The watchdog asks the chip
-whether the transmitter is on, and Linux whether samples for it are coming. If none come
-for half a second, or if it is on for 185 s, the watchdog switches it off.
+whether the transmitter is on, and Linux whether a hotspot's samples for it are coming. If
+none come for half a second, or if it is on for 185 s, the watchdog switches it off. What
+another program plays on the board's sound card does not count.
+
+The hotspot sees whether the watchdog works when it starts, after every transmission, and
+every 4 to 5 minutes while nothing is sent and nobody is heard. For the last, a
+transmission does not have to wait. If the watchdog hangs, systemd starts it again.
+
+During each check the transmit oscillator is on for 0.5 to 0.8 s, with the amplifier off.
+What leaks out is not known. So do not leave a hotspot with `--transmit` alone on an
+antenna before [step 4.5](bench-tests.md#the-sx1255-board) is measured.
+
+When the system goes down, the watchdog ends after the usual services and logged-in users,
+and so after any hotspot among them, and puts the chip in reset. The chip stays in reset
+until a hotspot starts, also after `systemctl stop sx1255-watchdog`.
+
+**What nothing here protects against:** the board has its own supply from the Raspberry Pi's
+5 V pins, and a restart of the Raspberry Pi does not reset the chip. If Linux itself
+crashes (a kernel panic) or hangs during a transmission, or is restarted by force
+(`reboot -f`), none of our programs runs. The transmitter then stays on, with a plain
+carrier, until the watchdog starts again early in the next boot. After a panic, Linux waits
+for ever unless it is told otherwise, so the transmitter would stay on until you pull the
+plug. With ` panic=10` at the end of the line in `/boot/firmware/cmdline.txt` it restarts
+after 10 s. Nobody has tried this with a board.
 
 **As nobody has tried this on a real board, connect a dummy load to the transmit
-connector first**, and look at the signal with another receiver. The board has no filter
+connector first**, and take [the first steps in this order](bench-tests.md#the-sx1255-board). The board has no filter
 against harmonics that this project knows of: use a 70 cm filter before any antenna.
 
 ## Command line
