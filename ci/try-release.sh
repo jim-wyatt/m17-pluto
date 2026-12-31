@@ -543,9 +543,9 @@ source_archive() {
 # The web addresses in README.txt, as without them the PC's program cannot start.
 web() {
     cat "$work"/*.words | grep '^https://' | sort -u | while read -r address; do
-        code=0
-        curl --proto '=https' -sSfIL --max-time 20 "$address" >/dev/null || code=$?
-        case $code in
+        answer=0
+        curl --proto '=https' -sSfIL --max-time 20 "$address" >/dev/null || answer=$?
+        case $answer in
         0) passed "web: $address is there" ;;
         22) failed "web: $address is not there" ;;
         *) not_checked "web: $address, as it could not be reached" ;;
