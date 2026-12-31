@@ -1,0 +1,52 @@
+<!-- title: The spin-off board: a separate hotspot board in design -->
+<!-- description: A small hotspot board in design, as a spin-off of this project. It has not been built and is not for sale. The project itself is about the ADALM-Pluto and M17's reference hardware. -->
+<h1>The spin-off board</h1>
+
+<div class="warning">
+<p class="kicker">A side branch, not the project</p>
+<p><strong>This project is about the ADALM-Pluto and M17's own reference hardware</strong>, such as the
+<a href="{{repo}}/docs/configuration.md#the-sx1255-board">SX1255 board for the Raspberry Pi</a>. The
+board on this page grew out of it and is a separate design. You do not need it for anything here.</p>
+</div>
+
+<div class="pair">
+<div class="prose">
+<p class="lead">A small board that is a whole hotspot, meant to run this software.
+<span class="state planned">◇ In design</span></p>
+<p><strong>It has not been built, and it is not for sale.</strong> What you see is a computer model, and
+this software has never run on such a board.</p>
+<p>The 3D page shows the first design, of 30 December 2026. The next version gets a USB-A port and an expansion header.</p>
+<p class="next"><a class="button" href="hardware/sdr-board-3d.html">Turn it in 3D</a> <span>3.7 MB, with scripts, and nothing sent anywhere.</span></p>
+</div>
+<figure class="shot">
+<a href="hardware/sdr-board-3d.html"><img src="hardware/sdr-board.png" width="740" height="790" alt="A computer model of the board: its dark case lifted off a green circuit board, with two antennas behind it."></a>
+<figcaption>Computer model of a design in progress. All rights reserved.</figcaption>
+</figure>
+</div>
+
+<h2 id="which">The project and the board</h2>
+<div class="scroll" role="region" tabindex="0" aria-label="Table: the project and the board compared">
+<table>
+<thead><tr><th scope="col"></th><th scope="col">This project</th><th scope="col">The spin-off board</th></tr></thead>
+<tbody>
+<tr><th scope="row">What it is</th><td>Hotspot software</td><td>One piece of hardware that could run it</td></tr>
+<tr><th scope="row">Radio</th><td>ADALM-Pluto today. Planned: the PlutoSky R1 and M17's SX1255 board</td><td>An SX1255 on the board itself</td></tr>
+<tr><th scope="row">State</th><td>Runs on a real Pluto, see the <a href="status.html">status page</a></td><td>A design on a computer</td></tr>
+<tr><th scope="row">Can you use it?</th><td><a href="start.html">Yes, start here</a></td><td>No</td></tr>
+<tr><th scope="row">Licence</th><td>GPL-3.0-or-later</td><td>All rights reserved: you may look, not reuse</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="design">What is in the design</h2>
+<ul>
+<li>A processor that runs Linux and the hotspot.</li>
+<li>An SX1255 radio chip for the 70 cm amateur band, with separate sockets to transmit and to receive.</li>
+<li>A separate logic chip that guards the transmitter. It connects the antenna only while all its rules
+hold, such as the allowed channel and the time on the air, and Linux cannot reprogram it.</li>
+</ul>
+
+<h2 id="open">What nobody knows yet</h2>
+<p>All of it is calculated or simulated. Only a real board can show whether the radio link works, how
+strong and how clean the signal is, and how warm the closed case gets. Whether it satisfies the FCC is
+an open question, too.</p>

@@ -36,7 +36,7 @@ check() {
 }
 on_board() {
     ssh -i key -p "$port" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new \
-        -o UserKnownHostsFile="known.$port" -o ConnectTimeout=3 -o LogLevel=ERROR root@127.0.0.1 "$@"
+        -o UserKnownHostsFile="known.$port" -o ConnectTimeout=10 -o LogLevel=ERROR root@127.0.0.1 "$@"
 }
 answers() {
     for _ in $(seq 40); do

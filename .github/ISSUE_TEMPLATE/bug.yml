@@ -22,7 +22,7 @@ body:
       description: >-
         The output of `hotspot --version`, and whether you downloaded it. If you
         built it, the commit (`git rev-parse --short HEAD`).
-      placeholder: the commit you built
+      placeholder: hotspot 0.1.0-alpha.1, x86_64 download
     validations:
       required: true
   - type: dropdown

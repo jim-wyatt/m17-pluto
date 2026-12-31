@@ -1,5 +1,10 @@
 # Programs on the Pluto
 
+Run the commands for the computer in the top folder of the unpacked armv7 archive of
+a release, or of the source tree: the scripts are in `device/` in both. The x86_64
+archive has this file too, but of the scripts only those of the watchdog. To install
+the hotspot, take the armv7 archive.
+
 ## Before the first install
 
 The Pluto makes a new SSH identity at every power-up, unless it is kept. The
@@ -22,10 +27,14 @@ armv7 archive of a release, which has it already. In the configuration, set
 device/install-hotspot.sh hotspot.toml
 ```
 
-Run it again to update the program or the configuration. The program is stored
-compressed and unpacked into memory at every start, and started again if it ends. If `--check` refuses the configuration, it is not started, and the log
-says `not started:` with the reason. That includes an enabled transmitter on a
-frequency that is not one of the allowed channels, even to receive only.
+The program is stored compressed and unpacked into memory at every start, and started
+again if it ends.
+
+Before the script changes anything on the Pluto, the new program checks your settings
+there, as `--check` does. If it refuses them, the script says why and stops, and what
+was installed before stays. The same check runs at every start: if it fails, the hotspot
+is not started, and the log says `not started:` with the reason. That includes an enabled
+transmitter on a frequency that is not one of the allowed channels, even to receive only.
 
 It only receives. To let it transmit, install the watchdog below, set
 `enabled = true` under `[transmit]`, and add ` --transmit` to the end of the
@@ -41,8 +50,71 @@ sh /mnt/jffs2/hotspot.sh status
 grep hotspot: /var/log/messages     # what it did, since power-up
 ```
 
-To remove it, stop it, delete its line in `/mnt/jffs2/autorun.sh`, and delete
-`hotspot.sh`, `hotspot.toml` and `hotspot.xz` beside it.
+## Update
+
+The hotspot is these files in `/mnt/jffs2` on the Pluto:
+
+| File | What `install-hotspot.sh` does with it |
+|---|---|
+| `hotspot.xz`, `hotspot.sh` | Replaces them |
+| `hotspot.toml` | Replaces it with the file you give it |
+| `autorun.sh` | Adds the line that starts the hotspot, if there is none. A line that is there stays, with its `--transmit` |
+| `tx-watchdog.sh` | Leaves it: `install-watchdog.sh` installs it |
+
+First save the settings and the start lines from the Pluto. The settings may hold the
+password of the status page, so keep the copy to yourself. Keep the archive that you
+installed from, too.
+
+```sh
+ssh root@192.168.2.1 'cat /mnt/jffs2/hotspot.toml' >hotspot.toml.backup
+ssh root@192.168.2.1 'cat /mnt/jffs2/autorun.sh' >autorun.sh.backup
+```
+
+Then unpack the new version, read its `CHANGELOG.md`, copy `hotspot.toml.backup` into its
+folder as `hotspot.toml`, and there:
+
+1. If you use the [watchdog](#transmit-watchdog), run `device/install-watchdog.sh`. It
+   restarts the Pluto, so wait until `ssh` answers again. It goes first: the watchdog must
+   be as new as the hotspot, or the hotspot does not transmit.
+2. Run `device/install-hotspot.sh hotspot.toml`.
+
+The script stops the old hotspot, which switches the transmitter off, and only then
+copies the new one, as there is no room for two. If the copy fails, it puts the old one
+back. Until the new one starts, nothing is
+received or relayed. If this is interrupted, for example by a pulled cable, there may be
+no hotspot on the Pluto: run the script again. A line with `--transmit` stays, so the new
+hotspot can transmit as soon as it starts.
+
+If the settings are refused, change them as the message says and run the script again.
+[Settings and versions](../docs/configuration.md#settings-and-versions) says why this can
+happen.
+
+## Go back to an older version
+
+Do the same as for an update, from the folder of the older version: its watchdog first,
+then its hotspot, with the settings that you saved when you used it. An older program refuses
+settings that it does not know.
+
+## Remove it
+
+The hotspot, its line in `autorun.sh` and its settings:
+
+```sh
+ssh root@192.168.2.1 'sh /mnt/jffs2/hotspot.sh stop
+    sed -i "/^sh \/mnt\/jffs2\/hotspot.sh start/d" /mnt/jffs2/autorun.sh
+    rm -f /mnt/jffs2/hotspot.sh /mnt/jffs2/hotspot.toml /mnt/jffs2/hotspot.xz'
+```
+
+The watchdog, if you installed it. This restarts the Pluto, which then turns its
+transmitter on at every boot again, as it did before:
+
+```sh
+ssh root@192.168.2.1 'sed -i "/tx-watchdog\.sh/d" /mnt/jffs2/autorun.sh
+    rm -f /mnt/jffs2/tx-watchdog.sh
+    reboot'
+```
+
+The kept SSH identity and the line under [Optional settings](#optional-settings) stay.
 
 ## Web page on the Pluto
 
@@ -127,10 +199,8 @@ while :; do /mnt/jffs2/tx-watchdog.sh; sleep 1; done </dev/null >/dev/null 2>&1 
 
 Run it again to update. If the watchdog was installed before there was this script,
 its line in the file is replaced, so there is nothing to edit. All other lines stay
-as they are. Update the watchdog together with the hotspot: with an older one, the
-hotspot does not transmit, and says so.
-
-To remove the watchdog, delete its line there and the script, and reboot.
+as they are. [Update](#update) the watchdog together with the hotspot: with an older
+one, the hotspot does not transmit, and says so.
 
 When it had to step in is in the Pluto's log: `grep tx-watchdog /var/log/messages`.
 Usually there is one such line from the start of the Pluto. The tests after each

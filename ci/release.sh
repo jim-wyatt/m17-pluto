@@ -7,7 +7,8 @@
 #
 # VERSION is X.Y.Z, or X.Y.Z-alpha.N, -beta.N or -rc.N for a preview.
 #
-# Two runs give the same files if the commit and the tools are the same.
+# Two runs on the same computer give the same files if the commit and the tools are the
+# same. On another computer the armv7 program may differ.
 set -eu
 usage='usage: release.sh VERSION|--dry-run OUTDIR'
 version=${1:?$usage}
@@ -66,6 +67,20 @@ END
 END
 }
 
+please() {
+    cat <<END
+
+### Please try
+
+Nobody has tried these yet. A report helps, whether it worked or not:
+https://github.com/$repository/issues/new/choose
+
+- Receive a real M17 handheld.
+- Ubuntu 26.04 without WSL2.
+- Another Pluto, or one with other firmware.
+END
+}
+
 dangers() {
     cat <<'END'
 - Never connect a handheld's antenna socket to the Pluto. It destroys the input.
@@ -74,7 +89,10 @@ dangers() {
   instrument.
 - It can transmit only on ten channels of one US region's band plan (SERA, 440.925 to
   441.175 MHz). If that plan is not yours, do not transmit. You can still receive.
-- It does not transmit unless you switch that on in two places.
+- The hotspot does not transmit unless you switch that on in two places. But the Pluto
+  switches its own transmitter on at every power-up, until the hotspot or the watchdog
+  switches it off. Keep a dummy load on the transmit port. device/README.md has the
+  watchdog.
 END
 }
 
@@ -192,6 +210,10 @@ into it and unpack this there.
 
        device/install-hotspot.sh hotspot.toml
 
+It only receives, unless you allow more. If a hotspot on the Pluto was allowed to
+transmit before, this one is, too: `--transmit` in /mnt/jffs2/autorun.sh stays.
+device/README.md says how to update, go back and remove it.
+
 To reach a reflector, the Pluto also needs a program on that computer, m17-tunnel,
 because it has no network but the USB cable. In hotspot.toml, `[reflector]`, `host` and
 `module` are commented out: remove the `#` before each, set `host = "127.0.0.1"` and the
@@ -228,11 +250,17 @@ END
         cat <<'END'
 Install ADI's package first, as Ubuntu's own libiio is too old:
 https://github.com/analogdevicesinc/libiio/releases/tag/v1.0.0
+Take libiio-1.0.0.g9a92966-Linux-Ubuntu-26.04.deb from there, and install it with
+`sudo apt install ./FILE`, its name in place of FILE.
 
 Copy hotspot.example.toml to hotspot.toml, and set your callsign in it. Then:
 
     ./hotspot hotspot.toml --check     # uses no radio
+    ./hotspot hotspot.toml --iq recording.cs16 cs16 125000 0     # neither does this
     ./hotspot hotspot.toml
+
+The second line decodes a recording, made by another M17 program. It should say
+"0 of 20 frames lost".
 
 To run the hotspot on the Pluto itself, take the armv7 archive. It then reaches a
 reflector through m17-tunnel, which is here: README.txt in the armv7 archive says how.
@@ -285,6 +313,8 @@ for target in $targets; do
         # It uses the libiio that is installed.
         cargo build --release --locked -p hotspot -p m17-net --target "$triple"
         put "$folder" device/tx-watchdog.sh device/install-watchdog.sh device/README.md
+        # To try it without a radio.
+        cp crates/m17-radio/tests/data/jancona_voice_125k.cs16 "$folder/recording.cs16"
     else
         ci/check.sh cross "$target"
         cp crates/iio/libiio/COPYING.txt "$folder/licences/libiio.txt"
@@ -314,7 +344,12 @@ mkdir "$work/notes"
     [ "$start" != preview ] || preview
     awk -v start="$section" 'index($0, start) == 1 { on = 1; next } /^## / { on = 0 } on' \
         CHANGELOG.md
+    [ "$start" != preview ] || please
     cat <<END
+
+### How to start
+
+https://github.com/$repository/blob/$tree/README.md#quick-start-receive
 
 ### Files
 

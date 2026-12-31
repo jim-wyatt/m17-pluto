@@ -6,9 +6,20 @@ Copy [hotspot.example.toml](../hotspot.example.toml) to `hotspot.toml` and edit
 it. Only `callsign` is required. A key that is not listed here is an error.
 Small letters in callsigns, `module` and `suffix` become capitals.
 
+### Settings and versions
+
+Before version 1.0 a setting may be renamed or dropped from one version to the next, and
+the [changelog](../CHANGELOG.md) says so. As an unknown key is an error, a program may
+then refuse the settings of another version. Check them with the new program before you
+use it: `./hotspot hotspot.toml --check`. For a Pluto,
+[install-hotspot.sh](../device/README.md#update) does this on the Pluto, before it
+replaces anything.
+
+### The settings
+
 | Key | Default | Meaning |
 |---|---|---|
-| `callsign` | none, required | Your callsign |
+| `callsign` | none, required | Your callsign: three characters or more, with a letter and a digit |
 | `radio.uri` | `"ip:192.168.2.1"` | The Pluto's address, starting with `ip:` or `usb:`; `"local:"` on the Pluto itself. `"sx1255:"` for [M17's SX1255 board](#the-sx1255-board) |
 | `radio.frequency_mhz` | `441.150` | 70 to 6000. Your Pluto has to tune there. Transmitting allows only the ten channels below |
 | `radio.gain_db` | automatic | Receive gain in dB, -10 to 73. The Pluto does not reach both ends on every frequency. An SX1255 has other limits |
@@ -76,6 +87,19 @@ receive nor to transmit. It needs a 64-bit Raspberry Pi OS and the hotspot built
 `arecord` and `aplay` from the package `alsa-utils`, and the board's overlay, which the board brings
 along or which is [installed by hand](https://github.com/M17-Project/SX1255_HAT-hw/blob/main/sw/README.md).
 
+No release has a program for 64-bit ARM yet, as no board has been tried. Build it on a
+computer with Linux: do steps 1 and 2 of [Build from source](../README.md#build-from-source),
+install `cargo-zigbuild` as under [Built from source](../README.md#built-from-source),
+and then, in the source folder:
+
+```bash
+ci/check.sh cross aarch64-unknown-linux-gnu.2.31
+```
+
+Copy these to one folder on the Raspberry Pi, with your `hotspot.toml`: `hotspot` and
+`sx1255-watchdog` from `target/aarch64-unknown-linux-gnu/release/`, and
+`device/sx1255-watchdog.service`.
+
 ```toml
 [radio]
 uri = "sx1255:"
@@ -99,12 +123,12 @@ gain_db = 24.0
 The same rules hold as for a Pluto: the ten channels, `enabled = true` and `--transmit`,
 at most 180 s at a time and 10 minutes in any 15. It also needs a watchdog, a program of
 its own that switches the transmitter off when the hotspot has ended or hangs. Without it
-the hotspot does not start with `--transmit`. On the Raspberry Pi, beside the unpacked
-release or your own build:
+the hotspot does not start with `--transmit`. On the Raspberry Pi, in the folder with the
+files that you copied there:
 
 ```bash
 sudo install sx1255-watchdog /usr/local/bin/
-sudo install -m 644 device/sx1255-watchdog.service /etc/systemd/system/
+sudo install -m 644 sx1255-watchdog.service /etc/systemd/system/
 sudo systemctl enable --now sx1255-watchdog
 ```
 
@@ -147,8 +171,8 @@ hotspot CONFIG [--check] [--iq FILE cs16|cf32 RATE OFFSET_HZ] [--transmit [--tx-
 | Argument | Meaning |
 |---|---|
 | `CONFIG` | The configuration file, always first |
-| `--check` | Check the configuration, say what it means, and stop. No radio is used |
-| `--iq FILE cs16\|cf32 RATE OFFSET_HZ` | Play an IQ recording in place of the radio: its format, sample rate and the signal's offset in Hz. Stops after it |
+| `--check` | Check the configuration, say what it means, and stop. No radio is used. The exit status is 0 if it is fine, and 1 if it is refused |
+| `--iq FILE cs16\|cf32 RATE OFFSET_HZ` | Play an IQ recording in place of the radio: its format, sample rate (10000 or more) and the signal's offset in Hz. Stops after it |
 | `--transmit` | Switch the transmitter on when there is something to send; `transmit.enabled` must be set too |
 | `--tx-iq FILE` | With `--transmit`: write to a file (cs16, 384,000 samples per second), not to the radio |
 | `-h`, `--help` | List the options |

@@ -1,30 +1,46 @@
 <!-- title: Get started · M17 hotspot -->
-<!-- description: Decode a recording with the M17 hotspot without a radio, then receive with an ADALM-Pluto. -->
+<!-- description: Download the M17 hotspot, try it on a recording without a radio, then receive with an ADALM-Pluto. Nothing to compile. -->
 <h1>Get started</h1>
-<p class="lead">Start with the recording. It shows that the program builds and decodes on your computer, before any radio is involved.</p>
+<p class="lead">Start with the download and the recording. They show that the program runs and decodes on your computer, before any radio is involved. You need not compile anything.</p>
 
 <table>
 <thead><tr><th scope="col">What you have</th><th scope="col">What you can do</th></tr></thead>
 <tbody>
-<tr><th scope="row">A computer</th><td><a href="#recording">Decode the recording</a> that comes with the source</td></tr>
+<tr><th scope="row">A computer</th><td><a href="#download">Install the download</a> and <a href="#recording">decode the recording</a></td></tr>
 <tr><th scope="row">Also an ADALM-Pluto, a dummy load for its transmit port, and an M17 radio</th><td><a href="#receive">Receive</a> and log who is talking, and relay to a reflector</td></tr>
 <tr><th scope="row">Also a licence and the watchdog</th><td><a href="#transmit">Transmit</a>, on ten channels of one US region's band plan</td></tr>
 </tbody>
 </table>
 
-<h2 id="recording">Decode the recording</h2>
-<p>You need Ubuntu 26.04 on x86_64, or Windows with WSL2 running it. First install the build tools, libiio and Rust: <a href="{{repo}}/README.md#quick-start-receive">step 1 of the quick start</a>. Then:</p>
-<div class="scroll" role="region" tabindex="0" aria-label="Commands to decode the recording">
-<pre><code>git clone --recurse-submodules https://github.com/jim-wyatt/m17-pluto.git
-cd m17-pluto &amp;&amp; cargo build --release -p hotspot
+<h2 id="download">Get the download</h2>
+<p>This is for a PC with Ubuntu 26.04 on x86_64, or Windows with WSL2 running it. First install Analog Devices' libiio 1.0, as Ubuntu's own is too old:</p>
+<div class="scroll" role="region" tabindex="0" aria-label="Commands to install libiio">
+<pre><code>sudo apt install curl
+curl -LO https://github.com/analogdevicesinc/libiio/releases/download/v1.0.0/libiio-1.0.0.g9a92966-Linux-Ubuntu-26.04.deb
+sudo apt install ./libiio-1.0.0.g9a92966-Linux-Ubuntu-26.04.deb</code></pre>
+</div>
+<p>Then download, check and unpack. In place of <code>X.Y.Z</code> put the version that the <a href="https://github.com/jim-wyatt/m17-pluto/releases">releases page</a> shows, without the <code>v</code>, such as <code>0.1.0-alpha.1</code>:</p>
+<div class="scroll" role="region" tabindex="0" aria-label="Commands to download and unpack">
+<pre><code>v=X.Y.Z
+url=https://github.com/jim-wyatt/m17-pluto/releases/download/v$v
+curl -fLO "$url/m17-hotspot-$v-x86_64.tar.xz" -O "$url/SHA256SUMS"
+sha256sum --check --ignore-missing SHA256SUMS
+tar -xf m17-hotspot-$v-x86_64.tar.xz
+cd m17-hotspot-$v-x86_64
 cp hotspot.example.toml hotspot.toml
 nano hotspot.toml   # set callsign to yours
-target/release/hotspot hotspot.toml \
-    --iq crates/m17-radio/tests/data/jancona_voice_125k.cs16 cs16 125000 0</code></pre>
+./hotspot hotspot.toml --check</code></pre>
+</div>
+<p>The last command uses no radio and says what your settings mean. To also check who built the download, see <a href="{{repo}}/SECURITY.md#check-a-download">check a download</a>. To compile it yourself instead, see <a href="{{repo}}/README.md#build-from-source">build from source</a>.</p>
+
+<h2 id="recording">Decode the recording</h2>
+<p>It comes with the download. In the same folder:</p>
+<div class="scroll" role="region" tabindex="0" aria-label="Command to decode the recording">
+<pre><code>./hotspot hotspot.toml --iq recording.cs16 cs16 125000 0</code></pre>
 </div>
 <p>After a summary of your settings, it prints:</p>
 <div class="scroll" role="region" tabindex="0" aria-label="Expected output">
-<pre><code>recording: playing crates/m17-radio/tests/data/jancona_voice_125k.cs16, not listening to a radio
+<pre><code>recording: playing recording.cs16, not listening to a radio
 RF: N0CALL -&gt; @ALL
 RF: end, 0.8 s, 0 of 20 frames lost
 recording: finished</code></pre>
@@ -32,7 +48,7 @@ recording: finished</code></pre>
 <p class="note">The recording was made by another M17 program, not by this one. It plays no sound: the hotspot has no voice codec.</p>
 
 <h2 id="receive">Receive with a Pluto</h2>
-<p>The Pluto has been tested with firmware v0.40. Put a dummy load on its transmit port first, also to receive only: the Pluto switches its transmitter on at every power-up. Then plug it in and follow <a href="{{repo}}/README.md#quick-start-receive">steps 5 and 6 of the quick start</a>. Set your radio to the same frequency, use low power, and talk.</p>
+<p>The Pluto has been tested with firmware v0.40. Put a dummy load on its transmit port first, also to receive only: the Pluto switches its transmitter on at every power-up. Then plug it in and follow <a href="{{repo}}/README.md#listen">listen</a> in the README: on Windows it needs a USB driver first. Set your radio to the same frequency, use low power, and talk.</p>
 <div class="warning">
 <!-- readme: handheld -->
 </div>
@@ -49,9 +65,9 @@ recording: finished</code></pre>
 <p>Transmitting is off unless you switch it on in two places. You need an amateur
 radio licence that covers it, and the frequency list may not fit where you live. Nothing has been
 transmitted into an antenna yet. Use a dummy load. Never use an antenna without a 70 cm filter: one
-Pluto's own receiver heard the third harmonic only about 5 dB below the signal. In the USA it is open
-whether a hotspot may transmit voice unattended (47 CFR 97.109(d)): listen to it while it can transmit,
-and be able to switch it off. Other countries have other rules. Read these first:</p>
+Pluto's own receiver heard the third harmonic only about 5 dB below the signal. In the USA it is open whether a hotspot may transmit
+voice unattended (47 CFR 97.109(d)): listen to it while it can transmit, and be able to switch it off.
+Other countries have other rules. Read these first:</p>
 <ul>
 <li><a href="{{repo}}/README.md#transmitting">What transmitting needs, and the limits in the software</a></li>
 <li><a href="{{repo}}/device/README.md#transmit-watchdog">The transmit watchdog on the Pluto</a></li>

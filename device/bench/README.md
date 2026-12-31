@@ -76,7 +76,8 @@ three. The Pluto measures that itself, because nobody can ask it meanwhile.
 **`bert_tx` transmits too,** for as long as you say, up to 179 s. It sends M17's bit error
 rate test, for a receiver that counts wrong bits. The test has no callsign in it, so only a
 dummy load may be on the transmit port, not even the cable. Afterwards it waits, to keep to
-10 minutes on the air in any 15. It has not been tried with a radio yet. How to run it, and how to write a file with it instead, is in
+10 minutes on the air in any 15. It has been sent into a dummy load with one Pluto, but no
+receiver has counted it. How to run it, and how to write a file with it instead, is in
 [bench tests](../../docs/bench-tests.md#send-one-into-a-load).
 
 ## Without a licence

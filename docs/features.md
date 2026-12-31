@@ -11,8 +11,8 @@ reflector" means from the radio to the reflector, "on the air" means from the
 reflector to the radio.
 
 A number under "Stage" is a roadmap stage. "Done" means it works today, as far
-as the tests of stages 1 to 7 show: in software and through a cable, not yet
-with a real radio.
+as the tests of stages 1 to 8 show: in software, through a cable and into a dummy
+load, not yet with a real radio.
 
 ## Physical layer
 
