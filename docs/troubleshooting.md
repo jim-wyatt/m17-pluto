@@ -379,7 +379,8 @@ tests from a PC. Keep the computer awake and idle, or run the hotspot on the Plu
 
 A part of the hotspot that works with the radio has hung: a transmission did not
 come to an end within 220 s, or the radio's thread sent no sign of life for 30 s.
-Only a new start helps. On a Pluto the hotspot is started again after 10 s. On a PC,
+Only a new start helps. On a Pluto the hotspot is started again after 10 s, or with
+`--transmit` after 5 minutes, as it no longer knows how long it was on the air. On a PC,
 start it again yourself. If it happens more than once, report it in an issue with
 the log.
 

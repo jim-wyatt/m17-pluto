@@ -570,7 +570,10 @@ Limits:
 - The transmitter is on for at most 10 minutes in any 15, echoes included. After that
   it rests for up to 6 minutes, and what the reflector sends meanwhile is not heard on
   the air. Whatever is on its output has to stand 10 minutes with only short breaks.
-  Starting the program again starts the count again.
+  Starting the program again starts the count again. On a Pluto, `device/hotspot.sh`
+  therefore waits 5 minutes before it starts a transmitting hotspot again that has ended
+  by itself.
+  If you stop and start it yourself, or cut the power, nothing waits.
 - An echo goes out before reflector traffic.
 - The status page has no encryption.
 - A password in `hotspot.toml` is stored as plain text. Keep the file private.

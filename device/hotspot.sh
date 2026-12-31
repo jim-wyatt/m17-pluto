@@ -5,7 +5,7 @@
 # usage: hotspot.sh start [HOTSPOT OPTION...] | stop | status
 #
 # It only receives, unless `start` is given --transmit and the configuration
-# allows it too. STORE, RUN and PAUSE are for the tests.
+# allows it too. STORE, RUN, PAUSE and LONG_PAUSE are for the tests.
 
 store=${STORE:-/mnt/jffs2}
 run=${RUN:-/tmp/hotspot.run}
@@ -42,12 +42,22 @@ keep)
         say "not started: $problem"
         exit 1
     fi
+    pause=${PAUSE:-10} why=
+    # A new run does not know how long the last one was on the air. Any 15 minutes with
+    # more than one run in them have a whole pause in them, too. With 5 minutes, at most
+    # 10 are left to transmit.
+    case " $* " in
+    *" --transmit "*)
+        pause=${LONG_PAUSE:-300}
+        why=", as it does not know how long it was on the air"
+        ;;
+    esac
     while :; do
         # The inner shell becomes the hotspot, so that is whose number it writes.
         sh -c 'echo $$ >"$0/hotspot.pid"; exec "$0/hotspot" "$@"' \
             "$run" "$config" "$@" 2>&1 | logger -t hotspot
-        say "ended, starting it again"
-        sleep "${PAUSE:-10}"
+        say "ended, starting it again in $pause s$why"
+        sleep "$pause"
     done
     ;;
 stop)

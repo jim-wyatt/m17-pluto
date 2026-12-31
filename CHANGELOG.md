@@ -55,7 +55,8 @@ measured, and what was not.
 
 ### On the Pluto
 
-- The same program runs on the Pluto and starts at power-up.
+- The same program runs on the Pluto and starts at power-up. If it ends by itself, it
+  is started again after 10 s, or after 5 minutes if it may transmit.
 - `device/install-hotspot.sh` installs and updates it. The new program checks the settings
   first: if it refuses them, the one that is there goes on.
 - `m17-tunnel` lets a hotspot on the Pluto reach a reflector through the computer it is

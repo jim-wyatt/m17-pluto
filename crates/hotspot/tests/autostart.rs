@@ -14,6 +14,12 @@ echo \"$@\" >>\"${0%/*}/starts\"
 while :; do sleep 0.1; done
 ";
 
+/// Keeps what the script itself says.
+const LOGGER: &str = "#!/bin/sh
+[ $# = 2 ] && exec cat >/dev/null
+echo \"$3\" >>\"${0%/bin/logger}/said\"
+";
+
 struct Board {
     store: PathBuf,
     run: PathBuf,
@@ -26,7 +32,7 @@ impl Board {
         let (store, run) = (root.join("store"), root.join("run"));
         fs::create_dir_all(&store).unwrap();
         fs::create_dir_all(root.join("bin")).unwrap();
-        fs::write(root.join("bin/logger"), "#!/bin/sh\nexec cat >/dev/null\n").unwrap();
+        fs::write(root.join("bin/logger"), LOGGER).unwrap();
         let ok = Command::new("chmod")
             .args(["+x".as_ref(), root.join("bin/logger").as_os_str()])
             .status();
@@ -45,12 +51,23 @@ impl Board {
         let mut command = Command::new("sh");
         command.arg(script).args(args).env("PATH", path);
         command.env("STORE", &self.store).env("RUN", &self.run);
-        command.env("PAUSE", "0.2").status().unwrap().success()
+        command.env("PAUSE", "0.2").env("LONG_PAUSE", "1.5");
+        command.status().unwrap().success()
     }
 
     fn starts(&self) -> Vec<String> {
         let text = fs::read_to_string(self.run.join("starts")).unwrap_or_default();
         text.lines().map(String::from).collect()
+    }
+
+    fn kill(&self) {
+        let pid = fs::read_to_string(self.run.join("hotspot.pid")).unwrap();
+        let killed = Command::new("kill").args(["-9", pid.trim()]).status();
+        assert!(killed.unwrap().success());
+    }
+
+    fn said(&self) -> String {
+        fs::read_to_string(self.store.with_file_name("said")).unwrap_or_default()
     }
 
     fn wait_for_starts(&self, n: usize) {
@@ -78,10 +95,9 @@ fn starts_once_and_again_after_a_crash_until_stopped() {
     let tunnel = fs::read_link(board.run.join("m17-tunnel")).unwrap();
     assert_eq!(tunnel, Path::new("hotspot"));
 
-    let pid = fs::read_to_string(board.run.join("hotspot.pid")).unwrap();
-    let killed = Command::new("kill").args(["-9", pid.trim()]).status();
-    assert!(killed.unwrap().success());
+    board.kill();
     board.wait_for_starts(2);
+    assert_eq!(board.said(), "ended, starting it again in 0.2 s\n");
 
     assert!(board.script(&["stop"]));
     assert!(!board.script(&["status"]));
@@ -97,6 +113,36 @@ fn passes_options_on() {
     assert!(board.script(&["start", "--transmit"]));
     board.wait_for_starts(1);
     assert!(board.starts()[0].ends_with("hotspot.toml --transmit"));
+}
+
+/// It would begin to count its time on the air at zero.
+#[test]
+fn a_transmitter_rests_longer_after_a_crash() {
+    let board = Board::new("rest", "good");
+    assert!(board.script(&["start", "--transmit"]));
+    board.wait_for_starts(1);
+    let killed = Instant::now();
+    board.kill();
+    board.wait_for_starts(2);
+    assert!(killed.elapsed() >= Duration::from_millis(1500));
+    let said =
+        "ended, starting it again in 1.5 s, as it does not know how long it was on the air\n";
+    assert_eq!(board.said(), said);
+
+    // It can be stopped meanwhile, and then does not come back.
+    board.kill();
+    assert!(board.script(&["stop"]));
+    sleep(Duration::from_millis(2000));
+    assert_eq!(board.starts().len(), 2);
+}
+
+#[test]
+fn the_pauses_on_a_real_board() {
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../device/hotspot.sh");
+    let script = fs::read_to_string(script).unwrap();
+    assert!(
+        script.contains("pause=${PAUSE:-10} ") && script.contains("pause=${LONG_PAUSE:-300}\n")
+    );
 }
 
 #[test]
