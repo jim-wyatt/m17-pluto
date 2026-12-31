@@ -4,6 +4,10 @@ All notable changes to this project are written here. The layout follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Nothing yet that a user would notice.
+
 ## [0.1.0-alpha.1] - 2026-12-31
 
 The first preview. [Status and limits](README.md#status-and-limits) says what was

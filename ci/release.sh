@@ -7,8 +7,8 @@
 #
 # VERSION is X.Y.Z, or X.Y.Z-alpha.N, -beta.N or -rc.N for a preview.
 #
-# Two runs on the same computer give the same files if the commit and the tools are the
-# same. On another computer the armv7 program may differ.
+# Two runs, each in a fresh clone, give the same files if the commit and the tools are the
+# same. In a clone that was built in before, the armv7 program may differ.
 set -eu
 usage='usage: release.sh VERSION|--dry-run OUTDIR'
 version=${1:?$usage}

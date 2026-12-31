@@ -218,7 +218,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "hotspot"
-version = "0.1.0-alpha.1"
+version = "0.1.0-dev"
 dependencies = [
  "ctrlc",
  "iio",
@@ -232,7 +232,7 @@ dependencies = [
 
 [[package]]
 name = "iio"
-version = "0.1.0-alpha.1"
+version = "0.1.0-dev"
 dependencies = [
  "bindgen",
  "cmake",
@@ -299,14 +299,14 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "m17-net"
-version = "0.1.0-alpha.1"
+version = "0.1.0-dev"
 dependencies = [
  "m17-sys",
 ]
 
 [[package]]
 name = "m17-phy"
-version = "0.1.0-alpha.1"
+version = "0.1.0-dev"
 dependencies = [
  "m17-sys",
  "num-complex",
@@ -314,7 +314,7 @@ dependencies = [
 
 [[package]]
 name = "m17-radio"
-version = "0.1.0-alpha.1"
+version = "0.1.0-dev"
 dependencies = [
  "gpiocdev",
  "iio",
@@ -324,7 +324,7 @@ dependencies = [
 
 [[package]]
 name = "m17-sys"
-version = "0.1.0-alpha.1"
+version = "0.1.0-dev"
 dependencies = [
  "bindgen",
  "cc",
