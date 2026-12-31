@@ -1,7 +1,7 @@
-# Copy to hotspot.toml, which git ignores, and edit. Then check it, without
-# a radio:
+# Copy to hotspot.toml and edit. Then check it, without a radio:
 #
-#   target/release/hotspot hotspot.toml --check
+#   ./hotspot hotspot.toml --check                  # from a download
+#   target/release/hotspot hotspot.toml --check     # built from source
 #
 # Every setting is listed in docs/configuration.md.
 

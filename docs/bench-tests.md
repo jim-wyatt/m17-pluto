@@ -11,7 +11,7 @@ hotspot transmits only on [ten channels of one US band plan](../README.md#transm
 if that plan is not yours, do not do them. Put your own callsign where it says
 `YOURCALL`.
 
-Build first, as in the [README](../README.md#quick-start-receive), and install the
+Build first, as in the [README](../README.md#build-from-source), and install the
 [transmit watchdog](../device/README.md#transmit-watchdog). Only one program can
 use the Pluto, except where a step says to run two: stop an installed hotspot with
 `sh /mnt/jffs2/hotspot.sh stop` on the Pluto.
@@ -171,7 +171,7 @@ far; the count begins anew after an end marker. `--file` counts in a recording m
 #### Send one, into a load
 
 **`bert_tx` TRANSMITS with a Pluto.** The test carries no callsign, so it is for a dummy
-load and never for an antenna. It has not been tried with a radio yet. It takes the
+load and never for an antenna. It takes the
 hotspot's configuration, with `enabled = true` under `[transmit]`, and a time of 1 to 179
 seconds. `dummy-load` says that there is a load on the transmit port:
 
@@ -186,6 +186,12 @@ part of that way. In place of it, the tool sends one test and then waits, with t
 transmitter off, for three quarters of the time it was on. So starting it again and again
 keeps to the limit. It knows nothing of what other programs sent.
 
+**Leave the computer alone while it sends, and keep it from going into standby.** If it says
+`samples came too late, leaving gaps`, the computer or the USB link was held up for more
+than about 0.1 s: send the test again. On 31 December 2026 this happened in two of three
+tests of 60 s, once with the computer going into standby and once with another program
+started. The third, with nothing else running, went out whole.
+
 Ctrl-C ends the test early, with an end marker. **Wait until it says that the transmitter is
 off.** A second Ctrl-C does not wait: the transmitter may still be on until the watchdog on
 the Pluto switches it off. If in doubt, unplug the Pluto. During the wait after the test,
@@ -193,8 +199,9 @@ Ctrl-C ends the tool, which says how long not to transmit.
 
 To count the errors, another radio has to receive the test. If `bert` runs on the same Pluto,
 **start it first and stop it last**: it switches the transmitter off when it connects and
-when it ends. With loads on both ports it may hear too little to count anything. This has
-not been tried.
+when it ends. That tells little without a cable between the ports: with a load on transmit
+and nothing on receive, the Pluto heard nothing it could count at -40 dB, and at -20 dB so
+faintly that 13 % of the bits were wrong before error correction.
 
 This writes the same signal to a file and uses no radio. `bert --file` counts in it:
 

@@ -1,12 +1,71 @@
 # Troubleshooting
 
-Start with `target/release/hotspot hotspot.toml --check`. It uses no radio and
-says what your configuration means.
+Start with `./hotspot hotspot.toml --check`, or `target/release/hotspot` in place of
+`./hotspot` if you built it. It uses no radio and says what
+your configuration means. For a Pluto,
+[install-hotspot.sh](../device/README.md#hotspot) runs this check there.
 
 On a PC the log is what the program prints. On a Pluto, run
 `grep hotspot: /var/log/messages` there.
 
 `...` below stands for text that varies.
+
+## Installing and updating
+
+### `... unknown field ...`, or settings refused after an update
+
+```text
+error: hotspot.toml: line 4: radio: unknown field `squelch`, expected one of `uri`, ...
+```
+
+The program does not know this setting. It may be a typing mistake, or a setting of
+[another version](configuration.md#settings-and-versions): see the changelog. Remove or
+rename it as [the configuration](configuration.md) says.
+
+`install-hotspot.sh` then says `The new hotspot refused these settings`. It has changed
+nothing on the Pluto, and a hotspot installed before goes on with its old settings.
+
+### The hotspot does not start on the Pluto
+
+`install-hotspot.sh` ends with `The new hotspot is installed, but it does not run`, or
+`sh /mnt/jffs2/hotspot.sh status` says `not running`. The log says why. It is kept only
+until the power goes off:
+
+```sh
+ssh root@192.168.2.1 'grep hotspot: /var/log/messages'
+```
+
+- `not started: error: ...`: the settings are refused, and the rest of the line says why.
+- `error: ...`, then `ended, starting it again`: the line before says why. With
+  `--transmit` in `autorun.sh`, it is often the [watchdog](#error-tx-the-transmit-watchdog-is-not-running-)
+  or [`enabled = true`](#error-transmitting-is-off-transmitenabled-is-not-set).
+- `cannot unpack the hotspot`: the stored program is missing or damaged. Run
+  `install-hotspot.sh` again.
+
+### `... libiio.so.1: cannot open shared object file ...`
+
+On a PC, ADI's libiio 1.0 package is not installed. Ubuntu's own libiio is older and
+does not do. Install it as in step 1 of
+[From the download](../README.md#from-the-download).
+
+### `... cannot execute binary file: Exec format error`
+
+The program is for another processor. The armv7 archive is for the Pluto: on your
+computer, run only its `device/install-hotspot.sh` and `device/install-watchdog.sh`. The x86_64 archive is for a PC. With
+`qemu-user` installed, the message is instead about a file in `/lib` that it could not
+open.
+
+### ``... version `GLIBC_...' not found ...``
+
+The PC's system is older than the one the program was built on. The x86_64 release is
+for Ubuntu 26.04. On another one, [build from source](../README.md#build-from-source).
+The libiio package named there is for Ubuntu 26.04 too, so you may have to
+[build libiio](https://github.com/analogdevicesinc/libiio) first. Nobody has tried this.
+
+### `device/install-hotspot.sh: No such file or directory`
+
+Run it in the top folder of the armv7 archive or of the source. The x86_64 archive does
+not have it.
 
 ## The radio
 
@@ -200,7 +259,8 @@ mirrored networking and allow the port in the Windows firewall.
 
 ### `error: transmitting is off: transmit.enabled is not set`
 
-You gave `--transmit`. Also set `enabled = true` under `[transmit]`.
+You gave `--transmit`. Also set `enabled = true` under `[transmit]`. To only receive, take
+`--transmit` away instead. On a Pluto it is in `/mnt/jffs2/autorun.sh`.
 
 ### `... MHz is not a hotspot channel, so transmitting is not allowed`
 

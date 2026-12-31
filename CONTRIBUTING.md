@@ -12,7 +12,7 @@ callsigns with N0CALL and remove passwords.
 
 ## Build and test
 
-Install the tools as in the [README](README.md#quick-start-receive), then:
+Install the tools as in the [README](README.md#build-from-source), then:
 
 ```bash
 git clone --recurse-submodules https://github.com/jim-wyatt/m17-pluto.git
@@ -108,7 +108,13 @@ A push to `main` publishes the site.
 
 1. Fork, and make a branch from `main`.
 2. Make your change, with tests.
-3. Check that the two commands below pass. `lint` needs `shellcheck` and `reuse`.
+3. Check that these pass. `lint` needs `shellcheck` and `reuse`.
+
+   ```bash
+   ci/check.sh lint
+   ci/check.sh test
+   ```
+
 4. Open a pull request against `main`, and say how you tested it.
 
 Nobody can push to `main` directly, the maintainer included. A pull request can be
@@ -124,11 +130,6 @@ everything else is in order.
 A change to `ci/`, the release workflow, `Cargo.lock` or the compiler version also
 builds the files of a release, as a [dry run](#making-a-release).
 
-```bash
-ci/check.sh lint
-ci/check.sh test
-```
-
 ## Rules for changes
 
 - New behaviour needs tests.
@@ -136,7 +137,8 @@ ci/check.sh test
   README, `docs/`, the [website](#the-website), `CHANGELOG.md` for what users
   notice, and `VERSIONS.md` for tools and actions.
 - A change that starts or finishes a stage of the [roadmap](ROADMAP.md) changes its
-  line there. One that alters what the hotspot does with a feature of M17 changes
+  line there. That file alone says what comes next, and "Status and limits" in the README
+  what was measured: do not copy either. One that alters what the hotspot does with a feature of M17 changes
   its row in [docs/features.md](docs/features.md).
 - Every bug seen on the air gets an IQ recording and a regression test.
 - A loopback test alone proves nothing: an encoder and a decoder can share the
@@ -183,8 +185,9 @@ the whole version, such as `0.1.0-alpha.1`:
    cargo update --workspace --manifest-path fuzz/Cargo.toml
    ```
 
-   In `CHANGELOG.md` put the changes under `## [X.Y.Z] - DATE`. Correct the text there,
-   in `README.md` and in `SECURITY.md` that says there is no release. In
+   In `CHANGELOG.md` put the changes under `## [X.Y.Z] - DATE`. Check that
+   `README.md`, `SECURITY.md`, `docs/configuration.md` and `site/pages/index.html`
+   ("Download the preview") are true of this version. In
    `ci/release.sh`, check that what `about`, `dangers` and `preview` say is still true.
    `targets` there lists the archives to publish.
 2. Look at the files of that pull request's dry run: at the bottom of its Release
@@ -203,8 +206,7 @@ the whole version, such as `0.1.0-alpha.1`:
    while there is a draft for the tag: delete the draft first, also one that a failed run
    left unfinished.
 
-4. Download the files of the draft with `gh release download vX.Y.Z` and
-   [check them](SECURITY.md#check-a-download). Try the programs.
+4. Try the files of the draft, all of [these steps](#try-the-files-of-the-draft).
 5. On GitHub, see that the tag shows "Verified" and, for a preview, that the draft is
    marked as a pre-release. Then publish it by hand, when it is complete. From then on
    its files and its tag cannot be changed, and no file can be added. Only its text and
@@ -223,6 +225,68 @@ used again, even if you delete the release.
 To try the pipeline without a pull request, start the Release workflow by hand, or
 run `ci/release.sh --dry-run /some/new/folder`. That needs `cargo-cyclonedx`. A dry
 run signs and publishes nothing.
+
+### Try the files of the draft
+
+If a step fails, delete the draft, fix the fault, and start again at step 1 above with the
+next number. Write what you saw into the pull request that sets the next `-dev` version.
+
+1. On a clean Ubuntu 26.04 for x86_64, such as a new virtual machine, install only what
+   `README.txt` in the x86_64 archive asks for. The test also needs `curl`, `binutils`,
+   `qemu-user`, `libc6-armhf-cross`, a `gh` newer than Ubuntu's with your login, and what
+   the [README](README.md#build-from-source) lists for building. In a clone of the tag:
+
+   ```bash
+   gh release download vX.Y.Z --dir /some/new/folder
+   ci/try-release.sh --tag vX.Y.Z --with-build /some/new/folder
+   ```
+
+   Nothing may be `FAILED`. Every line that says `not checked` needs a reason that you can
+   accept. It uses no radio.
+2. Build the tag twice on one computer, in two clones in different folders, with
+   `ci/release.sh X.Y.Z /another/new/folder`, and compare the two `SHA256SUMS`. They have
+   to be the same. Then compare them with the draft's: the source archive, the x86_64
+   archive and the list of parts are expected to match, if the tools have the same
+   versions. The armv7 archive may differ.
+
+   This is what was seen on 30 December 2026, with one commit built by GitHub and on a
+   laptop. In the armv7 archive only `hotspot` differed: it had the same size, with some
+   texts inside in another order. The cause is not known.
+3. Put the armv7 archive on a Pluto, following only its `README.txt`. **Receive only:**
+   a dummy load on the transmit port, no handheld connected, `enabled = false` under
+   `[transmit]`, and no `--transmit` in `/mnt/jffs2/autorun.sh`, as the installer keeps
+   that line. Save what is on the Pluto [first](device/README.md#update). Before the first
+   release also save the program, as no archive has it:
+   `ssh root@192.168.2.1 'cat /mnt/jffs2/hotspot.xz' >old.xz`. After a power
+   cut the hotspot has to start by itself, and its log has to say
+   `transmitter: off`.
+4. Install the version before, update it to the new one with its settings, and
+   [go back](device/README.md#go-back-to-an-older-version). After each, the hotspot has to
+   start. For the first release, the version before is what was on the Pluto: the
+   `device/` folder of its commit, with `xz -dc old.xz >hotspot` beside it.
+5. Let somebody who has not worked on this install it from the text of the release and
+   its files alone. Only you can see the draft, so send them both. Do not help. Every
+   question they have to ask is a fault in the text.
+
+### What a release may claim
+
+Say in the README, the changelog and the text of a release only what has its evidence.
+Without it, say that it has not been tried or measured. The steps are in the
+[bench tests](docs/bench-tests.md), the stages in the [roadmap](ROADMAP.md). Measured
+results go into the README, under [Status and limits](README.md#status-and-limits).
+
+| Claim | Evidence it needs | Where it is recorded |
+|---|---|---|
+| It receives a real handheld | Stage 10: steps 3.1 to 3.5 | README, with the radio and its firmware; the recordings |
+| A real radio hears it | Stage 11: steps 3.6 to 3.8 | README, with the radio and its firmware |
+| The transmitter always stops | Stage 8: steps 1.1 to 1.4 | README |
+| It may be used with an antenna | Stage 13, with step 2.6 behind the filter that is used | README, with the filter |
+| An output power in dBm | A power meter or a spectrum analyser. Step 2.1 shows only that the gain setting works | README, with the instrument. Until then say "about" and "not measured" |
+| How strong the harmonics are | Step 2.6, with a spectrum analyser. Step 2.2 is no proof | README, with the instrument |
+| Its frequency accuracy | Steps 2.3 to 2.5 | README, with the reference |
+| It runs on another board | Stage 14 for the PlutoSky R1, stage 17 for the SX1255. An emulator is not a board | README, and `about` in `ci/release.sh` |
+| It runs on another Linux | `ci/try-release.sh --with-build` passes there, and it has received from a Pluto there | README, and `about` in `ci/release.sh` |
+| Anybody can build the same files | Two computers gave the same checksums. Not so for armv7 yet | Step 2 above |
 
 ### The key for tags
 

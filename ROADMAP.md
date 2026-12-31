@@ -24,12 +24,12 @@ may start before the stages it waits for are done, but it cannot be called done.
 | 5. Transmit guard under test | ✓ Done | Every step that switches the transmitter is tested without a radio, and our signal is decoded by a receiver that is not ours | Removing a guard fails a test; OpenRTX's receiver decodes our transmit file as well as its own encoder's signal, in software | 3 |
 | 6. Known gaps | ✓ Done | Close what a review of the code found | The watchdog is proved again after every transmission and restarted if it ends; a thread that hangs ends the program; every end of a transmission ramps down; a closed output does not stop the hotspot | 5 |
 | 7. Conformance vectors | ✓ Done | Check coding, framing and baseband against the M17 Project's [test vectors](https://github.com/M17-Project/m17-conformance) | Every vector for what the hotspot supports passes in CI, but for four with a clock error 20 times what the specification allows, and each one skipped is [listed with its reason](docs/conformance.md) | 5 |
-| 8. Limits on a real Pluto | ◐ Started | Show the transmit limits on hardware, into a dummy load | `device/bench/limits.sh` passes into a load; with the data cable pulled during a transmission, the transmitter is off within 3 s, three times out of three; the watchdog leaves a mark that no other program makes, so that nothing else passes for it | 6, a dummy load |
-| 8a. Preview release | ◐ Started | Programs to download for tests with a cable or a dummy load, before a real radio has been heard | The files were tried the way a stranger would; the hotspot was installed on the Pluto from its archive; it is published as a pre-release with its limits stated | 8 |
+| 8. Limits on a real Pluto | ✓ Done | Show the transmit limits on hardware, into a dummy load | `device/bench/limits.sh` passes into a load; with the data cable pulled during a transmission, the transmitter is off within 3 s, three times out of three; the watchdog leaves a mark that no other program makes, so that nothing else passes for it | 6, a dummy load |
+| 8a. Preview release | ◐ Started | Programs to download for tests with a cable or a dummy load, before a real radio has been heard | The files of the draft pass [`ci/try-release.sh`](ci/try-release.sh); the hotspot was installed on the Pluto from the armv7 archive; it is published as a pre-release, `v0.1.0-alpha.1`, with its limits stated | 8 |
 | 9. Measurements | ◇ Planned | Know the level, frequency and harmonics of what is sent | Output follows the gain setting; the frequency error is measured against a reference and corrected; harmonics are measured with an instrument that is not the Pluto | 8, attenuators, a frequency reference, a spectrum analyser |
 | 10. Receive a handheld | ◇ Planned | Hear a real M17 radio | Ten transmissions of 10 s: ten right callsigns, ten clean ends, no frame lost; sensitivity is measured; every fault has a recording and a test | 6, a handheld with M17, attenuators |
 | 11. Heard by a radio | ◇ Planned | A real radio and a real reflector both ways | The handheld plays back its own ECHO; a reflector's parrot comes back on the air; an hour of live reflector traffic plays without a fault | 9, 10 |
-| 12. First release | ◇ Planned | `v0.1.0`: programs to download for x86_64 and the Pluto | Stages 6 to 11 are done; the release's files pass the checks in SECURITY.md | 11 |
+| 12. First release | ◇ Planned | `v0.1.0`: programs to download for x86_64 and the Pluto that work with a real radio | Stages 6 to 11 are done; the release's files pass the checks in SECURITY.md | 11 |
 | 13. Into an antenna | ◇ Planned | Transmit over the air, legally and cleanly | A 70 cm filter is in line and the harmonics behind it are measured; a limit over several transmissions exists (done in software: 10 minutes in any 15); the identification question in the README is settled | 9, 11, a 70 cm filter |
 | 14. PlutoSky R1 | ◇ Planned | Move the hotspot to the R1, and make the Pluto the test radio | See [below](#plutosky-r1-stage-14) | 8, the board, attenuators |
 | 15. Link data in full | ◐ Started | Pass on every kind of stream and its metadata, and show it | See [features](docs/features.md): voice with data, text and position metadata, signatures and the channel access number are passed on unchanged where the rules allow, and shown on the status page | 7, 12 |
@@ -42,7 +42,8 @@ reference that every FPGA block is compared with, so an error in it would be
 copied into hardware.
 
 Stages 8 to 11, 13, 14, 16 and 17 need hardware. The steps for 8 to 11 are in
-[bench tests](docs/bench-tests.md). If you have it, a measurement is
+[bench tests](docs/bench-tests.md), and those for 8a in
+[Contributing](CONTRIBUTING.md#try-the-files-of-the-draft). If you have it, a measurement is
 the most useful thing you can send: see
 [Contribute](https://jim-wyatt.github.io/m17-pluto/contribute.html).
 
@@ -156,7 +157,7 @@ now receive and transmit with this radio, but none of this has been tried on a c
 - **Transmitting, with a watchdog (done in software).** The same ten channels, time
   limits, power limit and off-by-default rule as for the Pluto. A program of its own
   switches the chip off when the hotspot hangs or ends, and the hotspot does not transmit
-  without it. An independent review of it has been worked in. What stays open is a crash of
+  without it. What stays open is a crash of
   Linux itself: [the configuration](docs/configuration.md#transmit-with-the-sx1255-board)
   says what happens then.
 - **On the board.** The [first steps](docs/bench-tests.md#the-sx1255-board), then stages 3,
@@ -186,17 +187,8 @@ today, and the stage where that changes.
   of those types are passed on like any other.
 - **More than one reflector, or choosing the module from the radio: undecided.**
 - **Encryption for the status page, and a hashed password: undecided.**
-- **A board of its own: in design, apart from these stages.** The
-  [website](https://jim-wyatt.github.io/m17-pluto/index.html#board) shows a model of it. It
-  has not been built.
+- **A spin-off board: in design, apart from these stages.** This project is about
+  the Pluto and M17's reference hardware. The
+  [website](https://jim-wyatt.github.io/m17-pluto/board.html) shows a model of the board.
+  It has not been built.
 - **Other radios or boards: undecided.** Reports are welcome.
-
-## Keeping this up to date
-
-`ROADMAP.md` is the one place that says what comes next and in what order. A
-stage's state changes in the pull request that changes the fact, by editing its
-one line in the table. Measured results are not copied here: they are in the
-README under "Status and limits", which the website's status page is built
-from. The FPGA plan's detail is on the website's FPGA page, which takes its gate
-from stage 18 here. If two of them disagree, the README is right about today,
-and the roadmap about the order.

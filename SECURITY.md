@@ -2,8 +2,9 @@
 
 ## Supported versions
 
-Only the latest version gets fixes. There has been no release yet, so that means
-the `main` branch.
+Only the latest [release](https://github.com/jim-wyatt/m17-pluto/releases) gets
+fixes, previews (pre-releases) included. A fix comes as a new release, and is in the
+`main` branch first.
 
 ## Report a problem privately
 
@@ -12,7 +13,7 @@ Use GitHub's private reporting form:
 
 Never put a security problem in a public issue, pull request or discussion.
 
-Say which version or commit you used, what you did, and what happened. A file
+Say which version (`hotspot --version`) or commit you used, what you did, and what happened. A file
 that triggers the problem helps. Take callsigns and passwords out of anything you
 send.
 
@@ -54,7 +55,8 @@ One person maintains this project, in spare time.
 
 ## Check a download
 
-There is no release yet. This is for when there is one.
+Download `SHA256SUMS` from the same release, into the same folder. Then, with the
+name of your file in place of `FILE`, and its version in place of `X.Y.Z`:
 
 ```bash
 sha256sum --check --ignore-missing SHA256SUMS

@@ -39,6 +39,7 @@ PAGES = [
     ("features", "M17 features"),
     ("chain", "How it works"),
     ("fpga", "FPGA plan"),
+    ("board", "Spin-off board"),
     ("contribute", "Contribute"),
     ("404", None),
 ]
