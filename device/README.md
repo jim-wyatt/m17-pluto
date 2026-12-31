@@ -50,6 +50,11 @@ sh /mnt/jffs2/hotspot.sh status
 grep hotspot: /var/log/messages     # what it did, since power-up
 ```
 
+If the hotspot ends by itself, it is started again after 10 s, or with `--transmit` after 5
+minutes. That is also so if it could not start to transmit, for example as the watchdog did
+not run: the log says why. Meanwhile `status` says `not running` and `start` says `already
+running`. `stop` and then `start` try again at once.
+
 ## Update
 
 The hotspot is these files in `/mnt/jffs2` on the Pluto:
