@@ -7,11 +7,10 @@ use hotspot::{
     pluto_sink::PlutoSink,
     print_line,
     run::{LogOutput, run},
-    source::Source,
+    source::{Source, board::Shared},
     status::{Fixed, RadioState, Report, Reporter, TxMode},
     summary::summary,
     transmitter::{FileSink, Permit, Sink, Transmitter},
-    txguard::TxGuard,
     web,
 };
 use m17_radio::file::Format;
@@ -78,45 +77,19 @@ fn misused(what: String) -> String {
     format!("{what}; `hotspot --help` lists the options")
 }
 
-/// What the two directions of an SX1255 share. The program for a Pluto has none.
-#[cfg(not(target_arch = "arm"))]
-type Board = hotspot::source::board::Shared;
-#[cfg(target_arch = "arm")]
-type Board = ();
-
-#[cfg(not(target_arch = "arm"))]
-fn board(config: &Config) -> Board {
-    Board::new(&config.radio)
-}
-#[cfg(target_arch = "arm")]
-fn board(_: &Config) -> Board {}
-
-#[cfg(not(target_arch = "arm"))]
-fn guard(board: &Board) -> Option<TxGuard> {
-    board.guard.clone()
-}
-#[cfg(target_arch = "arm")]
-fn guard((): &Board) -> Option<TxGuard> {
-    None
-}
-
 /// Refuses a radio that would go on transmitting without us.
-fn radio_sink(permit: &Permit, config: &Config, board: &Board) -> Result<Box<dyn Sink>, String> {
-    #[cfg(not(target_arch = "arm"))]
+fn radio_sink(permit: &Permit, config: &Config, board: &Shared) -> Result<Box<dyn Sink>, String> {
     if config.radio.is_sx1255() {
         let sink = hotspot::board_sink::BoardSink::new(permit, config, board.clone())?;
         return Ok(Box::new(sink));
     }
-    let _ = board;
     Ok(Box::new(PlutoSink::new(permit, config)?))
 }
 
-fn radio_source(config: &Config, board: &Board) -> Source {
-    #[cfg(not(target_arch = "arm"))]
+fn radio_source(config: &Config, board: &Shared) -> Source {
     if config.radio.is_sx1255() {
         return Source::board(config.radio.clone(), board.clone());
     }
-    let _ = board;
     Source::pluto(config.radio.clone())
 }
 
@@ -213,7 +186,8 @@ fn start() -> Result<(), String> {
             reporter.log(&text);
         }
     };
-    let board = board(&config);
+    // What the two directions of an SX1255 share.
+    let board = Shared::new(&config.radio);
     let transmitter = match (transmit, tx_file) {
         (false, None) => None,
         (true, None) => {
@@ -224,7 +198,7 @@ fn start() -> Result<(), String> {
                 config.radio.frequency_mhz, config.transmit.gain_db
             ));
             let mut transmitter = Transmitter::new(&permit, sink);
-            transmitter.guard = guard(&board);
+            transmitter.guard = board.guard.clone();
             Some(transmitter)
         }
         (flag, Some(file)) => {
@@ -247,7 +221,7 @@ fn start() -> Result<(), String> {
         }
         None => radio_source(&config, &board),
     };
-    source.guard = guard(&board);
+    source.guard = board.guard.clone();
     let stop = Arc::new(AtomicBool::new(false));
     ctrlc::set_handler({
         let stop = stop.clone();

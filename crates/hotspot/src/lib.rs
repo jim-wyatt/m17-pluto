@@ -21,18 +21,12 @@ pub mod air;
 #[path = "../examples/bert_tx.rs"]
 #[allow(dead_code, clippy::duplicate_mod)]
 mod bert_tx;
-#[cfg(all(test, not(target_arch = "arm")))]
-#[path = "../examples/signal_tx.rs"]
-#[allow(dead_code, clippy::duplicate_mod)]
-mod signal_tx;
-// The board that a program for a Pluto has no use for.
-#[cfg(not(target_arch = "arm"))]
 pub mod board_sink;
 pub mod config;
 #[cfg(test)]
 #[path = "../../m17-radio/src/fake.rs"]
 mod fake;
-#[cfg(all(test, not(target_arch = "arm")))]
+#[cfg(test)]
 #[path = "../../m17-radio/src/fake_sx1255.rs"]
 mod fake_sx1255;
 pub mod json;
@@ -42,6 +36,10 @@ pub mod pluto_sink;
 mod recheck;
 pub mod relay;
 pub mod run;
+#[cfg(test)]
+#[path = "../examples/signal_tx.rs"]
+#[allow(dead_code, clippy::duplicate_mod)]
+mod signal_tx;
 pub mod source;
 pub mod status;
 pub mod summary;

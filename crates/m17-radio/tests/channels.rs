@@ -2,8 +2,6 @@
 //! national calling frequency. Both radios are pretended ones, and what counts is the
 //! frequency that they were tuned to.
 
-#![cfg(not(target_arch = "arm"))]
-
 #[path = "../src/fake.rs"]
 mod fake;
 #[path = "../src/fake_sx1255.rs"]

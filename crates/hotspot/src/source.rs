@@ -27,7 +27,6 @@ use std::{
 };
 
 // A Pluto's processor is 32-bit ARM. It has little room, and no place for this board.
-#[cfg(not(target_arch = "arm"))]
 pub mod board;
 
 /// Wait before trying a lost device again.
@@ -109,7 +108,6 @@ impl Source {
     }
 
     /// The same for an SX1255, which the transmitter gets from `shared`.
-    #[cfg(not(target_arch = "arm"))]
     pub fn board(radio: Radio, shared: board::Shared) -> Self {
         // Without its supply it would fail each time.
         let guard = shared.guard.clone();

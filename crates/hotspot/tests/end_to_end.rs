@@ -1032,7 +1032,6 @@ fn the_rest_goes_out_after_a_stall() {
 
 /// Over a pair of devices in place of the serial port. The first half of the stream comes
 /// while the board's guard rests after it has switched the transmitter off.
-#[cfg(not(target_arch = "arm"))]
 #[test]
 fn a_stream_waits_for_the_guard_of_a_board_and_that_is_told() {
     use hotspot::txguard::TxGuard;

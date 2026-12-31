@@ -457,6 +457,38 @@ mod tests {
         assert!(!count.follows(seen(0, 0), seen(100, 21_000)));
     }
 
+    /// A 32-bit kernel counts to 2^30 with these buffers, which takes 2.4 hours, and goes on
+    /// from 0.
+    #[test]
+    fn a_count_that_turns_over_only_begins_anew() {
+        let start = Instant::now();
+        for buffer in [4_096, 65_536, 524_288] {
+            for real in [RATE, 1.03 * RATE, 0.97 * RATE] {
+                let mut count = Count::new(RATE, buffer, PERIOD);
+                let mut found = Vec::new();
+                for ms in (0..40_000).step_by(7) {
+                    let at = start + Duration::from_millis(ms);
+                    // It turns over after 20 s.
+                    let counted = (1 << 30) + ((ms as f64 / 1000.0 - 20.0) * real) as i64;
+                    let (before, after) = (at, at);
+                    let count = count.see(Seen {
+                        count: counted as u64 % (1 << 30),
+                        before,
+                        after,
+                    });
+                    found.extend(count.map(|rate| (ms, rate)));
+                }
+                assert!(
+                    found
+                        .iter()
+                        .all(|(_, rate)| (rate / real - 1.0).abs() < 2e-3)
+                );
+                let pauses = found.windows(2).map(|pair| pair[1].0 - pair[0].0);
+                assert!(pauses.max().unwrap() < 10_100, "{buffer} {real}: {found:?}");
+            }
+        }
+    }
+
     /// Nor is a hotspot that stands still for 0.36 s every 4 s, if nothing is lost.
     #[test]
     fn small_buffers_large_periods_and_pauses_are_not_in_the_way() {

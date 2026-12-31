@@ -84,14 +84,18 @@ at most 20 in a minute. The log then says how many more there were.
 
 The M17 Project's [SX1255 HAT](https://github.com/M17-Project/SX1255_HAT-hw) is a radio
 for the Raspberry Pi. **The hotspot has never been tried with a real one**, neither to
-receive nor to transmit. It needs a 64-bit Raspberry Pi OS and the hotspot built for it,
+receive nor to transmit. It needs the hotspot built for the system on the Raspberry Pi,
 `arecord` and `aplay` from the package `alsa-utils`, and the board's overlay, which the board brings
 along or which is [installed by hand](https://github.com/M17-Project/SX1255_HAT-hw/blob/main/sw/README.md).
 
-No release has a program for 64-bit ARM yet, as no board has been tried. Build it on a
-computer with Linux: do steps 1 and 2 of [Build from source](../README.md#build-from-source),
-install `cargo-zigbuild` as under [Built from source](../README.md#built-from-source),
-and then, in the source folder:
+| `dpkg --print-architecture` prints | Take |
+|---|---|
+| `arm64` | Your own build, as below. No release has a program for 64-bit ARM yet, as no board has been tried |
+| `armhf` | The programs for armv7, which are also those for a Pluto. They are built for its processor, and should also run on a Raspberry Pi 2, 3, 4 and Zero 2 W, which nobody has tried. They do not run on a Raspberry Pi 1, Zero or Zero W |
+
+To build it, on a computer with Linux: do steps 1 and 2 of
+[Build from source](../README.md#build-from-source), install `cargo-zigbuild` as under
+[Built from source](../README.md#built-from-source), and then, in the source folder:
 
 ```bash
 ci/check.sh cross aarch64-unknown-linux-gnu.2.31
@@ -100,6 +104,10 @@ ci/check.sh cross aarch64-unknown-linux-gnu.2.31
 Copy these to one folder on the Raspberry Pi, with your `hotspot.toml`: `hotspot` and
 `sx1255-watchdog` from `target/aarch64-unknown-linux-gnu/release/`, and
 `device/sx1255-watchdog.service`.
+
+For `armhf` they are the same three files, from the armv7 archive of a release if
+`sx1255-watchdog` is in it. Or build them with `armv7-unknown-linux-gnueabihf.2.25` in that
+command, and take them from `target/armv7-unknown-linux-gnueabihf/release/`.
 
 ```toml
 [radio]
@@ -144,8 +152,8 @@ a Raspberry Pi.**
 If you do not use Raspberry Pi OS but build a system yourself, for whatever computer has the
 board, the hotspot needs all of this. Nobody has tried it.
 
-- **glibc**, 2.31 or later for 64-bit ARM. The programs of a release do not start with musl or
-  uClibc, which some tools for such images take by default.
+- **glibc**, 2.31 or later for 64-bit ARM and 2.25 for 32-bit. The programs of a release do not
+  start with musl or uClibc, which some tools for such images take by default.
 - **`arecord`, `aplay`** from ALSA's `alsa-utils`, and `chrt` for what is above.
 - **A sound card with the name `SX1255`** (its id: `cat /proc/asound/cards`), recording as device 0
   and playing as device 1, 2 channels of `S32_LE`. The chip makes the clock. The driver has to
@@ -158,8 +166,33 @@ board, the hotspot needs all of this. Nobody has tried it.
 - **GPIO lines with names**: `SX1255_RESET`, and `SX1255_TX_KEEPALIVE` only if the board has a
   transmit guard. `gpioinfo` shows them. Linux needs the character devices, `/dev/gpiochip*`.
 - **`sx1255-watchdog`**, running before the hotspot and after it, and started again if it ends.
-  Once it has ended, `sx1255-watchdog --reset` puts the chip in reset. Without systemd your own
-  start scripts have to do what `device/sx1255-watchdog.service` does.
+  Once it has ended, `sx1255-watchdog --reset` puts the chip in reset. With systemd,
+  `device/sx1255-watchdog.service` does all that, and without it the scripts below.
+
+For BusyBox's init there are start scripts in `device/init.d`, in the source and in the armv7
+archive of a release. They expect the programs in `/usr/bin` and the settings in
+`/etc/m17/hotspot.toml`, which nobody else should be able to read (`chmod 600`). On the system
+itself, or with the folder of your image in front of each path:
+
+```bash
+install -D -m 644 device/init.d/keep.sh /usr/lib/m17/keep.sh
+install -D device/init.d/S20sx1255-watchdog.sh /etc/init.d/S20sx1255-watchdog
+install -D device/init.d/S90hotspot.sh /etc/init.d/S90hotspot
+```
+
+The names in `/etc/init.d` must not end in `.sh`. Each script takes `start`, `stop`, `restart` and
+`status`, starts its program again when it has ended, and logs to syslog, or to the console if
+there is none. Both programs run as root. The hotspot waits up to 30 s for the chip and the sound
+card, and then starts and tries every 5 s. It only receives: to transmit, set `enabled = true` and
+write `options=--transmit` in `S90hotspot`, where a comment shows the place. Unlike systemd, nothing
+here notices when the watchdog hangs. The scripts were tried with BusyBox on a PC, not on such a
+system.
+
+A hotspot that has ended by itself is started again after 10 s, but after 5 minutes if its settings
+have `enabled = true`, with or without `--transmit`. It cannot know how long the last run was on the
+air, and so any 15 minutes still have at most 10 on the air in them, however often it ends.
+**That does not hold if you start it yourself**, with `start` or `restart`, or if the computer
+restarts: then it counts from zero at once. If it has sent a lot, leave it off for 5 minutes.
 
 [Steps 4.2 and 4.6a](bench-tests.md#the-sx1255-board) show how to read what the driver grants.
 

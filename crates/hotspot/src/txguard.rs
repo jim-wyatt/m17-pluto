@@ -304,7 +304,6 @@ impl TxGuard {
 
     /// Never waits. A thread listens for as long as anybody has this, and tries again if the
     /// port fails.
-    #[cfg(not(target_arch = "arm"))]
     pub fn open(port: &str) -> Self {
         let guard = Self::new(port, Instant::now());
         port::spawn(&guard);
@@ -538,7 +537,6 @@ fn kept(why: Why) -> String {
 }
 
 /// The serial port, 115200 8N1. It is only read.
-#[cfg(not(target_arch = "arm"))]
 mod port {
     use super::{Lines, Shared, TxGuard};
     use nix::{
@@ -1164,7 +1162,6 @@ mod tests {
     }
 
     /// A pair of devices in place of the port.
-    #[cfg(not(target_arch = "arm"))]
     mod port {
         use super::*;
         use nix::{

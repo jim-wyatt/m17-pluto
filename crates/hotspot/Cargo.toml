@@ -13,12 +13,10 @@ m17-net.workspace = true
 m17-phy.workspace = true
 m17-radio.workspace = true
 m17-sys.workspace = true
+# The port of a board's transmit guard. `ctrlc` brings the same one along.
+nix = { version = "0.32", default-features = false, features = ["term"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
-
-# The port of a board's transmit guard. `ctrlc` brings the same one along.
-[target.'cfg(not(target_arch = "arm"))'.dependencies]
-nix = { version = "0.32", default-features = false, features = ["term"] }
 
 [dev-dependencies]
 serde_json = "1"

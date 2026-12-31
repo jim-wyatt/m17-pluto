@@ -1,8 +1,6 @@
 //! The samples of the SX1255 board, with programs that stand in for `arecord` and `aplay`.
 //! The wires need the board, or a Raspberry Pi's kernel.
 
-#![cfg(not(target_arch = "arm"))]
-
 #[path = "../src/fake_sx1255.rs"]
 mod fake;
 

@@ -191,6 +191,13 @@ mod tests {
         assert!(!b.changes(), "fewer");
         b.plays(7, 1024, 11);
         assert!(b.changes(), "more than after the underrun");
+        // A 32-bit kernel begins at 0 again.
+        b.plays(7, 1 << 30, (1 << 30) - 1);
+        assert!(b.changes());
+        b.plays(7, 90, 0);
+        assert!(!b.changes(), "fewer");
+        b.plays(7, 90, 1);
+        assert!(b.changes(), "more than after that");
         b.plays(8, 9000, 5000);
         assert!(!b.changes(), "somebody else's");
         fs::write(&b.status, "closed\n").unwrap();
@@ -200,7 +207,7 @@ mod tests {
         b.plays(7, 9000, 12);
         assert!(b.changes());
         let levels: Vec<_> = b.changes.lock().unwrap().iter().map(|c| c.1).collect();
-        assert_eq!(levels, [true, false, true, false]);
+        assert_eq!(levels, [true, false, true, false, true, false]);
     }
 
     #[test]

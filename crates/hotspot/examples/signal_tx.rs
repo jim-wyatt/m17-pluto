@@ -107,7 +107,6 @@ pub struct Board {
     pub guard: Option<TxGuard>,
 }
 
-#[cfg(not(target_arch = "arm"))]
 fn open(permit: &Permit, config: &Config) -> Result<Board, String> {
     let shared = hotspot::source::board::Shared::new(&config.radio);
     let sink = hotspot::board_sink::BoardSink::new(permit, config, shared.clone())?;
@@ -117,10 +116,6 @@ fn open(permit: &Permit, config: &Config) -> Result<Board, String> {
         source: Source::board(config.radio.clone(), shared),
         guard,
     })
-}
-#[cfg(target_arch = "arm")]
-fn open(_: &Permit, _: &Config) -> Result<Board, String> {
-    Err("a program for a Pluto has no SX1255 in it".into())
 }
 
 /// Waits until the sample rate is known, and then has the watchdog checked. Returns when both

@@ -276,7 +276,6 @@ fn an_sx1255_transmits_only_when_told_to() {
 }
 
 /// A mistake in the service must not look like a watchdog that runs.
-#[cfg(not(target_arch = "arm"))]
 #[test]
 fn the_watchdog_of_an_sx1255_takes_no_other_option() {
     for args in [&["--hold"][..], &["--reset", "now"]] {
@@ -289,7 +288,6 @@ fn the_watchdog_of_an_sx1255_takes_no_other_option() {
 
 /// It has to begin before the rest of the system and end after it, as the chip keeps
 /// transmitting through a restart. systemd says whether it understands the file.
-#[cfg(not(target_arch = "arm"))]
 #[test]
 fn the_service_of_that_watchdog_covers_the_whole_time() {
     let file = concat!(

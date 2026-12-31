@@ -29,7 +29,7 @@ repository=jim-wyatt/m17-pluto
 about() {
     case $1 in
     armv7)
-        echo "For the ADALM-Pluto itself. It has run on one, with firmware v0.40, and on no other board."
+        echo "For the ADALM-Pluto itself. It has run on one, with firmware v0.40, and on no other board. It is also for a 32-bit system on a Raspberry Pi 2, 3, 4 or Zero 2 W with M17's SX1255 board, which nobody has tried."
         ;;
     aarch64)
         echo "For a 64-bit ARM board with the radio on it, and glibc 2.31 or newer. It has never run on any hardware."
@@ -230,6 +230,12 @@ host name of the reflector in place of REFLECTOR:
     ./m17-tunnel REFLECTOR -- ssh root@192.168.2.1 /tmp/hotspot.run/m17-tunnel --board
 
 The hotspot has the reflector only while this runs.
+
+On a Raspberry Pi with a 32-bit system and M17's SX1255 board, do none of this. Set
+`uri = "sx1255:"` in hotspot.toml, and run `./hotspot hotspot.toml` there. Nobody has tried
+that yet. To transmit it needs sx1255-watchdog, which is here, too: see
+docs/configuration.md. That program is not for a Pluto, which has a watchdog of its own:
+see device/README.md.
 END
         ;;
     aarch64)
@@ -325,9 +331,9 @@ for target in $targets; do
     cp "$built/hotspot" "$folder"
     # On a Pluto the hotspot is m17-tunnel, too. It would only be mistaken for the PC's.
     [ "$arch" = armv7 ] || cp "$built/m17-tunnel" "$folder"
-    if [ "$arch" = aarch64 ]; then
+    if [ "$arch" != x86_64 ]; then
         cp "$built/sx1255-watchdog" "$folder"
-        put "$folder" device/sx1255-watchdog.service
+        put "$folder" device/sx1255-watchdog.service device/init.d
     fi
     # The build must not carry the folder names of who made it.
     ! grep -d skip -qF "$HOME" "$folder"/* || fail "the $arch programs contain $HOME"

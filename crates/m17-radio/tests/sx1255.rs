@@ -284,12 +284,13 @@ impl Beside {
     }
 
     /// Lets it look for so long, while so many samples come each time. Stops at an act, or
-    /// when the transmitter is off, and says when.
+    /// when the transmitter is off, and says when. A 32-bit kernel counts to 2^30 and then
+    /// from 0 again.
     fn watch(&mut self, time: Duration, samples: u64) -> (Option<Act>, Duration) {
         let start = self.now;
-        let mut count = 0;
+        let mut count = (1 << 30) - 100_000;
         while self.now < start + time {
-            count += samples;
+            count = (count + samples) % (1 << 30);
             let act = self.watchdog.look(&mut self.wires, self.now, Some(count));
             let off = self.wires.register(0) & 0x0C == 0;
             if act.is_some() || off {

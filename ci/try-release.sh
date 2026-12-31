@@ -278,10 +278,13 @@ contents() {
     cd "$work/$1/$name-$1"
     programs=hotspot
     case $1 in
-    armv7) device='device/*.sh device/r1' ;;
+    armv7)
+        programs='hotspot sx1255-watchdog'
+        device='device/*.sh device/r1 device/sx1255-watchdog.service device/init.d'
+        ;;
     aarch64)
         programs='hotspot m17-tunnel sx1255-watchdog'
-        device=device/sx1255-watchdog.service
+        device='device/sx1255-watchdog.service device/init.d'
         ;;
     *)
         programs='hotspot m17-tunnel recording.cs16'
@@ -481,26 +484,30 @@ x86_64() {
 }
 
 armv7() {
-    program=$work/armv7/$name-armv7/hotspot
     if command -v readelf >/dev/null; then
         wrong=
-        readelf -hl "$program" >"$work/elf"
-        grep -q 'Machine: *ARM$' "$work/elf" || wrong="$wrong it is not for ARM;"
-        grep -q 'interpreter: /lib/ld-linux-armhf.so.3]' "$work/elf" ||
-            wrong="$wrong it does not start with /lib/ld-linux-armhf.so.3;"
-        needs=$(readelf -d "$program" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p' |
-            grep -vxE 'lib(c\.so\.6|m\.so\.6|pthread\.so\.0|dl\.so\.2)|ld-linux-armhf\.so\.3' || true)
-        [ -z "$needs" ] || wrong="$wrong the Pluto may lack $(list "$needs");"
-        glibc=$(readelf -V "$program" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n 1)
-        [ "$(printf '%s\n' "${glibc:-none}" "$oldest_glibc" | sort -V | tail -n 1)" = "$oldest_glibc" ] ||
-            wrong="$wrong it needs glibc ${glibc:-of an unknown version}, not $oldest_glibc;"
+        newest=
+        for program in hotspot sx1255-watchdog; do
+            file=$work/armv7/$name-armv7/$program
+            readelf -hl "$file" >"$work/elf"
+            grep -q 'Machine: *ARM$' "$work/elf" || wrong="$wrong $program is not for ARM;"
+            grep -q 'interpreter: /lib/ld-linux-armhf.so.3]' "$work/elf" ||
+                wrong="$wrong $program does not start with /lib/ld-linux-armhf.so.3;"
+            needs=$(readelf -d "$file" | sed -n 's/.*(NEEDED).*\[\(.*\)\]$/\1/p' |
+                grep -vxE 'lib(c\.so\.6|m\.so\.6|pthread\.so\.0|dl\.so\.2)|ld-linux-armhf\.so\.3' || true)
+            [ -z "$needs" ] || wrong="$wrong the system may lack $(list "$needs") for $program;"
+            glibc=$(readelf -V "$file" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -uV | tail -n 1)
+            [ "$(printf '%s\n' "${glibc:-none}" "$oldest_glibc" | sort -V | tail -n 1)" = "$oldest_glibc" ] ||
+                wrong="$wrong $program needs glibc ${glibc:-of an unknown version}, not $oldest_glibc;"
+            newest="$newest $program needs glibc $glibc,"
+        done
         if [ -n "$wrong" ]; then
-            failed "armv7 program:$wrong"
+            failed "armv7 programs:$wrong"
         else
-            passed "armv7 program: for ARM, needs glibc $glibc, and $oldest_glibc is allowed"
+            passed "armv7 programs: for ARM,$newest and $oldest_glibc is allowed"
         fi
     else
-        not_checked "armv7 program: what it needs, as there is no readelf"
+        not_checked "armv7 programs: what they need, as there is no readelf"
     fi
     libraries=${QEMU_LD_PREFIX:-/usr/arm-linux-gnueabihf}
     if command -v qemu-arm >/dev/null && [ -e "$libraries/lib/ld-linux-armhf.so.3" ]; then
