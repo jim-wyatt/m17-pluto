@@ -154,7 +154,8 @@ pub fn given(status: &str, proc: &Path) -> Option<u64> {
     (name.trim_end() == HOTSPOT).then_some(count)
 }
 
-pub(crate) fn field<T: std::str::FromStr>(text: &str, name: &str) -> Option<T> {
+/// The number behind this name, in what Linux tells in /proc.
+pub fn field<T: std::str::FromStr>(text: &str, name: &str) -> Option<T> {
     let mut lines = text.lines().filter_map(|line| line.split_once(':'));
     let (_, value) = lines.find(|(n, _)| n.trim() == name)?;
     value.trim().parse().ok()

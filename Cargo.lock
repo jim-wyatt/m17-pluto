@@ -176,6 +176,7 @@ name = "hotspot"
 version = "0.1.0-dev"
 dependencies = [
  "ctrlc",
+ "gpiocdev",
  "iio",
  "m17-net",
  "m17-phy",

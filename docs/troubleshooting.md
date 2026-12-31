@@ -110,7 +110,9 @@ program that has the board's reset pin, such as a second hotspot.
 ### With an SX1255: `radio: ...; trying again`
 
 The hotspot tries again every 5 seconds. No real board has been used yet, so please report
-what you see in an [issue](https://github.com/jim-wyatt/m17-pluto/issues).
+what you see in an [issue](https://github.com/jim-wyatt/m17-pluto/issues). To find out what is
+wrong with a board, stop the hotspot and run
+[`board_check`](bench-tests.md#what-works-on-a-new-board), which never transmits.
 
 | It says | What to try |
 |---|---|
@@ -140,6 +142,29 @@ what you see in an [issue](https://github.com/jim-wyatt/m17-pluto/issues).
 | `the hotspot may not run ahead of other programs, ...` | Only a hint, and it is said once. [What to do about it](configuration.md#so-that-no-samples-are-lost) |
 | `TX: ... something switched the transmitter off` | The watchdog did, or the chip has reset itself. `journalctl -u sx1255-watchdog` shows which |
 | Every transmission ends so after half a second, and that log says `no samples` | Does `findmnt -no OPTIONS /proc` show `hidepid`? Then the watchdog cannot see whose samples they are. Mount `/proc` without it |
+
+### `board_check` says `FAILED`
+
+Most of its lines say themselves what to look at. Begin with the first one that failed. These
+need more words:
+
+| It says | What it means |
+|---|---|
+| `error: another program has the board, ...` | Stop the hotspot. If a script starts it again each time, [stop that](bench-tests.md#what-works-on-a-new-board). If it says `Permission denied`, add your user to the groups as [above](#with-an-sx1255-radio--trying-again) |
+| `SPI answers: ... always 00` or `always FF` | The chip does not answer at all. Measure its 3.3 V first, then the reset pin, which must be low. If it adds `it does answer while the reset pin is set high`, the board turns that pin round |
+| `SPI answers: ... shifted by one bit` | The two sides count the clock's edges differently: a wrong SPI mode, or a clock wire that rings |
+| `SPI patterns: ... single bits wrong` | The wires work, but badly. The same bits each time point to one edge that is too slow, any bits to noise or a bad contact |
+| `sample counter: Linux does not count` | The kernel was built without `CONFIG_SND_VERBOSE_PROCFS`. The hotspot receives with such a kernel, but never transmits |
+| `sample rate: ... as with a crystal of ... MHz` | The board has another crystal. This program cannot use it |
+| `sample format: ...` | The sound driver and the chip do not agree where a sample begins. The device tree has to say I2S |
+| `to compare ...` | No failure. It is unusual by a guess of ours, which no datasheet backs. Compare it with other boards before you unsolder anything. For `gain steps`, `I and Q balance` and `sample format`, repeat it with a signal generator and `--carrier`, too |
+| `oscillator: the chip does not say that it runs, but the synthesizer locks` | The crystal works. Please report it: nobody knows yet whether that bit of the chip can be trusted |
+| `sound buffer: ... That is small` | The kernel's driver grants no more. The board is fine, but the computer loses samples as soon as it is late by more than that. Look at this first if there are `gaps` |
+| `lock pin: ... high in standby, too` | No failure, as the datasheet does not say what the pin does there. But a pin that is shorted to 3.3 V looks the same. With the power off, measure from that line to 3.3 V |
+| `recording starts anew: the recording failed` | It worked a moment before. So look at the clock wires and at the kernel's log. It says nothing about the player |
+| `recording starts anew: the player STALLS` | The kernel's driver stops both directions when one ends. Please report it with `uname -r` |
+| `transmitter off: ... WAS HIGH` or `the chip does NOT say that it is off` | **Pull the plug if in doubt.** This program switched nothing on, also not with `--play-silence`. After a failure of SPI it only means that the chip cannot be asked, and it is held in reset |
+| `not checked` | What it depends on has failed, the board does not have it, or an option is missing. The line says which |
 
 ### The radio is ready, but nothing is heard
 
@@ -351,6 +376,9 @@ board. The word in brackets is the guard's own.
 - `(freq)`: the frequency is not one that the guard allows. The hotspot sends on its ten channels
   only, so the guard is set up for others, or `radio.ppm` is wrong.
 - `(clock)`: the guard's own clock is not as it should be. That is a fault of the board.
+- `(helper)`: the board's second sign of life is missing. That is about the board and not about the
+  hotspot. The hotspot transmits again once the guard says that it is there. If it stays so, look at
+  what the board's own description says about it.
 - `(budget)`: the transmitter was on too much lately, by the guard's count. Wait.
 - `(time)`: one transmission was longer than the guard allows.
 - `a reason that this program does not know`: the guard is newer than the program. Update the

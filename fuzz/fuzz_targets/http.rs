@@ -6,7 +6,7 @@ use arbitrary::Arbitrary;
 use hotspot::{
     config::Config,
     status::{Fixed, Load, Status, TxMode},
-    txguard::Lines,
+    txguard::{Lines, TxGuard, Why},
     web::{answer, auth::Guard, http},
 };
 use libfuzzer_sys::fuzz_target;
@@ -35,8 +35,9 @@ enum Op {
     Wait(u16),
     /// Wrong passwords.
     Guess(u8),
-    /// From the serial port. With the right beginning and sum, to get past those.
-    Port(Vec<u8>, bool),
+    /// From the serial port. Mostly with the right beginning and sum, to get past those, and
+    /// sometimes with all that has to be there.
+    Port(Vec<u8>, u8),
 }
 
 #[derive(Arbitrary, Debug)]
@@ -238,15 +239,25 @@ fuzz_target!(|input: Input| {
                 assert!(wrong <= 5 + (now - start).as_secs(), "too many guesses");
                 continue;
             }
-            Op::Port(bytes, right) => {
+            Op::Port(bytes, kind) => {
                 let mut bytes = bytes.clone();
-                if *right {
-                    bytes.splice(..0, *b"G1 ");
+                let start: Option<&[u8]> = match kind % 4 {
+                    0 => None,
+                    1 => Some(b"G1 "),
+                    2 => Some(b"G1 state=ready why=helper used=0 clock=32000000 helper="),
+                    _ => Some(b"G1 state=ready used=0 clock=32000000 helper=miss why="),
+                };
+                if let Some(start) = start {
+                    bytes.splice(..0, start.iter().copied());
                     let sum = bytes.iter().fold(0, |x, b| x ^ b);
                     bytes.extend(format!("*{sum:02x}\n").bytes());
                 }
                 lines.push(&bytes, |line| {
-                    assert!(line.used.as_secs() <= u32::MAX.into())
+                    assert!(line.used.as_secs() <= u32::MAX.into());
+                    let guard = TxGuard::new("", now);
+                    guard.hear(now, line);
+                    let well = [Why::Nothing, Why::Heartbeat, Why::Frequency].contains(&line.why);
+                    assert!(well || guard.refusal(now).is_some());
                 });
                 continue;
             }

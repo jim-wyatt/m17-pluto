@@ -162,6 +162,8 @@ now receive and transmit with this radio, but none of this has been tried on a c
   without it. What stays open is a crash of
   Linux itself: [the configuration](docs/configuration.md#transmit-with-the-sx1255-board)
   says what happens then.
+- **A check of a new board.** [`board_check`](docs/bench-tests.md#what-works-on-a-new-board) is
+  ready for the first board with an SX1255. It has only met a pretended one.
 - **On the board.** The [first steps](docs/bench-tests.md#the-sx1255-board), then stages 3,
   8, 10 and 11, repeated. The output power has to be
   measured before anything else is connected than a dummy load.

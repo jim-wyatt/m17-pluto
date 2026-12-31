@@ -28,12 +28,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-const SPI: &str = "/dev/spidev0.0";
+pub const SPI: &str = "/dev/spidev0.0";
 /// The chip takes ten times this.
-const SPI_HZ: u32 = 1_000_000;
+pub const SPI_HZ: u32 = 1_000_000;
 /// Found by its name, which comes with the board. On a Pi without one, whatever is at this
 /// pin is left alone.
-const RESET_LINE: &str = "SX1255_RESET";
+pub const RESET_LINE: &str = "SX1255_RESET";
 /// Only on a board with a transmit guard of its own, see `beat`.
 pub const KEEPALIVE_LINE: &str = "SX1255_TX_KEEPALIVE";
 /// What the watchdog calls itself when it has the reset pin.
@@ -48,7 +48,7 @@ pub const SOUND_OUT_STATUS: &str = "/proc/asound/SX1255/pcm1p/sub0/status";
 pub const SOUND_OUT_SETTINGS: &str = "/proc/asound/SX1255/pcm1p/sub0/hw_params";
 
 /// What Linux tells about the receiver's samples, see `rate`.
-const SOUND_IN: &str = "/proc/asound/SX1255/pcm0c/sub0";
+pub const SOUND_IN: &str = "/proc/asound/SX1255/pcm0c/sub0";
 /// Of `SCHED_RR`. Less than Linux gives its own work, and than the watchdog has, see
 /// `device/sx1255-watchdog.service`.
 const AHEAD: &str = "20";
@@ -181,6 +181,12 @@ impl Wires {
             reset: None,
             ours: false,
         })
+    }
+
+    /// The clock of SPI that Linux says it uses at most, in Hz. The real one may be lower, as
+    /// not every number can be made, and Linux tells nobody.
+    pub fn spi_hz(&self) -> Option<u32> {
+        self.spi.query_configuration().ok()?.max_speed_hz
     }
 }
 

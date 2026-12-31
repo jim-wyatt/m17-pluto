@@ -22,11 +22,14 @@ All notable changes to this project are written here. The layout follows
 - With that board the hotspot also starts without its watchdog, and then only receives.
 - It works with an SX1255 board that has a
   [transmit guard of its own](docs/configuration.md#a-board-with-a-transmit-guard):
-  it gives that guard a sign of life, and shows what it reports.
+  it gives that guard a sign of life, and shows what it reports. One reason not to
+  transmit can be that the board's second sign of life is missing.
 - The armv7 programs work with an SX1255, too, for a 32-bit system on a Raspberry Pi. That
   makes the Pluto's program 18 % larger, and changes nothing that a Pluto does.
 - [Start scripts](docs/configuration.md#an-image-of-your-own) for a system without systemd.
   With them the hotspot only receives, unless transmitting is switched on in two places.
+- A bench tool, `board_check`, says what works on a new board with an SX1255, and what does
+  not. It never transmits. It plays nothing, or only zeros if you ask for that.
 - Bench tools for an SX1255: `pace` prints how fast its samples come, and `signal_tx` sends
   test signals into a dummy load.
 

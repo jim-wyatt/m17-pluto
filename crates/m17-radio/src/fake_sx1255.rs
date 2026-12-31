@@ -98,12 +98,34 @@ pub struct Chip {
     pub unused: u8,
     /// The reset pin leads nowhere.
     pub pin_dead: bool,
+    /// The board turns the reset pin round: low holds the chip in reset.
+    pub pin_inverted: bool,
+    /// What the wire back makes of a byte. It also gets the number of the access.
+    pub spoils: Option<fn(u32, u8) -> u8>,
+    /// The wire to the chip is always low, so that everything reads register 0x00.
+    pub deaf: bool,
+    /// The reference oscillator does not start.
+    pub no_oscillator: bool,
+    /// It locks below this frequency in Hz only.
+    pub locks_below: Option<f64>,
+    /// It says that its supply is low.
+    pub weak: bool,
+    /// The reference oscillator runs, but the chip never says so.
+    pub keeps_quiet: bool,
+    /// The receiver locks only every second time that it is switched on.
+    pub locks_late: bool,
+    /// How often it was.
+    starts: u32,
+    /// The registers of the frequencies tell which are in use, and not what was written last.
+    pub tells_used: bool,
+    used: [u8; 6],
 }
 
 impl Chip {
     pub fn power_up(&mut self) {
         self.registers = REGISTERS.map(|(value, _)| value);
         self.rx_word = 0xC0_E38E;
+        self.used.copy_from_slice(&self.registers[1..7]);
         self.receiving = Duration::ZERO;
         self.sending = Duration::ZERO;
     }
@@ -194,12 +216,23 @@ impl Chip {
         let value = self.registers[usize::from(address)];
         match address {
             0x00 => value | self.unused,
+            0x01..=0x06 if self.tells_used => self.used[usize::from(address) - 1],
             0x07 => self.version.unwrap_or(value),
             0x11 => {
                 // 0.5 ms for the oscillator and 0.15 ms for the synthesizer.
-                let locked =
-                    receives && !self.never_locks && self.receiving >= Duration::from_micros(650);
-                u8::from(self.tx_locked()) | u8::from(locked) << 1 | 1 << 2
+                let hz = f64::from(self.rx_word) * f64::from(self.crystal_hz) / 1_048_576.0;
+                let far = self.locks_below.is_some_and(|most| hz > most);
+                let runs = self.registers[0] & 1 != 0 && !self.no_oscillator;
+                let locked = receives
+                    && runs
+                    && !far
+                    && !self.never_locks
+                    && !(self.locks_late && self.starts % 2 == 1)
+                    && self.receiving >= Duration::from_micros(650);
+                u8::from(self.tx_locked())
+                    | u8::from(locked) << 1
+                    | u8::from(runs && !self.keeps_quiet) << 2
+                    | u8::from(self.weak) << 3
             }
             0x13 => value | u8::from(receives && (self.silent || self.bits().is_none())) << 1,
             _ => value,
@@ -428,13 +461,17 @@ impl Bus for Wires {
         if !self.owner && chip.on_again_at == Some(address) {
             chip.registers[0] |= 0x0C;
         }
-        Ok(chip.absent.unwrap_or_else(|| chip.read(address)))
+        let address = if chip.deaf { 0 } else { address };
+        let value = chip.absent.unwrap_or_else(|| chip.read(address));
+        Ok(chip
+            .spoils
+            .map_or(value, |spoil| spoil(chip.accesses, value)))
     }
 
     fn write(&mut self, address: u8, values: &[u8]) -> io::Result<()> {
         self.access()?;
         let mut chip = self.chip();
-        if chip.in_reset {
+        if chip.in_reset || chip.deaf {
             return Ok(());
         }
         for (address, value) in (usize::from(address)..).zip(values) {
@@ -463,6 +500,7 @@ impl Bus for Wires {
                 chip.told = 0;
             }
             chip.told |= 1 << address;
+            chip.starts += u32::from(!parts & chip.registers[0] & 2 != 0);
             if was != chip.transmits() {
                 let on = !was;
                 chip.switched.push((Instant::now(), on));
@@ -473,6 +511,10 @@ impl Bus for Wires {
             if address == 0x03 {
                 let [a, b, c] = [1, 2, 3].map(|i| u32::from(chip.registers[i]));
                 chip.rx_word = a << 16 | b << 8 | c;
+            }
+            if let 0x03 | 0x06 = address {
+                let new = [address - 2, address - 1, address].map(|n| chip.registers[n]);
+                chip.used[address - 3..address].copy_from_slice(&new);
             }
             if address == 0x00 && value & 8 == 0 {
                 chip.silenced += 1;
@@ -496,6 +538,7 @@ impl Bus for Wires {
         if chip.pin_dead {
             return Ok(());
         }
+        let high = high != chip.pin_inverted;
         if high {
             chip.power_up();
         } else if chip.in_reset {

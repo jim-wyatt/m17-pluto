@@ -4,12 +4,13 @@
 //! what has changed, and nobody looks at `seq`.
 //!
 //! ```text
-//! G1 seq=006 state=on why=none freq=BF78AB on=000 used=000 beat=alive cap=20 clock=32000000 build=00000000*39
+//! G1 seq=006 state=on why=none freq=BF78AB on=000 used=000 beat=alive helper=live cap=20 clock=32000000 build=00000000*34
 //! ```
 //!
 //! After the `*` is the XOR of all characters before it. In the state `trip` it has switched the
 //! transmitter off, and `why` is the reason. Otherwise `why` is what would speak against
-//! transmitting now. It has never been tried with a board.
+//! transmitting now. `helper` is about the board's second sign of life. An older guard does not
+//! have that word. All this has never been tried with a board.
 
 use crate::recheck::{RECHECK, RECHECK_MOST};
 use m17_radio::sx1255::CRYSTAL_HZ;
@@ -18,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Longer than any line. The one above has 107 characters.
+/// Longer than any line. The one above has 119 characters.
 const LONGEST: usize = 200;
 /// After this long without a line there is a warning.
 const LATE: Duration = Duration::from_secs(3);
@@ -53,6 +54,7 @@ pub enum Why {
     /// The same, and it was not the first time.
     OpenAgain,
     Crystal,
+    Helper,
     /// The state itself is not known here.
     State,
     /// A word that is not known here.
@@ -77,6 +79,7 @@ impl Why {
             "stuck" => Why::Stuck,
             "open" => Why::Open,
             "crystal" => Why::Crystal,
+            "helper" => Why::Helper,
             _ => Why::Other,
         }
     }
@@ -107,6 +110,7 @@ impl Why {
             Why::Crystal => {
                 "the radio's crystal or its sample clock is not the right one (crystal)"
             }
+            Why::Helper => "the board's second sign of life is missing (helper)",
             Why::State => "it is in a state that this program does not know",
             Why::Other => "a reason that this program does not know",
         }
@@ -116,6 +120,41 @@ impl Why {
     /// first transmission, which writes it, and there can be no sign of life before one.
     fn refuses(self) -> bool {
         !matches!(self, Why::Nothing | Why::Frequency | Why::Heartbeat)
+    }
+}
+
+/// What the guard says about the board's second sign of life. Only `why` says whether that speaks
+/// against transmitting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Helper {
+    Idle,
+    Seen,
+    Miss,
+    Live,
+    /// A word that is not known here.
+    Other,
+}
+
+impl Helper {
+    fn from_word(word: &str) -> Self {
+        match word {
+            "idle" => Helper::Idle,
+            "seen" => Helper::Seen,
+            "miss" => Helper::Miss,
+            "live" => Helper::Live,
+            _ => Helper::Other,
+        }
+    }
+
+    /// The guard's own word.
+    pub fn text(self) -> &'static str {
+        match self {
+            Helper::Idle => "idle",
+            Helper::Seen => "seen",
+            Helper::Miss => "miss",
+            Helper::Live => "live",
+            Helper::Other => "a word that this program does not know",
+        }
     }
 }
 
@@ -132,6 +171,8 @@ pub struct Line {
     pub why: Why,
     /// How long the transmitter was on, by its count of the last minutes.
     pub used: Duration,
+    /// `None` from a guard that does not have the word.
+    pub helper: Option<Helper>,
     /// Of the crystal that it takes the radio to have.
     pub clock_hz: u32,
 }
@@ -149,6 +190,7 @@ impl Line {
             return None;
         }
         let (mut state, mut why, mut used, mut clock) = (None, None, None, None);
+        let mut helper = None;
         for field in text.strip_prefix("G1 ")?.split(' ') {
             let (name, value) = field.split_once('=').unwrap_or((field, ""));
             let place = match name {
@@ -156,6 +198,7 @@ impl Line {
                 "why" => &mut why,
                 "used" => &mut used,
                 "clock" => &mut clock,
+                "helper" => &mut helper,
                 _ => continue,
             };
             // Nobody could tell which of two is right.
@@ -173,6 +216,7 @@ impl Line {
             reset: state == "reset",
             why,
             used: Duration::from_secs(number(used?)?.into()),
+            helper: helper.map(Helper::from_word),
             clock_hz: number(clock?)?,
         })
     }
@@ -536,6 +580,9 @@ fn kept(why: Why) -> String {
     }
 }
 
+/// For a program that wants to see all that comes.
+pub use port::open as open_port;
+
 /// The serial port, 115200 8N1. It is only read.
 mod port {
     use super::{Lines, Shared, TxGuard};
@@ -600,7 +647,7 @@ mod port {
 
     /// Does not wait for a partner, and leaves nothing on that would answer: neither an echo
     /// nor flow control.
-    fn open(port: &str) -> io::Result<File> {
+    pub fn open(port: &str) -> io::Result<File> {
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(O_NOCTTY | O_NONBLOCK)
@@ -649,23 +696,33 @@ mod tests {
     fn a_line_says_what_the_guard_does() {
         // Its sum was made with another program.
         let example = "G1 seq=006 state=on why=none freq=BF78AB on=000 used=000 beat=alive \
-                       cap=20 clock=32000000 build=00000000*39";
+                       helper=live cap=20 clock=32000000 build=00000000*34";
+        // From one that is older.
+        let older = "G1 seq=006 state=on why=none freq=BF78AB on=000 used=000 beat=alive \
+                     cap=20 clock=32000000 build=00000000*39";
         let well = Line {
             on: true,
             tripped: false,
             reset: false,
             why: Why::Nothing,
             used: Duration::ZERO,
+            helper: Some(Helper::Live),
             clock_hz: HZ,
         };
         assert_eq!(parse(example), Some(well));
         assert_eq!(parse(&format!("{example}\r")), Some(well));
+        let well = Line {
+            helper: None,
+            ..well
+        };
+        assert_eq!(parse(older), Some(well));
         let tripped = Line {
             on: false,
             tripped: true,
             reset: false,
             why: Why::Heartbeat,
             used: 719 * S,
+            helper: None,
             clock_hz: 36_864_000,
         };
         assert_eq!(
@@ -684,6 +741,39 @@ mod tests {
         );
         let other = parse(&line("ready", "moon", "0", "32000000")).unwrap();
         assert_eq!(other.why, Why::Other);
+    }
+
+    /// Whatever it says there, only the reason counts, and a line with a new word is still a line.
+    #[test]
+    fn the_second_sign_of_life_is_read_but_only_the_reason_refuses() {
+        let now = Instant::now();
+        for (word, helper) in [
+            ("idle", Helper::Idle),
+            ("seen", Helper::Seen),
+            ("miss", Helper::Miss),
+            ("live", Helper::Live),
+            ("moon", Helper::Other),
+            ("", Helper::Other),
+        ] {
+            for why in ["none", "helper", "switch"] {
+                let text = line("ready", why, "0", "32000000");
+                let (text, _) = text.split_once('*').unwrap();
+                let new = format!("beat=alive helper={word} ");
+                let text = whole(&text.replace("beat=alive ", &new));
+                let said = parse(&text).unwrap();
+                assert_eq!(said.helper, Some(helper));
+                let known = helper != Helper::Other;
+                assert_eq!(helper.text() == word, known);
+                let guard = TxGuard::new("/dev/ttyS9", now);
+                guard.hear(now, said);
+                assert_eq!(guard.refusal(now).is_some(), why != "none", "{word} {why}");
+            }
+        }
+        let guard = TxGuard::new("/dev/ttyS9", now);
+        say(&guard, now, "trip", "helper");
+        let text = "the board's transmit guard: it switched the transmitter off: the board's second \
+                    sign of life is missing (helper)";
+        assert_eq!(guard.forbids(now).unwrap(), text);
     }
 
     #[test]
@@ -727,6 +817,7 @@ mod tests {
             whole(&text.replace("used=5", "used=4294967296")),
             whole(&format!("{text} state=ready")),
             whole(&format!("{text} used=0")),
+            whole(&format!("{text} helper=live helper=live")),
         ] {
             assert_eq!(parse(&bad), None, "{bad:?}");
         }
@@ -781,6 +872,7 @@ mod tests {
             "stuck",
             "open",
             "crystal",
+            "helper",
             "unheard-of",
         ] {
             for state in ["ready", "on", "reset", "trip"] {
@@ -814,7 +906,7 @@ mod tests {
         let count = texts.len();
         texts.sort();
         texts.dedup();
-        assert_eq!((texts.len(), count), (16, 16));
+        assert_eq!((texts.len(), count), (17, 17));
         assert!(texts.contains(&"transmitting is switched off on the board (switch)".into()));
     }
 
