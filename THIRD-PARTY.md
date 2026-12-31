@@ -40,9 +40,8 @@ In the programs:
 
 | Crates | Licence |
 |---|---|
-| bitflags, cfg-if, ctrlc, libc, num-complex, num-traits, serde, serde_core, serde_spanned, toml, toml_datetime, toml_parser, toml_writer | MIT or Apache-2.0 |
+| bitflags, cfg-if, ctrlc, gpiocdev, gpiocdev-uapi, ioctl-sys, libc, num-complex, num-traits, serde, serde_core, serde_spanned, spidev, thiserror, toml, toml_datetime, toml_parser, toml_writer | MIT or Apache-2.0 |
 | nix, winnow | MIT |
-| gpiocdev, gpiocdev-uapi, ioctl-sys, spidev, thiserror (not in the Pluto's program) | MIT or Apache-2.0 |
 
 Used only while building (bindings, compilers and macros):
 

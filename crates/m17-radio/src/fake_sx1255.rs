@@ -298,6 +298,9 @@ pub fn small_counter(recorder: u32, rate: u32, lost: &Path) -> Ask {
 /// plays them at this rate, and tells how many it has played, as Linux does. What it takes
 /// goes into `out`, too. After so many seconds it hangs, and the sound card runs dry. It ends
 /// if this program does, however that happens.
+///
+/// What it tells turns over after half a second, as in a 32-bit Linux kernel at 2^30. There, a
+/// real one begins at 0 and would need 2.4 hours.
 pub fn player(rate: u32, waiting: usize, hangs: f64, out: &Path, status: &Path) -> Command {
     let mut command = Command::new("python3");
     command.args([
@@ -312,9 +315,11 @@ pub fn player(rate: u32, waiting: usize, hangs: f64, out: &Path, status: &Path) 
          def write(text):\n    \
              open(status + '.new', 'w').write(text)\n    \
              os.replace(status + '.new', status)\n\
+         def turned(count):\n    \
+             return (count - 62500) % 2**30\n\
          def tell():\n    \
              write(f'state: RUNNING\\nowner_pid   : {os.getpid()}\\n'\n          \
-                   f'hw_ptr      : {played()}\\nappl_ptr    : {given}\\n')\n\
+                   f'hw_ptr      : {turned(played())}\\nappl_ptr    : {turned(given)}\\n')\n\
          def telling():\n    \
              while not over:\n        \
                  if os.getppid() != int(sys.argv[6]): os._exit(1)\n        \

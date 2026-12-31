@@ -7,12 +7,6 @@
 //! The second one records from another sound card, such as one at 96000 samples a second, to
 //! see that a wrong pace is noticed. `arecord -l` shows the names of the cards.
 
-#[cfg(target_arch = "arm")]
-fn main() {
-    eprintln!("a program for a Pluto has no SX1255 in it");
-}
-
-#[cfg(not(target_arch = "arm"))]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     use m17_radio::{
         hat::{Samples, Wires},

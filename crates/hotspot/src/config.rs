@@ -349,11 +349,6 @@ impl Config {
                  ip:192.168.2.1, or be {SX1255}"
             ));
         }
-        if sx1255 && cfg!(target_arch = "arm") {
-            return Err(
-                "radio.uri: this program is for a Pluto; an SX1255 needs a 64-bit one".into(),
-            );
-        }
         let port = &self.radio.guard_port;
         if !port.is_empty() && !sx1255 {
             return Err(format!(

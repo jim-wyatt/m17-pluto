@@ -9,7 +9,6 @@
 use hotspot::print_line;
 use std::{io, process::ExitCode};
 
-#[cfg(not(target_arch = "arm"))]
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     match args.as_slice() {
@@ -22,13 +21,11 @@ fn main() -> ExitCode {
     }
 }
 
-#[cfg(not(target_arch = "arm"))]
 fn fail(why: std::fmt::Arguments) -> ExitCode {
     print_line(io::stderr(), format_args!("sx1255-watchdog: {why}"));
     ExitCode::FAILURE
 }
 
-#[cfg(not(target_arch = "arm"))]
 fn watch() -> ! {
     use m17_radio::{
         hat::{SOUND_OUT_STATUS, Wires},
@@ -83,11 +80,4 @@ fn watch() -> ! {
         }
         sleep(PAUSE);
     }
-}
-
-#[cfg(target_arch = "arm")]
-fn main() -> ExitCode {
-    let text = "sx1255-watchdog: this program is for a Pluto; an SX1255 needs a 64-bit one";
-    print_line(io::stderr(), text);
-    ExitCode::FAILURE
 }

@@ -21,7 +21,9 @@ ssh root@192.168.2.1 'device_persistent_keys && chmod 600 /mnt/jffs2/etc/dropbea
 it starts at power-up. Build it first, see
 [Run it on the Pluto](../README.md#run-it-on-the-pluto), unless you unpacked the
 armv7 archive of a release, which has it already. In the configuration, set
-`uri = "local:"`.
+`uri = "local:"`. Not `"sx1255:"`, which is for another radio: the hotspot then leaves the
+Pluto alone, and does not switch off the transmitter that it turns on at every boot. Only the
+[watchdog below](#transmit-watchdog) does that then, if it is installed.
 
 ```sh
 device/install-hotspot.sh hotspot.toml

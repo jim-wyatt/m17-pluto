@@ -7,11 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+gpiocdev = "0.8"
 iio.workspace = true
 num-complex.workspace = true
-
-[target.'cfg(not(target_arch = "arm"))'.dependencies]
-gpiocdev = "0.8"
 spidev = "0.7"
 
 [dev-dependencies]

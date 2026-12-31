@@ -4,9 +4,10 @@ the tests notice. It takes about an hour and four times four cores.
 
 usage: break-sx1255.py WORKTREE [NUMBER...]     only these, counted from 0
 """
-import re,subprocess,shutil,sys,os,concurrent.futures as cf
+import re,signal,subprocess,shutil,sys,os,time,concurrent.futures as cf
 W=os.path.realpath(sys.argv[1]); B=os.path.expanduser(os.environ.get('M17_SCRATCH','~/.cache/m17-scratch'))+'/mut'
 R='crates/m17-radio/src/hat.rs'; S='crates/hotspot/src/source/board.rs'; C='crates/hotspot/src/config.rs'; X='crates/m17-radio/src/sx1255.rs'; W_='crates/m17-radio/src/watchdog.rs'; K='crates/hotspot/src/board_sink.rs'; T='crates/hotspot/src/transmitter.rs'; U='crates/hotspot/src/run.rs'; P='crates/m17-radio/src/pluto.rs'; F='crates/m17-radio/src/rate.rs'; E='crates/m17-radio/src/beat.rs'; G='crates/hotspot/src/txguard.rs'; A='crates/hotspot/src/air.rs'; O='crates/hotspot/src/source.rs'; H='crates/hotspot/src/recheck.rs'; V='crates/hotspot/examples/signal_tx.rs'; Y='crates/hotspot/examples/sending/mod.rs'
+Ik,Iw,Ih=(f'device/init.d/{n}.sh' for n in ('keep','S20sx1255-watchdog','S90hotspot'))
 M=[(R,'self.lost.swap(false, Relaxed)','self.lost.load(Relaxed)'),
 (R,'impl Drop for Samples {\n    fn drop(&mut self) {\n        end(&mut self.program);','impl Drop for Samples {\n    fn drop(&mut self) {'),
 (R,'const PATIENCE: Duration = Duration::from_secs(3)','const PATIENCE: Duration = Duration::from_secs(30)'),
@@ -300,6 +301,10 @@ M=[(R,'self.lost.swap(false, Relaxed)','self.lost.load(Relaxed)'),
 (Y,'    say(unsure.into());\n',''),
 (Y,'if on_air.is_zero() || stop.hangs.load(SeqCst) {','if on_air.is_zero() || stop.unsure() {'),
 (Y,'if on_air.is_zero() || stop.hangs.load(SeqCst) {','if on_air.is_zero() {'),
+# a 32-bit kernel, whose counts turn over
+(E,'        let before = self.played.replace(played);\n        if before','        let before = self.played;\n        self.played = before.max(Some(played));\n        if before'),
+(W_,'if on.given != given {','if on.given < given {'),
+(F,'            self.first = None;\n            self.why','            self.why'),
 # after the third review of the guard
 (X,'let told = !rate.is_nan() && self.unmeasured.take().is_some();','let told = false;'),
 (X,'        told || discriminant','        discriminant'),
@@ -340,6 +345,35 @@ M=[(R,'self.lost.swap(false, Relaxed)','self.lost.load(Relaxed)'),
 (F,'const ROUND: u32 = 4096','const ROUND: u32 = 1'),
 (S,'!shared.told.swap(true, SeqCst)','!shared.told.load(SeqCst)'),
 (S,'!shared.told.swap(true, SeqCst)','false'),
+# the start scripts for a system without systemd
+(Ih,'long=300','long=10'),
+(Ih,'    *) pause=$long','    *) pause=10'),
+(Ih,'    *"transmitter: off, it needs enabled = true"*) pause=10','    *"transmitter: off"*) pause=10'),
+(Ih,'    *"transmitter: off, it needs enabled = true"*) pause=10 why= ;;\n',''),
+(Ih,'hotspot.toml" $options --check','hotspot.toml" --check'),
+(Ih,'hotspot.toml" $options; }','hotspot.toml" "$options"; }'),
+(Ik,'[ "$(readlink "$lock")" != "$1" ] ||','false ||'),
+(Ik,'            replace "$owner"\n','            :\n'),
+(Ik,'[ "$(readlink "$lock")" != $$ ] || rm','rm'),
+(Ih,'options=\n','options=--transmit\n'),
+(Ih,'        nap 1\n',''),
+(Ih,'        return 1\n',''),
+(Iw,'chrt -r -p 30 "$child"','chrt -r -p 30 $$'),
+(Ik,'    stop || return 1\n',''),
+(Ik,'start) lock && start ;;','start) start ;;'),
+(Ik,'    ! keeper || exit 1\n',''),
+(Ik,'[ "$n" -lt 60 ] && ',''),
+(Ik,'grep -qF -e "$name"; then\n            tick','grep -q .; then\n            tick'),
+(Ik,'        after\n        [ -n',"        [ -n"),
+(Ik,'    [ ! -e "$run/$name.keeper.pid" ] || after\n',''),
+(Ik,'    done\n    rm -f "$run/$name.pid" "$run/$name.keeper.pid"\n}\n\n# One','    done\n}\n\n# One'),
+(Ik,'        nap "$pause"\n',''),
+(Ik,'[ "$left" -gt 0 ] && [ -z "$over" ]','[ "$left" -gt 0 ]'),
+(Ik,'while kill -0 "$child" 2>/dev/null; do wait "$child"; done','wait "$child"'),
+(Ik,"[ -z \"$child\" ] || kill \"$child\" 2>/dev/null' TERM","' TERM"),
+(Ik,'            kill -9 "$pid" 2>/dev/null\n        elif','            :\n        elif'),
+(Ik,'grep -qF -e "$2"','grep -q .'),
+(Ik,'    exit 2\n    ;;\nesac\n\n# Whether','    ;;\nesac\n\n# Whether'),
 ]
 bad=[(i,a) for i,(f,a,b) in enumerate(M) if open(f'{W}/{f}').read().count(a)!=1]
 if bad: sys.exit(f'not there once: {bad}')
@@ -352,18 +386,36 @@ def lane(k):
     tmp=f'{B}/tmp{k}'; os.makedirs(tmp,exist_ok=True)
     # Tests that are cut off leave their files behind.
     e=dict(os.environ,CARGO_TARGET_DIR=f'{B}/t{k}',CARGO_BUILD_JOBS='4',TMPDIR=tmp); out=[]
-    def test():
+    def test(files):
         # Built before the clock starts, or a slow build would pass for a test that hangs.
         radio='cargo test --locked -p m17-radio --lib --test hat --test sx1255 --test channels'
         hotspot='cargo test --locked -p hotspot --lib --test parts --test program --test air --test end_to_end'
         only=' -- sx1255 board that_rests refuses_from_the_start stays_away guard 180_s 2_ms tended without_a_supply not_worth_it larger_count'
-        return subprocess.run(f'{radio} --no-run && {hotspot} --no-run && timeout -k 1 60 {radio} && timeout -k 1 100 {hotspot}{only}',shell=True,cwd=d,env=e,capture_output=True,text=True)
+        scripts='cargo test --locked -p hotspot --test init_scripts'
+        scripts=f'{scripts} --no-run && timeout -k 1 100 {scripts}'
+        programs=f'{radio} --no-run && {hotspot} --no-run && timeout -k 1 60 {radio} && timeout -k 1 100 {hotspot}{only}'
+        runs=[programs]*any(f[:6]=='crates' for f in files)+[scripts]*any(f[:6]=='device' for f in files)
+        done=subprocess.run(' && '.join(runs),shell=True,cwd=d,env=e,capture_output=True,text=True)
+        # A broken start script loses its programs, which would disturb the next test.
+        while left():
+            for p in left():
+                try: os.kill(p,signal.SIGKILL)
+                except ProcessLookupError: pass
+            time.sleep(0.2)
+        return done
+    def left():
+        found=[]
+        for p in filter(str.isdigit,os.listdir('/proc')):
+            try: words=open(f'/proc/{p}/cmdline',errors='replace').read().split('\0')
+            except OSError: continue
+            if any(w.startswith(f'{B}/t{k}/tmp/init-') for w in words[:2]): found.append(int(p))
+        return found
     if k==0:
-        r=test(); (lambda t: (out.append(t),print(t,flush=True)))(('unbroken',r.returncode==0,r.returncode,'' if r.returncode==0 else (r.stderr+r.stdout)[-1500:]))
+        r=test({f for f,_,_ in M}); (lambda t: (out.append(t),print(t,flush=True)))(('unbroken',r.returncode==0,r.returncode,'' if r.returncode==0 else (r.stderr+r.stdout)[-1500:]))
     for i in N[k::4]:
         f,a,b=M[i]
         p=f'{d}/{f}'; s=open(p).read(); assert s.count(a)==1,(f,a,s.count(a))
-        open(p,'w').write(s.replace(a,b)); r=test(); open(p,'w').write(s)
+        open(p,'w').write(s.replace(a,b)); r=test({f}); open(p,'w').write(s)
         built='error: could not compile' not in r.stderr
         (lambda t: (out.append(t),print(t,flush=True)))((i,'caught' if r.returncode and built else 'BUILD' if not built else 'MISSED',a[:60],r.returncode,re.findall(r'^    ([\w:]+)$',r.stdout.rpartition('failures:')[2],re.M)))
     return out

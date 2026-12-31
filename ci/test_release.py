@@ -104,6 +104,7 @@ esac
 # END
 """
 READELF = """#!/bin/sh
+case "$*" in *"$NEWER") GLIBC=2.40 ;; esac
 echo '  Machine:                           ARM'
 echo '      [Requesting program interpreter: /lib/ld-linux-armhf.so.3]'
 echo ' 0x00000001 (NEEDED)                     Shared library: [libc.so.6]'
@@ -154,12 +155,13 @@ class TryRelease(unittest.TestCase):
         web = "https://github.com/jim-wyatt/m17-pluto/blob/v1.2.3/ROADMAP.md"
         packed = texts | {"README.md": f"[x](docs/page.md) [y]({web})"}
         texts |= {"README.md": "[x](docs/page.md) [y](ROADMAP.md)", "ROADMAP.md": "x"}
-        pluto = {"device/hotspot.sh": "x", "device/r1/make-card.py": "x"}
+        arm = {"device/hotspot.sh": "x", "device/r1/make-card.py": "x",
+               "device/sx1255-watchdog.service": "x", "device/init.d/keep.sh": "x"}
         readme = "Read README.md, docs/page.md and `hotspot.example.toml`.\n"
         licences = {f"licences/{name}": "x" for name in [
             "rust-standard-library.html", "libm17.txt", "here-1.0.0/LICENSE"]}
         self.trees = {
-            "source": texts | pluto | {
+            "source": texts | arm | {
                 "Cargo.lock": 'name = "here"\nversion = "1.0.0"\nchecksum = "0"\n',
                 "rust-toolchain.toml": "x", ".cargo/config.toml": 'directory = "vendor"\n',
                 "vendor/here-1.0.0/.cargo-checksum.json": "{}",
@@ -170,7 +172,8 @@ class TryRelease(unittest.TestCase):
                 "README.txt": readme, "hotspot": HOTSPOT, "recording.cs16": "x",
                 "m17-tunnel": "#!/bin/sh\necho 'usage: m17-tunnel REFLECTOR'\nexit 1\n",
                 "licences/there-2.0.0/LICENSE": "x"},
-            "armv7": packed | pluto | licences | {"README.txt": readme, "hotspot": "x"} | {
+            "armv7": packed | arm | licences | {
+                "README.txt": readme, "hotspot": "x", "sx1255-watchdog": "x"} | {
                 f"licences/{name}": "x" for name in [
                     "libiio.txt", "libiio-mit.txt", "zig/LICENSE", "zig/libunwind.txt",
                     "zig/glibc.txt"]},
@@ -194,9 +197,9 @@ class TryRelease(unittest.TestCase):
             f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}\n"
             for file in sorted(self.files.glob("m17-*"))))
 
-    def attempt(self, *options, glibc="2.25", signed=0, gh=""):
+    def attempt(self, *options, glibc="2.25", newer="none", signed=0, gh=""):
         """The exit code, and the lines of the table that do not say "passed"."""
-        code, said = run(CI / "try-release.sh", *options, self.files, GLIBC=glibc,
+        code, said = run(CI / "try-release.sh", *options, self.files, GLIBC=glibc, NEWER=newer,
                          SIGNED=str(signed), GH_IS=gh, SAID=str(self.said), QEMU_LD_PREFIX=str(self.tools),
                          PATH=f"{self.tools}:{os.environ['PATH']}")
         lines = said.splitlines()
@@ -317,6 +320,8 @@ class TryRelease(unittest.TestCase):
                 ("x86_64", "licences/there-2.0.0/LICENSE", None, "licence text: licences/there-2.0.0"),
                 ("armv7", "licences/zig/glibc.txt", None, "licence text: licences/zig/glibc.txt"),
                 ("armv7", "device/hotspot.sh", None, "missing: device/hotspot.sh"),
+                ("armv7", "device/init.d/keep.sh", None, "missing: device/init.d/keep.sh"),
+                ("armv7", "sx1255-watchdog", None, "missing: sx1255-watchdog"),
                 ("armv7", "device/hotspot.sh", "y", "not as in the source: device/hotspot.sh"),
                 ("x86_64", "more", "x", "should not be there: more"),
                 ("x86_64", "README.txt", "See docs/no.md.", "README.txt: docs/no.md"),
@@ -347,7 +352,8 @@ class TryRelease(unittest.TestCase):
 
     def test_a_glibc_that_is_too_new(self):
         self.pack()
-        self.assert_refused("it needs glibc 2.40, not 2.25", glibc="2.40")
+        self.assert_refused("hotspot needs glibc 2.40, not 2.25", glibc="2.40")
+        self.assert_refused("sx1255-watchdog needs glibc 2.40, not 2.25", newer="sx1255-watchdog")
 
 
 class Links(unittest.TestCase):

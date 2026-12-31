@@ -63,15 +63,18 @@ cross)
     done
     ;;
 arm-test)
-    # The DSP and libm17 on the Pluto's kind of processor. It needs qemu-user and
-    # libc6-armhf-cross.
+    # The DSP, libm17 and the SX1255 board on the Pluto's kind of processor. It needs
+    # qemu-user and libc6-armhf-cross.
     : "${CARGO_ZIGBUILD_ZIG_PATH:=$(command -v python-zig)}"
     : "${QEMU_LD_PREFIX:=/usr/arm-linux-gnueabihf}"
     export CARGO_ZIGBUILD_ZIG_PATH QEMU_LD_PREFIX
     export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUNNER=qemu-arm
     target=armv7-unknown-linux-gnueabihf.2.25
     cargo-zigbuild test --locked --target "$target" -p m17-sys -p m17-phy
-    cargo-zigbuild test --locked --target "$target" -p m17-radio --test replay
+    # Without one that takes minutes there, and does the same on any processor.
+    cargo-zigbuild test --locked --target "$target" -p m17-radio --lib --test replay \
+        --test hat --test sx1255 --test channels -- \
+        --skip no_delay_makes_a_wrong_crystal_look_right
     ;;
 deny)
     cargo deny --locked check
