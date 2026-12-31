@@ -328,7 +328,8 @@ fn clients_do_not_delay_the_reports() {
 
 #[test]
 fn shows_the_transmitter_even_if_its_report_was_lost() {
-    let free = TcpListener::bind("127.0.0.1:0").unwrap();
+    // Not 127.0.0.1, where another test's server could take the port once it is free again.
+    let free = TcpListener::bind("127.0.0.2:0").unwrap();
     let address = free.local_addr().unwrap();
     drop(free);
     // One reporter for everything, as in the program.

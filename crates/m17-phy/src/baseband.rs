@@ -2,7 +2,7 @@
 //! frames to symbols.
 
 use crate::filter::{ChannelFilter, Fir};
-use crate::{BASEBAND_RATE, HZ_PER_UNIT, SPS};
+use crate::{BASEBAND_RATE, HZ_PER_UNIT, IqRate, SPS};
 use m17_sys::{FRAME_SYMBOLS, PAYLOAD_SYMBOLS, SYNC_SYMBOLS};
 use num_complex::Complex32;
 use std::f32::consts::PI;
@@ -70,10 +70,16 @@ pub(crate) struct Baseband {
 
 impl Default for Baseband {
     fn default() -> Self {
+        Self::new(IqRate::default())
+    }
+}
+
+impl Baseband {
+    pub(crate) fn new(rate: IqRate) -> Self {
         let scale = (SPS as f32).sqrt().recip();
         let taps = m17_sys::rrc_taps_48k().iter().map(|h| h * scale).collect();
         Baseband {
-            channel: ChannelFilter::default(),
+            channel: ChannelFilter::new(rate),
             tuning_hz: 0.0,
             previous: Complex32::default(),
             matched: Fir::new(taps, 1),
@@ -81,10 +87,8 @@ impl Default for Baseband {
             fresh: 0,
         }
     }
-}
 
-impl Baseband {
-    /// Takes a sample at `IQ_RATE`, and says when it is time to look at what there is.
+    /// Takes a sample, and says when it is time to look at what there is.
     pub(crate) fn push(&mut self, z: Complex32) -> bool {
         // A non-finite sample would poison the filters for good.
         let z = if z.is_finite() {

@@ -35,10 +35,11 @@ One person maintains this project, in spare time.
   hotspot.
 - The transmit limits. A way round the frequency list, the 180 s time limit, the
   limit of 10 minutes in any 15 or the power cap counts as a vulnerability.
-  The two bench tools that transmit, `bert_tx` and `bench` in `crates/hotspot/examples`,
-  are not in the released programs. They have the same limits but for the 10 minutes in any
-  15: in place of that, they wait after each transmission. Whoever runs them can cut that
-  wait short (Ctrl-C, or `--no-rest` of `bench`), which is known and does not count.
+  The three bench tools that transmit, `bert_tx`, `signal_tx` and `bench` in
+  `crates/hotspot/examples`, are not in the released programs. They have the same
+  limits but for the 10 minutes in any 15: in place of that, they wait after each
+  transmission. Whoever runs them can cut that wait short (Ctrl-C, or
+  `--no-rest` of `bench`), which is known and does not count.
 
 ## What does not
 

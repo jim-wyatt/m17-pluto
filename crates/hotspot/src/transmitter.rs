@@ -1,7 +1,7 @@
 //! Turns orders into IQ in a thread of its own, for a `Sink`.
 
-use crate::{air::Order, config::Config};
-use m17_phy::{Complex32, IQ_RATE, tx::Modulator};
+use crate::{air::Order, config::Config, recheck::RECHECK, txguard::TxGuard};
+use m17_phy::{Complex32, IQ_RATE, IqRate, tx::Modulator};
 use m17_radio::{file::write_cs16, pluto::CHANNELS_HZ};
 use std::{
     fs::File,
@@ -26,10 +26,15 @@ const SLOW_START: Duration = Duration::from_millis(900);
 /// thread hangs. A lost link takes many accesses that each run into their timeout,
 /// and the watchdog does not wait for any of this.
 const STOPPING: Duration = Duration::from_secs(40);
+/// How often to call `Sink::tend`. Of the radio's own, `m17_radio::beat::TEND` is the same.
+const TEND: Duration = Duration::from_millis(10);
 /// How often to ask whether the last proof of the watchdog is too old.
 const PAUSE: Duration = Duration::from_secs(60);
-/// Rise and fall of the signal. Hard edges would splatter over the band.
-const RAMP: usize = (IQ_RATE * 0.002) as usize;
+/// The board's transmit guard waits 10 s after it has switched the transmitter off, and also
+/// for a write that switches it off here.
+const TRIP: Duration = Duration::from_secs(11);
+/// Rise and fall of the signal, in ms. Hard edges would splatter over the band.
+const RAMP_MS: usize = 2;
 
 /// Proof that transmitting is allowed: switched on in the configuration and on
 /// the command line, and on a permitted channel.
@@ -64,17 +69,30 @@ impl Permit {
     }
 }
 
-/// Where the signal goes, at `IQ_RATE`.
+/// Where the signal goes.
 pub trait Sink: Send {
+    /// How many samples a second `write` gets. It must not change.
+    fn rate(&self) -> IqRate {
+        IqRate::K384
+    }
     fn start(&mut self) -> io::Result<()>;
-    /// Wait for room. The amplitude is at most 1.
+    /// Wait for room, and do meanwhile what `tend` does. The amplitude is at most 1.
     fn write(&mut self, iq: &[Complex32]) -> io::Result<()>;
+    /// What has to be done all the time from `start` to `stop`. It is called every few
+    /// milliseconds while there is nothing to `write`. An error ends the transmission.
+    fn tend(&mut self) -> io::Result<()> {
+        Ok(())
+    }
     /// Return when nothing is on the air any more. It is called after every
     /// `start`, even one that failed. An error says what went wrong since then.
     fn stop(&mut self) -> io::Result<()>;
     /// Why `start` would refuse now, if it would.
     fn refusal(&self) -> Option<String> {
         None
+    }
+    /// What has to happen before `start` is possible again.
+    fn until(&self) -> &'static str {
+        "the transmit watchdog passes a check"
     }
     /// See whether it still has to refuse. This may take a few seconds.
     fn check(&mut self) {}
@@ -84,7 +102,7 @@ pub trait Sink: Send {
     fn recheck(&mut self, _wanted: &dyn Fn() -> bool) {}
 }
 
-/// Writes transmissions to a file, at the speed of a radio.
+/// Writes transmissions to a file, at `IQ_RATE` and at the speed of a radio.
 pub struct FileSink {
     output: BufWriter<File>,
     started: Instant,
@@ -133,6 +151,12 @@ pub struct Transmitter {
     pub(crate) patience: Duration,
     /// How often to send `Recheck` while nothing else is sent.
     pub(crate) pause: Duration,
+    /// How long to wait at first before a `Check` while it refuses.
+    pub(crate) recheck: Duration,
+    /// How long after a trip of the guard one more `Check` writes the registers.
+    pub(crate) trip: Duration,
+    /// Of the board, if the hotspot hears from it.
+    pub guard: Option<TxGuard>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -177,6 +201,9 @@ impl Transmitter {
             flags,
             patience: limit + STOPPING,
             pause: PAUSE,
+            recheck: RECHECK,
+            trip: TRIP,
+            guard: None,
             thread: Some(thread),
         }
     }
@@ -305,10 +332,10 @@ fn tell(sink: &dyn Sink, told: &mut Option<String>, flags: &Flags, notes: &Sende
     if refusal != *told {
         let _ = notes.send(match &refusal {
             Some(why) => format!(
-                "TX: transmitting is refused until the transmit watchdog passes a check, \
-                 see docs/troubleshooting.md: {why}"
+                "TX: transmitting is refused until {}, see docs/troubleshooting.md: {why}",
+                sink.until()
             ),
-            None => "TX: the transmit watchdog works again, transmitting is possible".into(),
+            None => "TX: the transmit watchdog works, transmitting is possible".into(),
         });
         *told = refusal;
     }
@@ -322,6 +349,8 @@ fn work(
     notes: &Sender<String>,
 ) {
     let mut refusal = None;
+    // Some cannot start from the beginning.
+    tell(&*sink, &mut refusal, flags, notes);
     while let Ok(order) = orders.recv() {
         match order {
             Order::Key => {
@@ -360,8 +389,12 @@ fn transmission(
     starved: &AtomicBool,
 ) -> io::Result<()> {
     let started = Instant::now();
-    let max_samples = (limit.as_secs_f64() * f64::from(IQ_RATE)) as usize;
-    let (mut modulator, mut samples) = (Modulator::default(), 0);
+    // Everything that is counted in samples follows the rate.
+    let rate = sink.rate();
+    let max_samples = (limit.as_secs_f64() * f64::from(rate.hz())) as usize;
+    let ramp_samples = rate.hz() as usize / 1000 * RAMP_MS;
+    let ramp = |i| ramp(i, ramp_samples);
+    let (mut modulator, mut samples) = (Modulator::new(rate), 0);
     let mut iq = Vec::new();
     // What was sent last.
     let mut end = Complex32::default();
@@ -371,7 +404,7 @@ fn transmission(
     }
     let why = loop {
         iq.clear();
-        let last = match orders.recv_timeout(STARVED) {
+        let last = match next(orders, sink)? {
             Ok(Order::Symbols(symbols)) => {
                 modulator.modulate(&symbols, &mut iq);
                 false
@@ -389,19 +422,19 @@ fn transmission(
             }
         };
         // The ramp below has to fit, too.
-        if samples + iq.len() + RAMP > max_samples || started.elapsed() > limit {
+        if samples + iq.len() + ramp_samples > max_samples || started.elapsed() > limit {
             break "the time limit was reached";
         }
         if iq.is_empty() {
             continue;
         }
         if samples == 0 {
-            for (i, z) in iq.iter_mut().take(RAMP).enumerate() {
+            for (i, z) in iq.iter_mut().take(ramp_samples).enumerate() {
                 *z *= ramp(i);
             }
         }
         if last {
-            for (i, z) in iq.iter_mut().rev().take(RAMP).enumerate() {
+            for (i, z) in iq.iter_mut().rev().take(ramp_samples).enumerate() {
                 *z *= ramp(i);
             }
         }
@@ -414,22 +447,41 @@ fn transmission(
         }
     };
     if samples > 0 {
-        let fall: Vec<_> = (0..RAMP).rev().map(|i| end * ramp(i)).collect();
+        let fall: Vec<_> = (0..ramp_samples).rev().map(|i| end * ramp(i)).collect();
         // `stop` says what went wrong.
         let _ = sink.write(&fall);
     }
     Err(io::Error::other(why))
 }
 
-/// Raised cosine from 0 to 1.
-fn ramp(i: usize) -> f32 {
-    0.5 - 0.5 * (std::f32::consts::PI * i as f32 / RAMP as f32).cos()
+/// The next order, if it comes in time.
+fn next(
+    orders: &Receiver<Order>,
+    sink: &mut dyn Sink,
+) -> io::Result<Result<Order, RecvTimeoutError>> {
+    let since = Instant::now();
+    loop {
+        sink.tend()?;
+        let left = STARVED.saturating_sub(since.elapsed());
+        match orders.recv_timeout(left.min(TEND)) {
+            Err(RecvTimeoutError::Timeout) if since.elapsed() < STARVED => {}
+            order => return Ok(order),
+        }
+    }
+}
+
+/// Raised cosine from 0 to 1, in so many samples.
+fn ramp(i: usize, samples: usize) -> f32 {
+    0.5 - 0.5 * (std::f32::consts::PI * i as f32 / samples as f32).cos()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    /// In samples at `IQ_RATE`.
+    const RAMP: usize = 768;
 
     #[derive(Clone, Default)]
     struct Memory(Arc<Mutex<(Vec<Complex32>, u32, u32)>>);
@@ -719,7 +771,7 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
         }
         thread::sleep(Duration::from_millis(20));
-        assert!(t.note().unwrap().contains("works again"));
+        assert!(t.note().unwrap().contains("the transmit watchdog works"));
         // Now the check after it passes at once.
         transmit();
         assert!(!t.refused());
@@ -757,6 +809,131 @@ mod tests {
         assert!((iq.len() as f64) < limit.as_secs_f64() * f64::from(IQ_RATE));
         assert_smooth(&iq);
         assert_eq!(stops, 1);
+    }
+
+    /// With a sink that takes them faster than any radio, so that only their count ends it.
+    #[test]
+    fn at_each_rate_the_count_alone_stops_it_after_180_s() {
+        struct Counting(IqRate, usize);
+        impl Sink for Counting {
+            fn rate(&self) -> IqRate {
+                self.0
+            }
+            fn start(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn write(&mut self, iq: &[Complex32]) -> io::Result<()> {
+                self.1 += iq.len();
+                Ok(())
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        for (rate, hz) in [(IqRate::K125, 125_000), (IqRate::K384, 384_000)] {
+            let (send, orders) = channel();
+            // 184 s
+            for _ in 0..4600 {
+                send.send(Order::Symbols(m17_sys::preamble())).unwrap();
+            }
+            let mut sink = Counting(rate, 0);
+            let started = Instant::now();
+            let starved = AtomicBool::new(false);
+            let end = transmission(&orders, &mut sink, LIMIT, &starved).unwrap_err();
+            assert_eq!(end.to_string(), "the time limit was reached");
+            assert!(started.elapsed() < LIMIT / 2, "too slow to tell");
+            // One frame less than 180 s, as there has to be room for the fall of 2 ms.
+            assert_eq!(sink.1, 4499 * hz / 25 + hz / 500, "{rate:?}");
+        }
+    }
+
+    /// The hard edges would be three times as long, or as short.
+    #[test]
+    fn the_signal_rises_in_2_ms_at_each_rate() {
+        for (rate, samples, all) in [
+            (IqRate::K48, 96, 2040),
+            // 5312.5, rounded up.
+            (IqRate::K125, 250, 5313),
+            (IqRate::K384, 768, 16_320),
+        ] {
+            struct At(IqRate, Memory);
+            impl Sink for At {
+                fn rate(&self) -> IqRate {
+                    self.0
+                }
+                fn start(&mut self) -> io::Result<()> {
+                    self.1.start()
+                }
+                fn write(&mut self, iq: &[Complex32]) -> io::Result<()> {
+                    self.1.write(iq)
+                }
+                fn stop(&mut self) -> io::Result<()> {
+                    self.1.stop()
+                }
+            }
+            let memory = Memory::default();
+            let t = Transmitter::with_limit(Box::new(At(rate, memory.clone())), LIMIT);
+            t.send(Order::Key);
+            t.send(Order::Symbols(m17_sys::preamble()));
+            t.send(Order::Unkey);
+            wait(&t);
+            let iq = memory.0.lock().unwrap().0.clone();
+            // A frame of 40 ms, and 2.5 ms until the filters have run out.
+            assert_eq!(iq.len(), all);
+            let half = |z: &Complex32| (z.norm() - 0.5).abs() < 0.03;
+            for at in [samples / 2, iq.len() - 1 - samples / 2] {
+                assert!(half(&iq[at]), "{rate:?}: {}", iq[at]);
+            }
+            assert!((iq[samples].norm() - 1.0).abs() < 1e-3);
+        }
+    }
+
+    /// Whatever it waits for, and no longer than it transmits.
+    #[test]
+    fn the_sink_is_tended_all_the_time() {
+        struct Tended(Arc<Mutex<Vec<Instant>>>, bool);
+        impl Sink for Tended {
+            fn start(&mut self) -> io::Result<()> {
+                self.1 = true;
+                Ok(())
+            }
+            fn write(&mut self, _: &[Complex32]) -> io::Result<()> {
+                Ok(())
+            }
+            fn tend(&mut self) -> io::Result<()> {
+                assert!(self.1, "nothing is transmitted");
+                self.0.lock().unwrap().push(Instant::now());
+                match self.0.lock().unwrap().len() {
+                    ..60 => Ok(()),
+                    _ => Err(io::Error::other("the line failed")),
+                }
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                self.1 = false;
+                Ok(())
+            }
+        }
+        let times = Arc::<Mutex<Vec<_>>>::default();
+        let t = Transmitter::with_limit(Box::new(Tended(times.clone(), false)), LIMIT);
+        t.send(Order::Key);
+        for _ in 0..3 {
+            t.send(Order::Symbols(m17_sys::preamble()));
+            thread::sleep(Duration::from_millis(150));
+        }
+        t.send(Order::Unkey);
+        wait(&t);
+        assert_eq!(t.note(), None);
+        let count = times.lock().unwrap().len();
+        assert!((25..60).contains(&count), "{count}");
+        let longest = |t: &[Instant]| t.windows(2).map(|w| w[1] - w[0]).max().unwrap();
+        assert!(longest(&times.lock().unwrap()) < Duration::from_millis(60));
+        t.send(Order::Key);
+        for _ in 0..20 {
+            t.send(Order::Symbols(m17_sys::preamble()));
+            thread::sleep(Duration::from_millis(40));
+        }
+        wait(&t);
+        assert_eq!(t.note().unwrap(), "TX: stopped: the line failed");
     }
 
     #[test]

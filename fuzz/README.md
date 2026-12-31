@@ -9,7 +9,7 @@ neither crashes nor breaks its own rules.
 | `frames` | symbols of single frames from the air, and what is in packets | only listed callsigns and plain voice are relayed, for 180 s at most |
 | `receiver` | whole radio signals | transmissions end, and the next good one is received whatever came before |
 | `relay` | received transmissions, after the receiver | one stream at a time goes to the reflector and each one ends, packets go only from listed callsigns and not encrypted, an echo is no longer than what was heard |
-| `http` | requests to the status page | whole and well-formed responses, nothing without the password or under another host name, few wrong passwords a second |
+| `http` | requests to the status page, and lines from the transmit guard of an SX1255's board | whole and well-formed responses, nothing without the password or under another host name, few wrong passwords a second |
 
 libm17 stops on undefined behaviour in all five targets, and on bad memory accesses
 in `reflector`, `frames` and `relay`.

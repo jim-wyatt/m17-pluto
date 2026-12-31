@@ -590,6 +590,41 @@ fn echoes_count_for_the_limit_too() {
     assert!(day.busiest() <= ticks(MAX_ON_AIR));
 }
 
+/// After a restart, a board's own guard remembers what this program has forgotten.
+#[test]
+fn the_larger_count_of_the_time_on_the_air_is_the_one_that_counts() {
+    let seconds = Duration::from_secs;
+    let mut day = Day::new();
+    let count = |day: &mut Day, s: u64| {
+        let now = day.b.at(40 * day.tick);
+        day.b.air.set_counted(Some((now, seconds(s))));
+    };
+    count(&mut day, 597);
+    day.stream(100);
+    assert_eq!(day.times("from the reflector").len(), 1);
+    // Whether or not there is more to hear from it.
+    assert_eq!(day.times("cut off after 10 minutes").len(), 1);
+    let on = day.on.iter().filter(|on| **on).count();
+    assert!(on < 60, "{on}");
+    day.quiet(300);
+    assert!(day.b.air.resting());
+    count(&mut day, 541);
+    day.quiet(1);
+    assert!(day.b.air.resting(), "it rests until a minute is free");
+    count(&mut day, 540);
+    day.quiet(1);
+    assert!(!day.b.air.resting());
+    // A smaller one changes nothing.
+    for _ in 0..3 {
+        count(&mut day, 0);
+        day.stream(4250);
+        day.quiet(250);
+    }
+    count(&mut day, 0);
+    day.stream(4250);
+    assert_eq!(day.times("nothing is sent").len(), 2);
+}
+
 /// It would come minutes late.
 #[test]
 fn an_echo_does_not_wait_for_the_end_of_the_rest() {

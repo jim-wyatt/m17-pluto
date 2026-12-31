@@ -96,6 +96,9 @@ fn sx1255_sends_on(channel_hz: u32, ppm: f64) -> std::io::Result<f64> {
         ppm: 0.0,
         gain: Gain::default(),
     })?;
+    let rate = wires.chip().rate();
+    chip.clocked(rate.into());
+    chip.clocked(rate.into());
     let sent = send(&wires, &mut chip, channel_hz, ppm);
     assert_eq!(wires.chip().mistakes, [] as [String; 0]);
     assert_eq!(sent.is_ok(), !wires.chip().aired.is_empty());
@@ -125,7 +128,7 @@ fn send(
         ..fine
     };
     chip.transmit(&settings, proof)?;
-    Ok(f64::from(wires.chip().tx_word()) * 32e6 / 1_048_576.0)
+    Ok(wires.chip().tx_hz())
 }
 
 #[test]
@@ -133,9 +136,9 @@ fn an_sx1255_stays_inside_its_own_channel() {
     for channel_hz in CHANNELS_HZ {
         for ppm in corrections(sx1255::MAX_PPM) {
             let set_hz = sx1255_sends_on(channel_hz, ppm).unwrap();
-            // The board's oscillator is good to half a part per million.
-            for crystal in [-0.5, 0.0, 0.5] {
-                let hz = set_hz * (1.0 + crystal * 1e-6);
+            // The oscillator of M17's board is good to half a part per million.
+            for off in [-0.5, 0.0, 0.5] {
+                let hz = set_hz * (1.0 + off * 1e-6);
                 let what = format!("{channel_hz} Hz, {ppm} ppm");
                 assert_clear(hz, &what);
                 let edge = (hz - f64::from(channel_hz)).abs() + WIDTH_HZ / 2.0;

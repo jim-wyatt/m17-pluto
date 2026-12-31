@@ -4,36 +4,70 @@
 //! from here.
 
 use super::{Heard, Switches, deliver, follow};
-use crate::config::Radio;
-use m17_phy::{IQ_RATE, mixer::Mixer, resample::Resampler};
+use crate::{config::Radio, txguard::TxGuard};
+use m17_phy::{IqRate, mixer::Mixer};
 use m17_radio::{
     hat::{Samples, Wires},
-    sx1255::{Bus, SAMPLE_RATE, Settings, Sx1255},
+    sx1255::{Bus, SAMPLE_RATE, Settings, Sx1255, fits},
 };
 use std::{
     io,
-    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc::SyncSender},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering::SeqCst},
+        mpsc::SyncSender,
+    },
 };
 
+/// Of the samples in both directions. They need no resampler.
+pub(crate) const RATE: IqRate = IqRate::K125;
+const _: () = assert!(RATE.hz() == SAMPLE_RATE as f32);
+
 /// The chip while it receives, for both threads. Nobody keeps it for long.
-pub struct Shared<B: Bus = Wires>(Arc<Mutex<Option<Sx1255<B>>>>);
+pub struct Shared<B: Bus = Wires> {
+    chip: Arc<Mutex<Option<Sx1255<B>>>>,
+    /// Of the board, if the hotspot hears from it.
+    pub guard: Option<TxGuard>,
+    /// It was said that other programs may make this one late.
+    told: Arc<AtomicBool>,
+}
+
+impl Shared {
+    /// It listens to the board's transmit guard from here on, if there is one that reports.
+    pub fn new(radio: &Radio) -> Self {
+        let port = &radio.guard_port;
+        Shared {
+            chip: Arc::default(),
+            guard: (!port.is_empty()).then(|| TxGuard::open(port)),
+            told: Arc::default(),
+        }
+    }
+}
 
 impl<B: Bus> Shared<B> {
     pub(crate) fn chip(&self) -> MutexGuard<'_, Option<Sx1255<B>>> {
         // A panic leaves it as it was, and what it holds is checked all the time.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.chip.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 impl<B: Bus> Default for Shared<B> {
     fn default() -> Self {
-        Shared(Arc::default())
+        Shared {
+            chip: Arc::default(),
+            guard: None,
+            told: Arc::default(),
+        }
     }
 }
 
 impl<B: Bus> Clone for Shared<B> {
     fn clone(&self) -> Self {
-        Shared(self.0.clone())
+        Shared {
+            chip: self.chip.clone(),
+            guard: self.guard.clone(),
+            told: self.told.clone(),
+        }
     }
 }
 
@@ -81,25 +115,46 @@ pub(crate) fn listen<B: Bus>(
         gain,
     })?;
     let mut samples = start()?;
-    let mut raw = Vec::new();
     // Before that it is not known whether the sound card works.
-    samples.read(&mut raw)?;
+    samples.read(&mut Vec::new())?;
     *shared.chip() = Some(chip);
     let _lent = Lent(shared);
     deliver(
         send,
         Heard::Connected(format!("SX1255, gain {} dB", gain.db())),
     );
+    if let Some(why) = samples.behind()
+        && !shared.told.swap(true, SeqCst)
+    {
+        let text = format!(
+            "radio: the hotspot may not run ahead of other programs, so samples may be lost when \
+             the computer is busy, see docs/configuration.md: {why}"
+        );
+        deliver(send, Heard::Note(text));
+    }
     let mut mixer = Mixer::new(shift_hz, SAMPLE_RATE.into());
-    let mut resampler = Resampler::new(SAMPLE_RATE, IQ_RATE as u32);
-    follow(send, switches, |iq, second| {
-        raw.clear();
-        samples.read(&mut raw)?;
+    follow(send, switches, RATE, |iq, second| {
+        samples.read(iq)?;
+        // Whether the crystal is the right one. It is measured again and again, and the chip
+        // knows what to make of it. If it is wrong, this goes on, but hears nothing.
+        let (rate, unmeasured) = (samples.measured(), samples.unmeasured());
+        if let (Some(rate), Some(guard)) = (rate, &shared.guard) {
+            guard.measured(fits(rate));
+        }
+        if let Some(chip) = &mut *shared.chip()
+            && (rate.is_some_and(|rate| chip.clocked(rate))
+                || unmeasured.is_some_and(|why| chip.unclocked(why)))
+        {
+            if let Err(e) = chip.clock() {
+                let text = format!("radio: {e}, see docs/troubleshooting.md");
+                deliver(send, Heard::Note(text));
+            }
+            deliver(send, Heard::Judged);
+        }
         if second && let Some(chip) = &mut *shared.chip() {
             chip.check()?;
         }
-        mixer.process(&mut raw);
-        resampler.process(&raw, iq);
+        mixer.process(iq);
         Ok::<_, io::Error>(second && samples.overflowed())
     });
     Ok(())
@@ -167,8 +222,54 @@ mod tests {
         })
     }
 
+    /// Once, however often the radio starts, and it goes on.
+    #[test]
+    fn that_the_hotspot_may_be_late_is_said_once() {
+        let radio = Config::parse("callsign = \"W1AW\"\n[radio]\nuri = \"sx1255:\"");
+        let (radio, shared) = (radio.unwrap().radio, Shared::default());
+        for (behind, said) in [(false, false), (true, true), (true, false)] {
+            let (radio, shared) = (radio.clone(), shared.clone());
+            let source = Source::spawn(move |send, switches| {
+                let chip = Chip {
+                    registers: [0; 0x80],
+                    reads_left: u32::MAX,
+                };
+                let start = || {
+                    let mut program = std::process::Command::new("cat");
+                    let samples = Samples::from_program(program.arg("/dev/zero"))?;
+                    Ok(match behind {
+                        true => samples.behind_others("not permitted".into()),
+                        false => samples,
+                    })
+                };
+                listen(chip, start, &radio, &shared, send, switches).unwrap();
+            });
+            assert!(matches!(next(&source), Heard::Connected(_)));
+            if said {
+                let text = "radio: the hotspot may not run ahead of other programs, so samples may \
+                            be lost when the computer is busy, see docs/configuration.md: not \
+                            permitted";
+                assert_eq!(next(&source), Heard::Note(text.into()));
+            }
+            assert_eq!(next(&source), Heard::Alive);
+        }
+    }
+
     fn next(source: &Source) -> Heard {
         source.events.recv_timeout(Duration::from_secs(20)).unwrap()
+    }
+
+    /// Whoever starts the board that way cannot forget the guard.
+    #[test]
+    fn a_guard_that_is_configured_is_listened_to() {
+        for port in ["", "/dev/no-such-port"] {
+            let text =
+                format!("callsign = \"W1AW\"\n[radio]\nuri = \"sx1255:\"\nguard_port = \"{port}\"");
+            let guard = Shared::new(&Config::parse(&text).unwrap().radio).guard;
+            let refusal = guard.and_then(|guard| guard.refusal(std::time::Instant::now()));
+            assert_eq!(refusal.is_some(), !port.is_empty());
+            assert!(refusal.is_none_or(|why| why.contains(port)));
+        }
     }
 
     /// Another program's transmission, as the board would deliver it: 20 kHz above the

@@ -77,6 +77,7 @@ libiio is 1.0.0 (22 Sep 2026), the latest, from ADI's own package, as Ubuntu has
 | toml | 1.2.3 | 1.2.3 |
 | spidev (SX1255 board) | 0.7.1 | 0.7.1 |
 | gpiocdev (SX1255 board) | 0.8.0 | 0.8.0 |
+| nix (SX1255 board) | 0.32.0 | 0.32.0 |
 | cmake crate | 0.1.58 | 0.1.58 |
 | cargo-zigbuild (ARM builds) | 0.25.1 | 0.25.1 |
 | Zig (ARM builds) | 0.17.1 | 0.17.1 |

@@ -6,11 +6,13 @@
 //! What must never happen, whatever goes wrong, it notes in `mistakes`.
 #![allow(dead_code)]
 
-use m17_radio::sx1255::Bus;
+use m17_radio::{rate::Ask, sx1255::Bus};
 use std::{
     io,
+    path::Path,
+    process::Command,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Of the SERA band plan, in kHz. Typed in from the plan, not taken from the program.
@@ -47,6 +49,9 @@ const REGISTERS: [(u8, u8); 0x14] = [
 #[derive(Debug, Default)]
 pub struct Chip {
     pub registers: [u8; 0x14],
+    /// Of the board's reference oscillator, whatever the program believes. 32 MHz unless a
+    /// test changes it.
+    pub crystal_hz: u32,
     pub in_reset: bool,
     /// How long the pin was high, and how long ago it went low.
     pulse: Duration,
@@ -59,9 +64,15 @@ pub struct Chip {
     sending: Duration,
     /// Of the program that owns it, not of the watchdog.
     pub accesses: u32,
+    /// Which registers were written since the transmitter was switched off, a bit for each.
+    told: u32,
     /// Everything that was on the air: the frequency's register, and the gain's.
     pub aired: Vec<(u32, u8)>,
     pub mistakes: Vec<String>,
+    /// How often it was told to have the amplifier off, whether it was on or not.
+    pub silenced: u32,
+    /// When the amplifier was switched on, or off.
+    pub switched: Vec<(Instant, bool)>,
     /// Somebody holds the reset pin.
     pub pin_taken: bool,
     // What is wrong with it.
@@ -77,6 +88,12 @@ pub struct Chip {
     /// Only this access fails.
     pub fails_at: Option<u32>,
     pub tx_never_locks: bool,
+    /// The transmitter's frequency changes when the amplifier comes on.
+    pub slips: bool,
+    /// It resets itself just before this access.
+    pub resets_at: Option<u32>,
+    /// The owner switches everything on when the watchdog reads this register.
+    pub on_again_at: Option<u8>,
     /// What the unused bits of 0x00 read.
     pub unused: u8,
     /// The reset pin leads nowhere.
@@ -111,7 +128,7 @@ impl Chip {
 
     pub fn rate(&self) -> u32 {
         let bridge = self.registers[0x13];
-        32_000_000 / ((8 * 3u32.pow(u32::from(bridge >> 6 & 1))) << (bridge >> 3 & 7))
+        self.crystal_hz / ((8 * 3u32.pow(u32::from(bridge >> 6 & 1))) << (bridge >> 3 & 7))
     }
 
     pub fn transmits(&self) -> bool {
@@ -123,8 +140,22 @@ impl Chip {
         a << 16 | b << 8 | c
     }
 
+    /// Where the transmitter's oscillator is.
+    pub fn tx_hz(&self) -> f64 {
+        f64::from(self.tx_word()) * f64::from(self.crystal_hz) / 1_048_576.0
+    }
+
     /// After every write: what is on the air now, and whether it may be.
     fn listen(&mut self) {
+        let hz = self.tx_hz();
+        // 3 ppm, and half a step.
+        let most = 1_323.6 + f64::from(self.crystal_hz) / 2_097_152.0;
+        let near = |khz: &u32| (hz - f64::from(*khz) * 1e3).abs() < most;
+        let off = !CHANNELS_KHZ.iter().any(near);
+        // Even without the amplifier something may leak out.
+        if off && self.registers[0] & 0x0C != 0 {
+            self.mistakes.push(format!("the oscillator at {hz} Hz"));
+        }
         if !self.transmits() {
             return;
         }
@@ -132,17 +163,18 @@ impl Chip {
         if self.aired.last() != Some(&(word, gain)) {
             self.aired.push((word, gain));
         }
-        let hz = f64::from(word) * 32e6 / 1_048_576.0;
-        // 3 ppm, and half a step.
-        let near = |khz: &u32| (hz - f64::from(*khz) * 1e3).abs() < 1_339.0;
         let loss = 3 * (3 - i32::from(gain >> 4)) + 2 * (15 - i32::from(gain & 0xF));
         for (wrong, what) in [
-            (!CHANNELS_KHZ.iter().any(near), "off the channels"),
             (gain > 0x3F || loss < 20, "too much power"),
             (!self.tx_locked(), "the amplifier before the lock"),
             (self.registers[0x0A] & 0x1F != 0, "a wide filter"),
             (self.registers[0x0B] != 5, "few taps"),
             (self.registers[0x10] & 0x0D != 0, "loopback"),
+            (self.registers[0x10] & 0x02 == 0, "no clock output"),
+            (self.registers[0x12] != 0x22, "another clock of the samples"),
+            // A broken transfer could have changed what was written earlier: 0x04 to 0x06,
+            // 0x08 to 0x09, and 0x10.
+            (!self.told & 0x1_0370 != 0, "not all set up anew"),
         ] {
             if wrong {
                 self.mistakes
@@ -175,6 +207,142 @@ impl Chip {
     }
 }
 
+/// Stands in for `arecord`: silence in pieces of 4096 samples, as they come from the sound
+/// card. At each of these rates for 8 s, and at the last one for ever.
+pub fn recorder(rates: &[u32]) -> Command {
+    let mut command = Command::new("python3");
+    command.args([
+        "-c",
+        "import os, sys, time\n\
+         due = time.monotonic()\n\
+         for rate in sys.argv[1:]:\n    \
+             end = due + (8 if rate != sys.argv[-1] else 1e9)\n    \
+             while due < end:\n        \
+                 due += 4096 / int(rate)\n        \
+                 time.sleep(max(0, due - time.monotonic()))\n        \
+                 data = bytes(4096 * 8)\n        \
+                 while data: data = data[os.write(1, data):]",
+    ]);
+    command.args(rates.iter().map(u32::to_string));
+    command
+}
+
+/// Stands in for what Linux says about the sound card behind such a `recorder`, which counts
+/// all the time, and 16 samples at once.
+pub fn counter(recorder: u32, rates: &[u32]) -> Ask {
+    let (start, rates) = (Instant::now(), rates.to_vec());
+    Box::new(move |name| {
+        if name == "hw_params" {
+            return Ok("rate: 48000 (48000/1)\nperiod_size: 4096\nbuffer_size: 65536\n".into());
+        }
+        let time = start.elapsed().as_secs_f64();
+        let mut count = 0.0;
+        for (n, rate) in rates.iter().enumerate() {
+            let most = if n + 1 < rates.len() { 8.0 } else { 1e9 };
+            count += (time - 8.0 * n as f64).clamp(0.0, most) * f64::from(*rate);
+        }
+        let count = count as u64 / 16 * 16;
+        Ok(format!(
+            "state: RUNNING\nowner_pid   : {recorder}\ntrigger_time: 7.5\nhw_ptr      : {count}\n"
+        ))
+    })
+}
+
+/// Stands in for `arecord` and a sound card with a buffer of 4,096 samples and 512 in a period.
+/// If it is late by more than that buffer, those samples are lost, and it writes into `lost` how
+/// often that was.
+pub fn small_recorder(rate: u32, lost: &Path) -> Command {
+    let mut command = Command::new("python3");
+    command.args([
+        "-c",
+        "import os, sys, time\n\
+         clock, rate, lost, taken = time.monotonic, int(sys.argv[1]), 0, 0\n\
+         start = clock()\n\
+         while True:\n    \
+             time.sleep(max(0, start + (taken + 512) / rate - clock()))\n    \
+             if (clock() - start) * rate - taken > 4096:\n        \
+                 lost += 1\n        \
+                 open(sys.argv[2] + '.new', 'w').write(str(lost))\n        \
+                 os.replace(sys.argv[2] + '.new', sys.argv[2])\n        \
+                 print('overrun!!! (at least 1 ms long)', file=sys.stderr, flush=True)\n        \
+                 start, taken = clock(), 0\n        \
+                 continue\n    \
+             data = bytes(512 * 8)\n    \
+             while data: data = data[os.write(1, data):]\n    \
+             taken += 512\n",
+    ]);
+    command.arg(rate.to_string()).arg(lost);
+    command
+}
+
+/// What Linux says about the sound card behind a `small_recorder`. After a loss it counts from 0.
+pub fn small_counter(recorder: u32, rate: u32, lost: &Path) -> Ask {
+    let (mut start, mut run, lost) = (Instant::now(), String::new(), lost.to_owned());
+    Box::new(move |name| {
+        if name == "hw_params" {
+            return Ok("rate: 48000 (48000/1)\nperiod_size: 512\nbuffer_size: 4096\n".into());
+        }
+        let now = std::fs::read_to_string(&lost).unwrap_or_default();
+        if now != run {
+            (start, run) = (Instant::now(), now);
+        }
+        let count = (start.elapsed().as_secs_f64() * f64::from(rate)) as u64 / 16 * 16;
+        Ok(format!(
+            "state: RUNNING\nowner_pid   : {recorder}\ntrigger_time: 7.5{run}\n\
+             hw_ptr      : {count}\n"
+        ))
+    })
+}
+
+/// Stands in for `aplay` and the sound card behind it: it begins once so many samples wait,
+/// plays them at this rate, and tells how many it has played, as Linux does. What it takes
+/// goes into `out`, too. After so many seconds it hangs, and the sound card runs dry. It ends
+/// if this program does, however that happens.
+pub fn player(rate: u32, waiting: usize, hangs: f64, out: &Path, status: &Path) -> Command {
+    let mut command = Command::new("python3");
+    command.args([
+        "-c",
+        "import os, sys, threading, time\n\
+         rate, size, hangs = int(sys.argv[1]), int(sys.argv[2]), float(sys.argv[3])\n\
+         out, status = open(sys.argv[4], 'ab', 0), sys.argv[5]\n\
+         given, start, over = 0, None, False\n\
+         clock = time.monotonic\n\
+         def played():\n    \
+             return min(given, int((clock() - start) * rate)) if start else 0\n\
+         def write(text):\n    \
+             open(status + '.new', 'w').write(text)\n    \
+             os.replace(status + '.new', status)\n\
+         def tell():\n    \
+             write(f'state: RUNNING\\nowner_pid   : {os.getpid()}\\n'\n          \
+                   f'hw_ptr      : {played()}\\nappl_ptr    : {given}\\n')\n\
+         def telling():\n    \
+             while not over:\n        \
+                 if os.getppid() != int(sys.argv[6]): os._exit(1)\n        \
+                 tell(); time.sleep(0.002)\n\
+         tell()\n\
+         thread = threading.Thread(target=telling, daemon=True)\n\
+         thread.start()\n\
+         while data := sys.stdin.buffer.read(8192):\n    \
+             while start and given + len(data) // 8 - played() > size: time.sleep(0.001)\n    \
+             if start and clock() - start > hangs: time.sleep(60)\n    \
+             if start and (clock() - start) * rate > given:\n        \
+                 print('underrun!!! (at least 1 ms long)', file=sys.stderr, flush=True)\n        \
+                 given, start = 0, None\n    \
+             out.write(data)\n    \
+             given += len(data) // 8\n    \
+             if given >= size and not start: start = clock()\n\
+         start = start or clock()\n\
+         while played() < given: time.sleep(0.001)\n\
+         over = True\n\
+         thread.join()\n\
+         write('closed\\n')\n",
+    ]);
+    command.args([rate.to_string(), waiting.to_string(), hangs.to_string()]);
+    command.args([out, status]);
+    command.arg(std::process::id().to_string());
+    command
+}
+
 /// What a program has of the board.
 #[derive(Default)]
 pub struct Wires {
@@ -199,6 +367,7 @@ impl Wires {
         {
             let mut chip = wires.chip();
             chip.power_up();
+            chip.crystal_hz = 32_000_000;
             // Left behind by another program: transmitting at full power.
             chip.registers[0x00] = 0x0F;
             chip.registers[0x08] = 0x3F;
@@ -233,6 +402,9 @@ impl Wires {
         }
         chip.accesses += 1;
         let n = chip.accesses;
+        if chip.resets_at == Some(n) {
+            chip.power_up();
+        }
         if chip.fails_after.is_some_and(|after| n > after) || chip.fails_at == Some(n) {
             return Err(io::Error::other("the wires fail"));
         }
@@ -244,9 +416,12 @@ impl Wires {
 impl Bus for Wires {
     fn read(&mut self, address: u8) -> io::Result<u8> {
         self.access()?;
-        let chip = self.chip();
+        let mut chip = self.chip();
         if chip.in_reset {
             return Ok(0);
+        }
+        if !self.owner && chip.on_again_at == Some(address) {
+            chip.registers[0] |= 0x0C;
         }
         Ok(chip.absent.unwrap_or_else(|| chip.read(address)))
     }
@@ -258,6 +433,9 @@ impl Bus for Wires {
             return Ok(());
         }
         for (address, value) in (usize::from(address)..).zip(values) {
+            // The chip itself needs only 5 ms.
+            let late = chip.since_reset >= Duration::from_millis(11);
+            assert!(late, "a write too soon after the reset");
             let (_, writable) = REGISTERS[address];
             assert_eq!(value & !writable, 0, "bits of {address:#x} without a use");
             let running = chip.registers[0] & 6 != 0;
@@ -272,12 +450,27 @@ impl Bus for Wires {
                     .push(format!("{address:#x} changed while transmitting")),
                 _ => {}
             }
+            let (was, parts) = (chip.transmits(), chip.registers[0]);
             if chip.stuck != Some(address) {
                 chip.registers[address] = *value;
+            }
+            if parts & !chip.registers[0] & 0x0C != 0 {
+                chip.told = 0;
+            }
+            chip.told |= 1 << address;
+            if was != chip.transmits() {
+                let on = !was;
+                chip.switched.push((Instant::now(), on));
+            }
+            if chip.slips && !was && chip.transmits() {
+                chip.registers[0x05] ^= 0x01;
             }
             if address == 0x03 {
                 let [a, b, c] = [1, 2, 3].map(|i| u32::from(chip.registers[i]));
                 chip.rx_word = a << 16 | b << 8 | c;
+            }
+            if address == 0x00 && value & 8 == 0 {
+                chip.silenced += 1;
             }
             if address == 0x00 && value & 2 == 0 {
                 chip.receiving = Duration::ZERO;

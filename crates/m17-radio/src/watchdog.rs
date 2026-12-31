@@ -117,9 +117,12 @@ fn switch_off<B: Bus>(bus: &mut B) -> io::Result<bool> {
     }
     let gain = bus.read(TX_GAIN)?;
     bus.write(TX_GAIN, &[0])?;
-    // Only now, so that it does not move a signal.
+    // Only now, so that it does not move a signal. If this was held up, the hotspot may have
+    // begun to transmit again.
     let mark = bus.read(MARK)?;
-    bus.write(MARK, &[mark.wrapping_add(1)])?;
+    if bus.read(MODE)? & TX_DRIVER == 0 {
+        bus.write(MARK, &[mark.wrapping_add(1)])?;
+    }
     Ok(mode & TX_DRIVER == 0 && gain == 0)
 }
 
@@ -151,7 +154,7 @@ pub fn given(status: &str, proc: &Path) -> Option<u64> {
     (name.trim_end() == HOTSPOT).then_some(count)
 }
 
-fn field<T: std::str::FromStr>(text: &str, name: &str) -> Option<T> {
+pub(crate) fn field<T: std::str::FromStr>(text: &str, name: &str) -> Option<T> {
     let mut lines = text.lines().filter_map(|line| line.split_once(':'));
     let (_, value) = lines.find(|(n, _)| n.trim() == name)?;
     value.trim().parse().ok()

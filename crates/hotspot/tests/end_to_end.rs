@@ -1029,3 +1029,82 @@ fn the_rest_goes_out_after_a_stall() {
     assert_eq!(sent[1].last(), Some(&59));
     assert!(sent[1].len() > 25, "{sent:?}");
 }
+
+/// Over a pair of devices in place of the serial port. The first half of the stream comes
+/// while the board's guard rests after it has switched the transmitter off.
+#[cfg(not(target_arch = "arm"))]
+#[test]
+fn a_stream_waits_for_the_guard_of_a_board_and_that_is_told() {
+    use hotspot::txguard::TxGuard;
+    use nix::{
+        fcntl::OFlag,
+        pty::{grantpt, posix_openpt, ptsname_r, unlockpt},
+    };
+    use std::io::Write;
+
+    let mut board = posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY).unwrap();
+    grantpt(&board).unwrap();
+    unlockpt(&board).unwrap();
+    let guard = TxGuard::open(&ptsname_r(&board).unwrap());
+    let mut say = move |text: &str| {
+        let text = format!("G1 {text} used=000 clock=32000000");
+        let sum = text.bytes().fold(0, |x, b| x ^ b);
+        write!(board, "{text}*{sum:02X}\r\n").unwrap();
+    };
+    let server = Server::start();
+    let mut other = other_client(server.port);
+    let config = Config::parse(&format!(
+        "callsign = \"W1AW\"\n[reflector]\nhost = \"127.0.0.1\"\nport = {}\n\
+         module = \"A\"\n[transmit]\nenabled = true\n",
+        server.port
+    ))
+    .unwrap();
+    let antenna = Antenna::default();
+    let program = thread::spawn({
+        let antenna = antenna.clone();
+        move || {
+            let permit = Permit::new(&config, true).unwrap();
+            let mut transmitter = Transmitter::new(&permit, Box::new(antenna));
+            transmitter.guard = Some(guard.clone());
+            let mut source = from_another_program(RECORDING);
+            source.guard = Some(guard);
+            let (mut log, stop) = (Vec::new(), AtomicBool::new(false));
+            run(
+                &config,
+                source,
+                Some(transmitter),
+                &mut Steps::default(),
+                &mut |line| log.push(line),
+                &Reporter::none(),
+                &stop,
+            )
+            .unwrap();
+            log
+        }
+    });
+    let lsf = Lsf::new("N0CALL", "@ALL", VOICE).unwrap();
+    let start = Instant::now();
+    // 2 s until the channel is clear, and 4 s of a stream.
+    for tick in 0..150u16 {
+        if tick % 25 == 0 {
+            say(["state=ready why=none", "state=trip why=heartbeat"][usize::from(tick < 100)]);
+        }
+        if let Some(n) = tick.checked_sub(50) {
+            let last = if n == 99 { LAST_FRAME } else { 0 };
+            other.send_frame(5, &lsf, n | last, &[n as u8; 16]).unwrap();
+        }
+        let due = start + Duration::from_millis(40) * u32::from(tick + 1);
+        while Instant::now() < due {
+            other.next(due.saturating_duration_since(Instant::now()));
+        }
+    }
+    let log = program.join().unwrap();
+    let wait = "TX: N0CALL has to wait: the board's transmit guard: it switched the transmitter \
+                off: no sign of life from the hotspot (heartbeat)";
+    assert!(log.iter().any(|line| line == wait), "{log:#?}");
+    let sent = antenna.0.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    let frames: Vec<_> = payloads(&decode(&sent[0])).iter().map(|p| p[0]).collect();
+    assert!((35..60).contains(&frames[0]), "{frames:?}");
+    assert_eq!(frames.last(), Some(&99));
+}

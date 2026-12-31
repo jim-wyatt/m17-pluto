@@ -14,12 +14,12 @@ pub fn length(on_air: Duration) -> Duration {
     on_air * 3 / 4
 }
 
-/// Waits with the transmitter off, unless `ended` says otherwise.
+/// Waits, unless `ended` says otherwise.
 pub fn rest(on_air: Duration, ended: impl Fn() -> bool, say: impl Fn(String)) {
     let seconds = |time: Duration| time.as_secs_f64().ceil();
     let (start, length) = (Instant::now(), length(on_air));
     say(format!(
-        "waiting {} s with the transmitter off, to keep to 10 minutes on the air in any 15; \
+        "waiting {} s, to keep to 10 minutes on the air in any 15; \
          if you end this now, wait as long before you transmit again",
         seconds(length)
     ));
