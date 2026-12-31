@@ -509,13 +509,14 @@ transmitter cabled to its own receiver at -40 dB:
 - On 31 December 2026, with a dummy load on the transmit port and nothing on the receive
   port, at -40 dB: all 5 test transmissions went out, with their 260 frames. When the
   sender vanished, the transmitter was off after 2.5 s, and with the hotspot killed
-  after 1.0 s. A transmission of 196 s was cut off at 180 s.
+  after 1.0 s. A transmission of 196 s was cut off at 180 s. No receiver listened: this
+  shows when the transmitter was on, not how good its signal was.
 - With the USB cable pulled out by hand during a transmission, the transmitter was
   off 0.7 to 0.9 s after the last samples, three times of three.
 - A [bit error rate test](docs/bench-tests.md#send-one-into-a-load) of 60 s, sent from the
-  PC, went out whole once in three tries. The two others had a gap: once the PC went into
-  standby, and once another program was started on it. Each time the transmitter was
-  switched off properly.
+  PC, went out whole once in three tries. The two others had a gap. During one the PC went
+  into standby, and during the other another program was started on it, but the cause has
+  not been proven. Each time the transmitter was switched off properly.
 
 Decoding signals made by other M17 programs (jancona/m17, OpenRTX and SDRangel) is
 tested in software. The other way round, OpenRTX's receiver has

@@ -189,8 +189,9 @@ keeps to the limit. It knows nothing of what other programs sent.
 **Leave the computer alone while it sends, and keep it from going into standby.** If it says
 `samples came too late, leaving gaps`, the computer or the USB link was held up for more
 than about 0.1 s: send the test again. On 31 December 2026 this happened in two of three
-tests of 60 s, once with the computer going into standby and once with another program
-started. The third, with nothing else running, went out whole.
+tests of 60 s: during one the computer went into standby, and during the other another
+program was started. That this was the cause has not been proven. The third, with nothing
+else running, went out whole.
 
 Ctrl-C ends the test early, with an end marker. **Wait until it says that the transmitter is
 off.** A second Ctrl-C does not wait: the transmitter may still be on until the watchdog on

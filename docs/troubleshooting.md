@@ -137,6 +137,14 @@ what you see in an [issue](https://github.com/jim-wyatt/m17-pluto/issues).
 - Real handhelds have not been tested with this receiver yet. A recording of the
   problem is welcome in an issue.
 
+### Nothing works after the computer was asleep
+
+A computer that sleeps can cut the power of a Pluto that it feeds. The Pluto then starts
+anew, and as at every power-up its transmitter is on until the watchdog or a hotspot
+switches it off. This was seen once, and a few minutes after the wake-up the USB link
+went silent: unplug the Pluto and plug it in again. Keep a computer that feeds the
+Pluto awake, and a dummy load on the transmit port.
+
 ### The frequency is a little off
 
 The [status page](../README.md#status-page) shows the carrier offset of what is
@@ -361,7 +369,9 @@ the next one is tried again.
 
 ### `TX: samples came too late, leaving gaps...`
 
-The computer or the USB link did not keep up with the transmission.
+The computer or the USB link did not keep up with the transmission. It went out with a gap,
+and the transmitter was switched off as usual. This was seen in two of three one-minute
+tests from a PC. Keep the computer awake and idle, or run the hotspot on the Pluto.
 
 ## The program ends by itself
 
