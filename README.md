@@ -513,6 +513,10 @@ transmitter cabled to its own receiver at -40 dB:
   shows when the transmitter was on, not how good its signal was.
 - With the USB cable pulled out by hand during a transmission, the transmitter was
   off 0.7 to 0.9 s after the last samples, three times of three.
+- After each of three power cuts the hotspot on the Pluto started by itself. It listened, with
+  the transmitter off, 6 s after power-up.
+- The published `v0.1.0-alpha.1` was put on the Pluto over an older version, to receive only,
+  and started by itself after a restart.
 - A [bit error rate test](docs/bench-tests.md#send-one-into-a-load) of 60 s, sent from the
   PC, went out whole once in three tries. The two others had a gap. During one the PC went
   into standby, and during the other another program was started on it, but the cause has

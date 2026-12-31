@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/iio", "crates/m17-sys", "crates/m17-phy", "crates/m17-radio", "crates/m17-net", "crates/hotspot"]
 
 [workspace.package]
-version = "0.1.0-alpha.1"
+version = "0.1.0-dev"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false

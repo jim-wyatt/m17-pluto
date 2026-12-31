@@ -245,13 +245,13 @@ next number. Write what you saw into the pull request that sets the next `-dev` 
    accept. It uses no radio.
 2. Build the tag twice on one computer, in two clones in different folders, with
    `ci/release.sh X.Y.Z /another/new/folder`, and compare the two `SHA256SUMS`. They have
-   to be the same. Then compare them with the draft's: the source archive, the x86_64
-   archive and the list of parts are expected to match, if the tools have the same
-   versions. The armv7 archive may differ.
+   to be the same. Then compare them with the draft's, which are expected to match if the
+   tools have the same versions.
 
-   This is what was seen on 30 December 2026, with one commit built by GitHub and on a
-   laptop. In the armv7 archive only `hotspot` differed: it had the same size, with some
-   texts inside in another order. The cause is not known.
+   For `v0.1.0-alpha.1` all four files from GitHub and from a fresh clone on a laptop were
+   the same. Use fresh clones, and no `CARGO_TARGET_DIR` that was used before: a build in a
+   used folder gave an armv7 `hotspot` that was 16 bytes longer. That may also be why the
+   armv7 files of a trial on 30 December 2026 differed.
 3. Put the armv7 archive on a Pluto, following only its `README.txt`. **Receive only:**
    a dummy load on the transmit port, no handheld connected, `enabled = false` under
    `[transmit]`, and no `--transmit` in `/mnt/jffs2/autorun.sh`, as the installer keeps
@@ -286,7 +286,7 @@ results go into the README, under [Status and limits](README.md#status-and-limit
 | Its frequency accuracy | Steps 2.3 to 2.5 | README, with the reference |
 | It runs on another board | Stage 14 for the PlutoSky R1, stage 17 for the SX1255. An emulator is not a board | README, and `about` in `ci/release.sh` |
 | It runs on another Linux | `ci/try-release.sh --with-build` passes there, and it has received from a Pluto there | README, and `about` in `ci/release.sh` |
-| Anybody can build the same files | Two computers gave the same checksums. Not so for armv7 yet | Step 2 above |
+| Anybody can build the same files | Two computers gave the same checksums from fresh clones, as for `v0.1.0-alpha.1` | Step 2 above |
 
 ### The key for tags
 
