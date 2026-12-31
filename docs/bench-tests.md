@@ -26,7 +26,7 @@ Safety:
 
 | Step | Connected | Run | Pass |
 |---|---|---|---|
-| 1.1 Samples flow, transmitter off | Load on transmit | `cargo run --release -p m17-radio --example dry_run` | The last line ends `gaps: 0` |
+| 1.1 Samples flow, transmitter off | Load on transmit | `cargo run --release -p m17-radio --example dry_run` | The last line ends `gaps: false` |
 | 1.2 **TRANSMITS**: every way of stopping | Load on transmit | `device/bench/limits.sh dummy-load YOURCALL`, built as in [device/bench](../device/bench/README.md) | 5 lines `ok`, 0 `FAILED` |
 | 1.3 **TRANSMITS**: the data cable is pulled | Load on transmit; the Pluto powered through its **power** socket, so that it stays on | `device/bench/pull.sh dummy-load YOURCALL hand`, see [device/bench](../device/bench/README.md#the-usb-cable-is-pulled) | Transmitter off within 3 s of the pull, 3 times of 3 |
 | 1.4 **TRANSMITS**: the same, hotspot on the Pluto | As 1.3; hotspot on the Pluto with `--transmit`, fed through `m17-tunnel` ([how](#feeding-the-hotspot-from-a-simulated-reflector)) | Send 60 s, pull the data cable after 10 s, plug it in again after a minute, then on the Pluto `grep hotspot: /var/log/messages` and `cat /sys/bus/iio/devices/iio:device*/out_altvoltage1_TX_LO_powerdown` | The `TX: end` line says at most 12 s, and the file reads `1` |
