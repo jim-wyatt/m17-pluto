@@ -36,19 +36,19 @@ fn expect_no_transmitter(wires: &Wires) {
 #[test]
 fn it_receives_on_the_channel() {
     let wires = Wires::new(|_| {});
+    let rx_hz = || f64::from(wires.chip().rx_word) * 32e6 / 1_048_576.0;
     let mut chip = Sx1255::new(wires.clone()).unwrap();
     assert_eq!(wires.register(0x00), 0x01);
     assert_eq!(wires.register(0x08), 0x00, "not the lowest transmit gain");
     let shift = chip.receive(&SETTINGS).unwrap();
+    assert!((rx_hz() + shift - 441.15e6).abs() < 0.01);
     {
         let chip = wires.chip();
-        assert_eq!((chip.rate(), chip.bits()), (SAMPLE_RATE, Some(32)));
-        let lo = f64::from(chip.rx_word) * 32e6 / 1_048_576.0;
-        assert!((lo + shift - 441.15e6).abs() < 0.01);
+        assert_eq!((chip.rate(), chip.bits()), (125_000, Some(32)));
         assert_eq!(chip.registers[0x00], 0x03);
         // 24 dB below the most, and 10 dB above the least.
         assert_eq!(chip.registers[0x0C], 4 << 5 | 5 << 1 | 1);
-        // Values that libsx1255 and jancona/m17 use for this rate, too.
+        // Values that libsx1255 and jancona/m17 use for 125 kS/s, too.
         let filters = [0x0D, 0x12, 0x13].map(|i: usize| chip.registers[i]);
         assert_eq!(filters, [0x37, 0x22, 0x2C]);
         assert_eq!(chip.registers[0x10], 0x02, "loopback, or no clock");
@@ -60,8 +60,7 @@ fn it_receives_on_the_channel() {
         ..SETTINGS
     };
     let shift = chip.receive(&other).unwrap();
-    let lo = f64::from(wires.chip().rx_word) * 32e6 / 1_048_576.0;
-    assert!((lo + shift - 440.925e6).abs() < 0.01);
+    assert!((rx_hz() + shift - 440.925e6).abs() < 0.01);
     drop(chip);
     assert_eq!(wires.register(0x00), 0x00, "still awake");
 }
@@ -93,6 +92,7 @@ fn bits_without_a_meaning_do_not_matter() {
     let mut chip = Sx1255::new(wires.clone()).unwrap();
     chip.receive(&SETTINGS).unwrap();
     chip.check().unwrap();
+    measure_twice(&wires, &mut chip);
     let proof = proof(&wires, &mut chip);
     chip.transmit(&TX, proof).unwrap();
     chip.on_air().unwrap();
@@ -301,11 +301,19 @@ impl Beside {
     }
 }
 
+/// A chip whose sample rate has been measured.
 fn receiving() -> (Wires, Sx1255<Wires>) {
     let wires = Wires::new(|_| {});
     let mut chip = Sx1255::new(wires.clone()).unwrap();
     chip.receive(&SETTINGS).unwrap();
+    measure_twice(&wires, &mut chip);
     (wires, chip)
+}
+
+fn measure_twice(wires: &Wires, chip: &mut Sx1255<Wires>) {
+    let rate = wires.chip().rate();
+    chip.clocked(rate.into());
+    chip.clocked(rate.into());
 }
 
 fn proof(wires: &Wires, chip: &mut Sx1255<Wires>) -> WatchdogProof {
@@ -335,15 +343,32 @@ fn it_transmits_on_the_channel_and_goes_on_receiving() {
         assert_eq!(chip.registers[0x00], 0x0F);
         // 0 dB in the converter, and 30 dB less than the most in the mixer.
         assert_eq!(chip.registers[0x08], 0x30);
-        let hz = f64::from(chip.tx_word()) * 32e6 / 1_048_576.0;
-        assert!((hz - 441.15e6).abs() < 15.3);
-        assert_eq!((chip.rate(), chip.bits()), (SAMPLE_RATE, Some(32)));
+        assert!((chip.tx_hz() - 441.15e6).abs() < 15.3);
+        assert_eq!((chip.rate(), chip.bits()), (125_000, Some(32)));
         assert_eq!(chip.mistakes, [] as [String; 0]);
     }
     chip.silence().unwrap();
     assert_eq!((wires.register(0x00), wires.register(0x08)), (0x03, 0x00));
     assert!(chip.on_air().is_err());
     chip.check().unwrap();
+}
+
+/// The frequency must not be written while the amplifier is on. The pretended chip notes that
+/// as a mistake, whoever does it.
+#[test]
+fn whatever_follows_a_transmission_switches_off_first() {
+    let (wires, mut chip) = transmitting();
+    let (other_wires, mut other_chip) = receiving();
+    let other = TxSettings {
+        channel_hz: 440_925_000,
+        ..TX
+    };
+    chip.transmit(&other, proof(&other_wires, &mut other_chip))
+        .unwrap();
+    assert!(wires.chip().transmits());
+    chip.leave_to_watchdog(&TX).unwrap();
+    assert!(!wires.chip().transmits());
+    assert_eq!(wires.chip().mistakes, [] as [String; 0]);
 }
 
 #[test]
@@ -382,12 +407,261 @@ fn it_does_not_transmit_without_a_clock_or_elsewhere() {
         assert!(chip.transmit(&settings, proof).is_err());
         assert_eq!(wires.chip().aired, []);
     }
+    // The proof of one that receives, for one that does not.
+    let proof = proof(&wires, &mut chip);
     let wires = Wires::new(|_| {});
     let mut chip = Sx1255::new(wires.clone()).unwrap();
-    let proof = proof(&wires, &mut chip);
     let error = chip.transmit(&TX, proof).unwrap_err().to_string();
     assert!(error.contains("no clock"), "{error}");
     assert_eq!(wires.chip().aired, []);
+}
+
+/// With 36.864 MHz it would transmit at 508 MHz. Not even its oscillator may run there, as it
+/// does for the check of the watchdog.
+#[test]
+fn with_the_wrong_crystal_the_transmitter_stays_off() {
+    for (crystal_hz, rate) in [
+        (32_000_000, 125_000),
+        (36_864_000, 144_000),
+        (36_000_000, 140_625),
+        (26_000_000, 101_562),
+    ] {
+        let (good_wires, mut good) = receiving();
+        let mut new_proof = || proof(&good_wires, &mut good);
+        let wires = Wires::new(|c| c.crystal_hz = crystal_hz);
+        let mut chip = Sx1255::new(wires.clone()).unwrap();
+        chip.receive(&SETTINGS).unwrap();
+        let mut refused = |chip: &mut Sx1255<Wires>, why: &str| {
+            let proof = new_proof();
+            for result in [chip.transmit(&TX, proof), chip.leave_to_watchdog(&TX)] {
+                let error = result.unwrap_err().to_string();
+                assert!(error.contains(why), "{error}");
+                expect_no_transmitter(&wires);
+            }
+            // It receives as before.
+            chip.check().unwrap();
+        };
+        refused(&mut chip, "is not measured yet");
+        assert_eq!(rate, wires.chip().rate());
+        let news = chip.clocked(rate.into());
+        if rate == SAMPLE_RATE {
+            // Once is not enough.
+            assert!(!news);
+            refused(&mut chip, "is not measured yet");
+            assert!(chip.clocked(rate.into()));
+            chip.clock().unwrap();
+            chip.leave_to_watchdog(&TX).unwrap();
+            chip.silence().unwrap();
+        } else {
+            assert!(news);
+            refused(&mut chip, "samples a second and not 125000");
+            assert!(!chip.has_wrong_crystal());
+            assert!(chip.clocked(rate.into()));
+            // Now it is certain, and stays so.
+            for _ in 0..3 {
+                refused(&mut chip, "its crystal is not one of 32 MHz");
+                assert!(chip.has_wrong_crystal());
+                assert!(!chip.clocked(SAMPLE_RATE.into()));
+            }
+        }
+        // Started anew, it may be another board.
+        chip.receive(&SETTINGS).unwrap();
+        refused(&mut chip, "is not measured yet");
+        assert_eq!(wires.chip().aired, []);
+    }
+}
+
+/// It changes nothing but the text, and only as long as nothing is known.
+#[test]
+fn why_nothing_is_measured_is_told_once() {
+    let mut chip = Sx1255::new(Wires::new(|_| {})).unwrap();
+    let told = |chip: &Sx1255<Wires>| chip.clock().unwrap_err().to_string();
+    for _ in 0..2 {
+        chip.receive(&SETTINGS).unwrap();
+        assert!(told(&chip).ends_with("is not measured yet"));
+        assert!(chip.unclocked("a reason".into()));
+        assert!(!chip.unclocked("another one".into()));
+        // A place where measurements are missing is none.
+        assert!(!chip.clocked(f64::NAN));
+        assert!(told(&chip).ends_with("is not measured yet: a reason"));
+        // That is over, and comes again.
+        assert!(chip.clocked(SAMPLE_RATE.into()));
+        assert!(told(&chip).ends_with("is not measured yet"));
+        assert!(chip.unclocked("a new one".into()));
+        assert!(told(&chip).ends_with("is not measured yet: a new one"));
+        assert!(chip.clocked(SAMPLE_RATE.into()));
+        assert!(!chip.unclocked("a reason".into()));
+        chip.clock().unwrap();
+    }
+    chip.receive(&SETTINGS).unwrap();
+    assert!(chip.unclocked("a reason".into()));
+    chip.receive(&SETTINGS).unwrap();
+    assert!(told(&chip).ends_with("is not measured yet"));
+    // Nor is it told once it is known.
+    chip.clocked(SAMPLE_RATE.into());
+    chip.clocked(SAMPLE_RATE.into());
+    assert!(!chip.unclocked("a reason".into()));
+}
+
+#[test]
+fn the_sample_rate_may_be_one_percent_off() {
+    let mut chip = Sx1255::new(Wires::new(|_| {})).unwrap();
+    for (rate, fits) in [
+        (123_763.0, true),
+        (126_237.0, true),
+        (123_737.0, false),
+        (126_263.0, false),
+        (0.0, false),
+        (f64::NAN, false),
+        (f64::INFINITY, false),
+    ] {
+        chip.receive(&SETTINGS).unwrap();
+        chip.clocked(rate);
+        chip.clocked(rate);
+        assert_eq!(chip.clock().is_ok(), fits, "{rate}");
+    }
+}
+
+/// One measurement may be wrong, whatever it says. Two in a row that agree are believed.
+#[test]
+fn only_two_measurements_in_a_row_count() {
+    let (right, wrong, neither) = (125e3, 144e3, 120e3);
+    for (rates, fits, latched) in [
+        (&[right][..], false, false),
+        (&[right, neither, right], false, false),
+        (&[right, wrong, right], false, false),
+        (&[right, f64::NAN, right], false, false),
+        (&[wrong, f64::NAN, wrong], false, false),
+        (&[right, right, f64::NAN], true, false),
+        (&[wrong, right, wrong, right], false, false),
+        (&[wrong, neither, wrong], false, false),
+        // Almost the same, but only one of them fits.
+        (&[126_200.0, 126_300.0], false, false),
+        (&[neither, right, right], true, false),
+        (&[wrong, neither, right, right], true, false),
+        // One that went wrong later does not matter, nor do two that do not agree.
+        (&[right, right, neither], true, false),
+        (&[right, right, wrong, right], true, false),
+        (&[right, right, wrong, neither], true, false),
+        (&[right, right, wrong, wrong], false, true),
+        (&[neither, neither, right, right, right], false, true),
+    ] {
+        let mut chip = Sx1255::new(Wires::new(|_| {})).unwrap();
+        chip.receive(&SETTINGS).unwrap();
+        for rate in rates {
+            chip.clocked(*rate);
+        }
+        let got = (chip.clock().is_ok(), chip.has_wrong_crystal());
+        assert_eq!(got, (fits, latched), "{rates:?}");
+        assert!(!format!("{:?}", chip.clock()).contains("NaN"), "{rates:?}");
+    }
+    // Even in the middle of a transmission.
+    let (_wires, mut chip) = transmitting();
+    chip.clocked(wrong);
+    chip.on_air().unwrap();
+    chip.clocked(wrong);
+    let error = chip.on_air().unwrap_err().to_string();
+    assert!(error.contains("not one of 32 MHz"), "{error}");
+}
+
+/// The one thing that `on_air` would not see.
+#[test]
+fn a_frequency_that_changes_with_the_amplifier_is_noticed() {
+    let (wires, mut chip) = receiving();
+    let proof = proof(&wires, &mut chip);
+    wires.chip().slips = true;
+    let error = chip.transmit(&TX, proof).unwrap_err().to_string();
+    assert!(error.contains("register 0x05"), "{error}");
+    expect_no_transmitter(&wires);
+    let aired = wires.chip().aired.clone();
+    assert!(!aired.is_empty());
+    assert!(aired.iter().all(|(_, gain)| *gain == 0), "{aired:?}");
+}
+
+/// It is on the air at the frequency it has after a reset only if it resets itself right
+/// before the amplifier is switched on, and then until that is read back.
+#[test]
+fn a_chip_that_resets_itself_while_it_is_switched_on_ends_off() {
+    let (wires, mut chip) = receiving();
+    let first = proof(&wires, &mut chip);
+    let start = wires.chip().accesses;
+    chip.transmit(&TX, first).unwrap();
+    let all = wires.chip().accesses - start;
+    let mut elsewhere = 0;
+    for n in 1..=all {
+        let (wires, mut chip) = receiving();
+        let proof = proof(&wires, &mut chip);
+        let next = wires.chip().accesses + n;
+        wires.chip().resets_at = Some(next);
+        let result = chip.transmit(&TX, proof);
+        let on = result.and_then(|()| chip.on_air());
+        assert!(on.is_err(), "{n}");
+        let _ = chip.silence();
+        expect_no_transmitter(&wires);
+        let aired = &wires.chip().aired;
+        elsewhere += u32::from(aired.iter().any(|(word, _)| *word == 0xC0_E38E));
+    }
+    assert_eq!(elsewhere, 1);
+}
+
+/// The same for the check of the watchdog, which has only the oscillator on.
+#[test]
+fn a_chip_that_resets_itself_before_the_check_does_not_run_elsewhere() {
+    let (wires, mut chip) = receiving();
+    let start = wires.chip().accesses;
+    chip.leave_to_watchdog(&TX).unwrap();
+    let all = wires.chip().accesses - start;
+    let mut elsewhere = 0;
+    for n in 1..=all {
+        let (wires, mut chip) = receiving();
+        let next = wires.chip().accesses + n;
+        wires.chip().resets_at = Some(next);
+        let _ = chip.leave_to_watchdog(&TX);
+        assert_eq!(wires.chip().aired, []);
+        elsewhere += u32::from(!wires.chip().mistakes.is_empty());
+    }
+    assert_eq!(elsewhere, 1);
+}
+
+#[test]
+fn a_frequency_that_changes_during_a_transmission_is_noticed() {
+    for address in 0x04..=0x06 {
+        let (wires, mut chip) = transmitting();
+        chip.on_air().unwrap();
+        wires.chip().registers[address] ^= 1;
+        let error = chip.on_air().unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("register {address:#04x}")),
+            "{error}"
+        );
+    }
+}
+
+/// The watchdog has switched off for a check that the hotspot gave up, and was then held up
+/// until the hotspot transmits.
+#[test]
+fn the_watchdog_leaves_no_mark_in_a_transmission() {
+    let (wires, mut chip) = receiving();
+    chip.leave_to_watchdog(&TX).unwrap();
+    let before = wires.register(0x06);
+    wires.chip().on_again_at = Some(0x06);
+    let (act, _) = Beside::new(&wires).watch(Duration::from_millis(700), 0);
+    assert_eq!(act, None);
+    assert!(wires.chip().transmits());
+    assert_eq!(wires.register(0x06), before);
+    assert_eq!(wires.chip().mistakes, [] as [String; 0]);
+}
+
+/// Its samples would be taken at another rate until the next `check`.
+#[test]
+fn a_chip_that_has_reset_itself_does_not_transmit() {
+    let (wires, mut chip) = receiving();
+    let proof = proof(&wires, &mut chip);
+    wires.chip().power_up();
+    assert!(chip.transmit(&TX, proof).is_err());
+    assert_eq!(wires.chip().aired, []);
+    expect_no_transmitter(&wires);
+    assert!(chip.check().is_err());
 }
 
 #[test]
@@ -551,8 +825,10 @@ fn a_chip_that_resets_itself_does_not_pass_for_the_watchdog() {
         for hundredth in -300..=300 {
             let ppm = f64::from(hundredth) / 100.0;
             let wires = Wires::new(|_| {});
-            // In standby, as when the hotspot starts.
+            // In standby, where a reset leaves `MODE` as it was.
             let mut chip = Sx1255::new(wires.clone()).unwrap();
+            chip.clocked(SAMPLE_RATE.into());
+            chip.clocked(SAMPLE_RATE.into());
             let settings = TxSettings {
                 channel_hz,
                 ppm,

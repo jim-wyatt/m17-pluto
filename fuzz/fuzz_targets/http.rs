@@ -1,10 +1,12 @@
-//! Fuzzes the web server: request parser, authentication and routing.
+//! Fuzzes the web server: request parser, authentication and routing. And what comes on the
+//! serial port of a board's transmit guard, which has nothing else to do with it.
 #![no_main]
 
 use arbitrary::Arbitrary;
 use hotspot::{
     config::Config,
     status::{Fixed, Load, Status, TxMode},
+    txguard::Lines,
     web::{answer, auth::Guard, http},
 };
 use libfuzzer_sys::fuzz_target;
@@ -33,6 +35,8 @@ enum Op {
     Wait(u16),
     /// Wrong passwords.
     Guess(u8),
+    /// From the serial port. With the right beginning and sum, to get past those.
+    Port(Vec<u8>, bool),
 }
 
 #[derive(Arbitrary, Debug)]
@@ -194,7 +198,7 @@ fuzz_target!(|input: Input| {
         },
         now,
     );
-    let mut wrong = 0;
+    let (mut wrong, mut lines) = (0, Lines::default());
     for op in input.ops.iter().take(64) {
         let bytes = match op {
             Op::Raw(bytes) => bytes.clone(),
@@ -232,6 +236,18 @@ fuzz_target!(|input: Input| {
                     wrong += u64::from(check(&response, Some(false)) == 401);
                 }
                 assert!(wrong <= 5 + (now - start).as_secs(), "too many guesses");
+                continue;
+            }
+            Op::Port(bytes, right) => {
+                let mut bytes = bytes.clone();
+                if *right {
+                    bytes.splice(..0, *b"G1 ");
+                    let sum = bytes.iter().fold(0, |x, b| x ^ b);
+                    bytes.extend(format!("*{sum:02x}\n").bytes());
+                }
+                lines.push(&bytes, |line| {
+                    assert!(line.used.as_secs() <= u32::MAX.into())
+                });
                 continue;
             }
             Op::Wait(ms) => {

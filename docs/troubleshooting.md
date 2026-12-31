@@ -121,10 +121,23 @@ what you see in an [issue](https://github.com/jim-wyatt/m17-pluto/issues).
 | `arecord is missing, ...`, `aplay is missing, ...` | `sudo apt install alsa-utils` |
 | `arecord: ... audio open error: ...` | `arecord -l` has to list a card `SX1255`. If it is busy, another program records from it |
 | `no samples come from the SX1255` | The chip was set up but sends no clock. Restart the Raspberry Pi |
+| `the SX1255 sends about ... samples a second and not 125000` | Either the crystal on the board is not one of 32 MHz, or the computer was too busy to measure. It measures again by itself. Until it fits, the hotspot does not transmit |
+| `... again and again, so its crystal is not one of 32 MHz` | The same rate twice in a row. This program cannot use such a board: it would receive and transmit far beside the channel. If you are sure that the crystal is right, start the hotspot again |
+| `the sample rate of the SX1255 is not measured yet` | That takes about 11 s each time the radio has been started, and longer if samples are lost. After 30 s the line says why, as below. It goes on measuring |
+| `...: the computer is too busy`, `... too busy for a sound card's buffer of ... samples` | The hotspot did not get to look at the sound card in time. End other programs, and look for `overrun` in the log. If the buffer is smaller than 65536, the sound card's driver did not grant what was asked for. With one of 4096 samples the hotspot must not be late by more than 0.05 s for 5 s: [let it run ahead of other programs](configuration.md#so-that-no-samples-are-lost) |
+| `...: its sound card counts in steps that are too large` | The driver counts whole periods only, and that is too coarse to measure by. Update the Raspberry Pi's system, and report it with its version, `uname -r` |
+| `...: its sound card starts anew again and again` | Samples are lost all the time: look for `overrun` in the log. The Raspberry Pi is too busy |
+| `...: another program records from its sound card`, `... does not record` | `fuser -v /dev/snd/*` shows who has it. End that program, and start the hotspot again |
+| `...: Linux does not count what its sound card records`, `... does not say how large its sound card's buffer is` | While the hotspot runs, `cat /proc/asound/SX1255/pcm0c/sub0/status` has to show `state: RUNNING` and an `hw_ptr`, and `hw_params` in the same place a `period_size` and a `buffer_size`. If not, report it with `uname -r` |
 | `register ... of the SX1255 holds ...` | The chip has reset itself. Now and then is no harm. If it goes on, look at the power supply: `vcgencmd get_throttled` should say `0x0` |
 | `the reset pin does not reset the SX1255` | The hotspot needs that pin to switch the transmitter off when nothing else works, so it does not start without. Is the board pushed onto all 40 pins, and does `gpioinfo` show `SX1255_RESET` at GPIO25? |
 | `the SX1255 had to be held in reset` | The hotspot could not switch the transmitter off over SPI, so it used the reset pin. Look at the power supply and the 40 pins before you transmit again |
-| `TX: ... samples came too late, leaving gaps` | The Raspberry Pi was busy with something else for more than 0.1 s |
+| `there is no pin named SX1255_TX_KEEPALIVE` | With `radio.guard_port` the hotspot transmits only on a board [with that line](configuration.md#a-board-with-a-transmit-guard). `gpioinfo` should show it. Receiving goes on |
+| `SX1255_TX_KEEPALIVE: ... Device or resource busy ...` | Another program has that line. Stop it, and start the hotspot again |
+| `the SX1255 plays from a buffer of ... samples, and only once that is full. ...` | The sound card's driver did not grant the buffer of 16384 samples that was asked for, but a much larger one. The transmitter would be on for too long before the signal begins, so nothing is transmitted. Update the Raspberry Pi's system, and report it with `uname -r`. Receiving goes on |
+| `Linux does not say how large the buffer is that the SX1255 plays from` | While something is to be transmitted, `cat /proc/asound/SX1255/pcm1p/sub0/hw_params` has to show a `buffer_size`. The transmitter was not switched on. The next transmission is tried. If it goes on, report it with `uname -r` |
+| `TX: ... samples came too late, leaving gaps` | The Raspberry Pi was busy with something else for more than 0.1 s, or for 0.03 s if the sound card's driver grants a small buffer only. [Let the hotspot run ahead of other programs](configuration.md#so-that-no-samples-are-lost) |
+| `the hotspot may not run ahead of other programs, ...` | Only a hint, and it is said once. [What to do about it](configuration.md#so-that-no-samples-are-lost) |
 | `TX: ... something switched the transmitter off` | The watchdog did, or the chip has reset itself. `journalctl -u sx1255-watchdog` shows which |
 | Every transmission ends so after half a second, and that log says `no samples` | Does `findmnt -no OPTIONS /proc` show `hidepid`? Then the watchdog cannot see whose samples they are. Mount `/proc` without it |
 
@@ -168,7 +181,8 @@ sample rate and the signal's offset after `--iq` are those of the recording.
 
 ### `radio: overrun, samples were lost`
 
-The computer did not keep up. Close other programs. WSL adds delays and jitter,
+The computer did not keep up. Close other programs. With an SX1255,
+[let it run ahead of them](configuration.md#so-that-no-samples-are-lost). WSL adds delays and jitter,
 so occasional overruns there say little about other machines.
 
 ## The reflector
@@ -279,9 +293,9 @@ also not to receive: the log says `not started: ...` with the reason.
 ### `error: TX: the transmit watchdog is not running ...`
 
 Install the [watchdog](../device/README.md#transmit-watchdog). On the Pluto,
-`ps | grep tx-watchdog` shows whether it runs. An SX1255 has
-[another one](configuration.md#transmit-with-the-sx1255-board):
-`systemctl status sx1255-watchdog`.
+`ps | grep tx-watchdog` shows whether it runs. With an SX1255 the hotspot starts without
+[its watchdog](configuration.md#transmit-with-the-sx1255-board), but does not transmit, as
+below.
 
 ### `TX: transmitting is refused until the transmit watchdog passes a check, ...`
 
@@ -298,16 +312,75 @@ watchdog passes. The status page shows `Transmitting refused`. Receiving goes on
   updates it. Or another program is using the same Pluto, such as a hotspot that is
   installed on it: stop that one with `sh /mnt/jffs2/hotspot.sh stop`.
 - `the transmit watchdog is not running, see docs/configuration.md`: the one for an
-  SX1255 has ended, or waits for the board. `journalctl -u sx1255-watchdog` may say why.
+  SX1255 is not installed, has ended, or waits for the board. `systemctl status
+  sx1255-watchdog` and `journalctl -u sx1255-watchdog` may say why.
 - Anything else is about the radio: see [The radio](#the-radio).
 
 With an SX1255 this can also come while nothing is sent, as the hotspot looks every 4 to 5
-minutes.
+minutes. And after each start of that radio the line says `refused until the sample rate has
+been measured and fits`. That is normal for about 11 s. After that, see
+[what the end of the line means](#with-an-sx1255-radio--trying-again).
 
-The hotspot checks again every 5 minutes while nobody is heard, and when the radio
-is back after it was away. Then the log says `TX: the transmit watchdog works
-again, transmitting is possible`. If you restart the hotspot before that, it does not
-start with `--transmit`.
+The hotspot checks again after 5, 10, 20 and 40 minutes, and then every hour, while
+nobody is heard. It also does when the radio is back after it was away. Then the log says `TX: the transmit watchdog works,
+transmitting is possible`. If you restart the hotspot before that, it does not
+start with `--transmit` and a Pluto.
+
+### `guard: ...` or `TX: ... has to wait: ...`
+
+Only with [`radio.guard_port`](configuration.md#a-board-with-a-transmit-guard): the board's
+transmit guard complains, or nothing comes from it. This has not been tried with a real
+board. The word in brackets is the guard's own.
+
+- `nothing comes from it on ...`: is it the right port, and may you read it? The groups
+  `dialout` or `tty` often may. After 10 s without a report no transmission begins.
+- `it switched the transmitter off: ...`: nothing is transmitted until the guard is ready
+  again. About 11 s later the hotspot switches the radio's transmitter off once more, in case the
+  guard waits for that, but not more often than every 5 minutes. If it repeats, the word says
+  where to look. With `heartbeat`, the hotspot or `aplay` stood still, or the Raspberry Pi is too
+  busy.
+- `it has not noticed the transmission`: 2 s after the start the guard still knew nothing of it, so
+  the hotspot ended it. Look at the 40 pins: the guard does not see what is written to the radio.
+- `it did not let the transmission out: ...`: the word says why. The hotspot ended it, and tries
+  the next one.
+- `... That was not the first time, so the next one has to wait`: two in a row did not go out. The
+  hotspot tries one after 5 minutes, then after 10, 20 and 40, and then one an hour, until the
+  guard lets one out. Once you have found the reason, start the hotspot again.
+- `it is in a state that this program does not know`: the guard is newer than the program. Update
+  the hotspot. Until then nothing is transmitted.
+- `(freq)`: the frequency is not one that the guard allows. The hotspot sends on its ten channels
+  only, so the guard is set up for others, or `radio.ppm` is wrong.
+- `(clock)`: the guard's own clock is not as it should be. That is a fault of the board.
+- `(budget)`: the transmitter was on too much lately, by the guard's count. Wait.
+- `(time)`: one transmission was longer than the guard allows.
+- `a reason that this program does not know`: the guard is newer than the program. Update the
+  hotspot.
+- `it expects a crystal of ...`: the guard is set up for another board than this program.
+- `(switch)`: transmitting is switched off on the board, or the wire of its switch is open. The
+  switch may be inside the case. The hotspot transmits again as soon as it is switched on.
+- `(inhibit)`: something else on the board forbids transmitting. This is over by itself, too, once
+  the guard says so.
+- `(crystal)`: the guard does not see the clock that it expects. The hotspot measures the crystal
+  again, which takes about 11 s, and then may transmit. Each time after that it also waits: 5
+  minutes, then 10, 20 and 40, and then an hour.
+- `(supply)`, `(reset)`: the radio has no supply, or it is held in reset. The hotspot starts the
+  radio anew when it is back. If that repeats, look at the power supply: `vcgencmd get_throttled`
+  should say `0x0`.
+- `(spi)`, `(level)`: the guard did not follow what was written to the radio, or the transmit
+  level is above the limit of this board. The hotspot writes it again at once, but not more often
+  than every 5 minutes, and then with its usual checks. If it stays so, look at the 40 pins, and
+  with `(level)` at `transmit.gain_db`.
+- `(open)`: a connection on the board was open. After the first time the hotspot may transmit
+  again. After the second since it started it does not until you start it again: look at the
+  board first.
+- `(stuck)`: the transmitter did not go off, so the guard has cut the radio's supply. The
+  hotspot does not try again for as long as the guard says so. Switch the board off and on,
+  and find out why before you transmit again.
+- `it switched the transmitter off ... more times`, `... more lines are not in the log`: the
+  guard changed its mind more than 20 times in a minute. Is it the right port?
+- `all is well again` is the end of it.
+
+What came from the reflector while it had to wait is not sent later.
 
 ### `TX: streaming with cf-ad9361-dds-core-lpc: Connection timed out`
 
@@ -334,7 +407,8 @@ certain that it did.
 - `its type is not in transmit.packet_types`: by default only text messages and APRS go out.
 - `no callsign as its source`: the packet does not say who sent it.
 - `transmitting is refused`: the watchdog did not pass its check, see
-  [above](#tx-transmitting-is-refused-until-the-transmit-watchdog-passes-a-check-).
+  [above](#tx-transmitting-is-refused-until-the-transmit-watchdog-passes-a-check-), or the
+  board's guard [forbids it](#guard--or-tx--has-to-wait-).
 - `the transmitter rests`: it was on for 10 of the last 15 minutes.
 - `too many are waiting`: four wait already. Somebody sends many, or the channel is busy.
 - `it waited for 30 s`: the channel was not free for that long, or others were first.

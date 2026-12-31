@@ -24,3 +24,26 @@ pub const RATE_RATIO: usize = 8;
 pub const SPS: usize = 10;
 /// Frequency deviation of one symbol unit, so +/-3 is +/-2400 Hz.
 pub const HZ_PER_UNIT: f32 = 800.0;
+
+/// What the modem takes and makes, in samples per second.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum IqRate {
+    /// 48,000. Whoever makes these has to remove what would fold.
+    K48,
+    /// 125,000: an SX1255 with its usual crystal of 32 MHz. A symbol is 26 1/24 samples
+    /// long, and a frame exactly 5000.
+    K125,
+    /// `IQ_RATE`.
+    #[default]
+    K384,
+}
+
+impl IqRate {
+    pub const fn hz(self) -> f32 {
+        match self {
+            IqRate::K48 => BASEBAND_RATE,
+            IqRate::K125 => 125_000.0,
+            IqRate::K384 => IQ_RATE,
+        }
+    }
+}

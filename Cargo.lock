@@ -181,6 +181,7 @@ dependencies = [
  "m17-phy",
  "m17-radio",
  "m17-sys",
+ "nix 0.32.0",
  "serde",
  "serde_json",
  "toml",

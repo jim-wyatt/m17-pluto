@@ -141,6 +141,8 @@ pub enum Report {
         who: String,
     },
     Dropped(Dropped),
+    /// What a board's own transmit guard has to complain about.
+    Guard(Option<String>),
     Log(String),
 }
 
@@ -443,6 +445,7 @@ pub struct Status {
     tx: Option<(String, u64)>,
     refused: bool,
     resting: bool,
+    guard: Option<String>,
     rf: Option<Talk>,
     /// Frames that came before it was known whose they are.
     early: Option<Tally>,
@@ -477,6 +480,7 @@ impl Status {
             tx: None,
             refused: false,
             resting: false,
+            guard: None,
             rf: None,
             early: None,
             before: (0, 0),
@@ -601,6 +605,7 @@ impl Status {
             }
             Report::Tx { on, who } => self.tx = on.then(|| (clip(&who, CALLSIGN), now)),
             Report::Dropped(dropped) => self.dropped = dropped,
+            Report::Guard(text) => self.guard = text.map(|text| clip(&text, TEXT)),
             Report::Log(text) => {
                 if self.lines.len() == LINES {
                     self.lines.pop_front();
@@ -711,6 +716,8 @@ impl Status {
         json::boolean(out, self.refused);
         out.push_str(",\"resting\":");
         json::boolean(out, self.resting);
+        out.push_str(",\"guard\":");
+        json::text(out, self.guard.as_deref());
 
         out.push_str("},\"link\":");
         self.write_link(out);

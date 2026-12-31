@@ -468,12 +468,12 @@ fn the_transmitter_says_who() {
     let get_tx = |p: &Page| get(&p.json(900, 0, &Load::default()), "d['tx']");
     assert_eq!(
         get_tx(&p),
-        "{'mode': 'off', 'on_air': True, 'who': 'N0CALL', 'since_ms': 700, 'refused': False, 'resting': False}"
+        "{'mode': 'off', 'on_air': True, 'who': 'N0CALL', 'since_ms': 700, 'refused': False, 'resting': False, 'guard': None}"
     );
     p.at(800, tx(false, ""));
     assert_eq!(
         get_tx(&p),
-        "{'mode': 'off', 'on_air': False, 'who': None, 'since_ms': None, 'refused': False, 'resting': False}"
+        "{'mode': 'off', 'on_air': False, 'who': None, 'since_ms': None, 'refused': False, 'resting': False, 'guard': None}"
     );
 }
 
@@ -721,7 +721,17 @@ fn a_transmitter_that_stays_off_is_known_without_a_report() {
         page.status.set_refused(reporter.refused());
         page.status.set_resting(reporter.resting());
         let json = page.json(1000, 0, &Load::default());
-        let wanted = format!(r#""refused":{refused},"resting":{resting}}}"#);
+        let wanted = format!(r#""refused":{refused},"resting":{resting},"guard":null}}"#);
         assert!(json.contains(&wanted), "{json}");
     }
+}
+
+#[test]
+fn what_the_guard_of_a_board_says_is_shown_until_it_is_over() {
+    let mut p = Page::new();
+    let get_guard = |p: &Page| get(&p.json(900, 0, &Load::default()), "d['tx']['guard']");
+    p.at(100, Report::Guard(Some("no sign \"of\" life".into())));
+    assert_eq!(get_guard(&p), "no sign \"of\" life");
+    p.at(200, Report::Guard(None));
+    assert_eq!(get_guard(&p), "None");
 }

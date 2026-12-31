@@ -9,9 +9,9 @@
 //! numbers follow on from each other, at least one of them with a plausible
 //! Viterbi metric. A packet needs its LSF: without it nobody knows whose it is.
 
-use crate::SPS;
 pub use crate::baseband::Signal;
 use crate::baseband::{Baseband, FRAME, Fit, Sync, TRACK_THRESHOLD, TRACK_WINDOW};
+use crate::{IqRate, SPS};
 use m17_sys::{
     Decoder, LSF_BYTES, Lsf, StreamFrame, TYPE_ENCRYPTION, TYPE_STREAM, packet::Assembler,
 };
@@ -81,6 +81,8 @@ pub struct Receiver {
     expected: u16,
     /// Number the last frame did carry, right or wrong.
     previous_number: u16,
+    /// How far `gap` got before it ran out of samples. It goes on from there.
+    looked: usize,
 }
 
 impl Default for Receiver {
@@ -95,12 +97,21 @@ impl Default for Receiver {
             lich: [None; 6],
             expected: 0,
             previous_number: 0,
+            looked: 0,
         }
     }
 }
 
 impl Receiver {
-    /// Process IQ at `IQ_RATE`, appending whatever was received to `events`.
+    /// For IQ at `rate`. The default is `IQ_RATE`.
+    pub fn new(rate: IqRate) -> Self {
+        Receiver {
+            baseband: Baseband::new(rate),
+            ..Self::default()
+        }
+    }
+
+    /// Process IQ, appending whatever was received to `events`.
     pub fn process(&mut self, iq: &[Complex32], events: &mut Vec<Event>) {
         for &z in iq {
             if self.baseband.push(z) {
@@ -269,8 +280,10 @@ impl Receiver {
             return Some(true);
         }
         // A new LSF ends the stream, wherever it falls inside the gap.
-        for at in lo..nominal + FRAME {
+        // Until there are more samples, the state and so `lo` stay as they are.
+        for at in lo + std::mem::take(&mut self.looked)..nominal + FRAME {
             if !self.baseband.holds(at + SPS) {
+                self.looked = at - lo;
                 return Some(false);
             }
             if self.baseband.fit(at, Sync::Lsf).plausible() {

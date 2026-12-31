@@ -16,6 +16,9 @@ StartLimitIntervalSec=0
 [Service]
 # It waits by itself until Linux has found the board.
 ExecStart=/usr/local/bin/sx1255-watchdog
+# Ahead of the hotspot, whose threads for the samples have 20 if they may. Where Linux does not
+# allow it, the watchdog runs all the same, and the log says so.
+ExecStartPost=-+/bin/sh -c 'chrt -r -p 30 "$$MAINPID" || echo "sx1255-watchdog: runs, but not ahead of other programs"'
 # When it has ended, for whatever reason: the chip goes into reset, unless a hotspot has the
 # reset pin.
 ExecStopPost=-/usr/local/bin/sx1255-watchdog --reset

@@ -11,6 +11,7 @@ use hotspot::{
     status::{Fixed, RadioState, Report, Reporter, TxMode},
     summary::summary,
     transmitter::{FileSink, Permit, Sink, Transmitter},
+    txguard::TxGuard,
     web,
 };
 use m17_radio::file::Format;
@@ -82,6 +83,22 @@ fn misused(what: String) -> String {
 type Board = hotspot::source::board::Shared;
 #[cfg(target_arch = "arm")]
 type Board = ();
+
+#[cfg(not(target_arch = "arm"))]
+fn board(config: &Config) -> Board {
+    Board::new(&config.radio)
+}
+#[cfg(target_arch = "arm")]
+fn board(_: &Config) -> Board {}
+
+#[cfg(not(target_arch = "arm"))]
+fn guard(board: &Board) -> Option<TxGuard> {
+    board.guard.clone()
+}
+#[cfg(target_arch = "arm")]
+fn guard((): &Board) -> Option<TxGuard> {
+    None
+}
 
 /// Refuses a radio that would go on transmitting without us.
 fn radio_sink(permit: &Permit, config: &Config, board: &Board) -> Result<Box<dyn Sink>, String> {
@@ -196,7 +213,7 @@ fn start() -> Result<(), String> {
             reporter.log(&text);
         }
     };
-    let board = Board::default();
+    let board = board(&config);
     let transmitter = match (transmit, tx_file) {
         (false, None) => None,
         (true, None) => {
@@ -206,7 +223,9 @@ fn start() -> Result<(), String> {
                 "TX: the radio transmits on {:.4} MHz, gain {} dB",
                 config.radio.frequency_mhz, config.transmit.gain_db
             ));
-            Some(Transmitter::new(&permit, sink))
+            let mut transmitter = Transmitter::new(&permit, sink);
+            transmitter.guard = guard(&board);
+            Some(transmitter)
         }
         (flag, Some(file)) => {
             let permit = Permit::new(&config, flag)?;
@@ -215,7 +234,7 @@ fn start() -> Result<(), String> {
             Some(Transmitter::new(&permit, Box::new(sink)))
         }
     };
-    let source = match recording {
+    let mut source = match recording {
         Some((file, format, rate, offset)) => {
             let source = Source::recording(file, format, rate, offset)
                 .map_err(|e| format!("{file}: {e}"))?;
@@ -228,6 +247,7 @@ fn start() -> Result<(), String> {
         }
         None => radio_source(&config, &board),
     };
+    source.guard = guard(&board);
     let stop = Arc::new(AtomicBool::new(false));
     ctrlc::set_handler({
         let stop = stop.clone();

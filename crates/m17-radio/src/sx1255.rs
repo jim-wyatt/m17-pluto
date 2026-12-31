@@ -14,12 +14,39 @@
 
 use crate::pluto::{CHANNELS_HZ, TX_MAX_GAIN_DB};
 use num_complex::Complex32;
-use std::{io, ops::RangeInclusive, time::Duration};
+use std::{io, mem::discriminant, ops::RangeInclusive, time::Duration};
 
-/// Of the samples in both directions.
-pub const SAMPLE_RATE: u32 = 125_000;
-/// Of the board's reference oscillator.
-const CRYSTAL_HZ: f64 = 32e6;
+/// The reference oscillator of the board. The chip cannot tell which one it has: with
+/// another one it would transmit elsewhere, such as at 508 MHz with 36.864 MHz, or at 423.5
+/// with 30.72. So `Sx1255` does not before `clocked`.
+pub const CRYSTAL_HZ: u32 = 32_000_000;
+/// Of the samples in both directions. `BRIDGE` is set to this.
+pub const SAMPLE_RATE: u32 = CRYSTAL_HZ / (8 << 5);
+/// How far the measured sample rate may be from `SAMPLE_RATE`, and two that say the same from
+/// each other. The measurement may be off by 0.2 % more, see `rate`. It says nothing about how
+/// accurate the frequency is: 1 % would be 4.4 MHz.
+const RATE_TOLERANCE: f64 = 0.01;
+
+/// Whether samples that come so fast can be those of the right crystal.
+pub fn fits(rate: f64) -> bool {
+    near(rate, SAMPLE_RATE.into())
+}
+
+fn near(rate: f64, other: f64) -> bool {
+    (rate / other - 1.0).abs() <= RATE_TOLERANCE
+}
+
+/// What is known of the crystal from the samples.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Clock {
+    Unknown,
+    /// Measured twice in a row.
+    Fits,
+    /// It was about this rate.
+    Unfit(f64),
+    /// The same, twice in a row. That stays until the chip starts anew.
+    Wrong(f64),
+}
 /// What the synthesizers tune to, in Hz.
 const RANGE_HZ: RangeInclusive<f64> = 400e6..=510e6;
 /// The receiver is tuned this far below the signal, to keep it away from the DC
@@ -28,7 +55,7 @@ const RANGE_HZ: RangeInclusive<f64> = 400e6..=510e6;
 const LO_OFFSET_HZ: f64 = 20_000.0;
 /// Where it can receive, in MHz.
 pub const CHANNELS_MHZ: RangeInclusive<f64> = 400.02..=510.0;
-/// The most that `ppm` may be, either way. The board's oscillator is good to 0.5 ppm. So a
+/// The most that `ppm` may be, either way. M17's board is good to 0.5 ppm. So a
 /// larger value is a mistake, and it would move the transmitter. With this one the signal
 /// stays inside its own 12.5 kHz, however wrong the value is.
 pub const MAX_PPM: f64 = 3.0;
@@ -75,6 +102,8 @@ const TX_FRONT: u8 = 1 << 2;
 /// That amplifier. Nothing goes out without it.
 pub(crate) const TX_DRIVER: u8 = 1 << 3;
 pub(crate) const TX_PARTS: u8 = TX_FRONT | TX_DRIVER;
+/// In `LOOPBACK`: no loopback, and the output on for the clock of the samples.
+const CLOCK_OUT: u8 = 1 << 1;
 const V1A: u8 = 0x11;
 const TX_LOCKED: u8 = 1 << 0;
 const RX_LOCKED: u8 = 1 << 1;
@@ -195,7 +224,7 @@ impl TxSettings {
             return Err(invalid(format!("a transmit gain of {db} dB")));
         }
         let corrected = f64::from(self.channel_hz) * (1.0 + self.ppm * 1e-6);
-        let word = frequency_word(corrected, CRYSTAL_HZ);
+        let word = frequency_word(corrected);
         Ok((word, tx_gain(self.gain_db)))
     }
 }
@@ -219,11 +248,19 @@ fn tx_gain(db: f64) -> u8 {
 /// A chip that answers. Its transmitter is off until `transmit`, and after a drop.
 pub struct Sx1255<B: Bus> {
     bus: B,
+    /// Whether the samples come as fast as with the right crystal.
+    clock: Clock,
+    /// The last measurement.
+    measured: Option<f64>,
+    /// Why there has been none for long.
+    unmeasured: Option<String>,
     /// What the registers have to hold, but for those of the transmitter.
     expected: Vec<(u8, u8)>,
     /// What the transmitter's frequency holds once the watchdog has counted in its last
     /// byte, `MARK`.
     marked: Option<[u8; 3]>,
+    /// The frequency's register while it transmits.
+    on_air: Option<u32>,
     /// It could not be switched off in any other way than by holding it in reset.
     held: bool,
 }
@@ -234,8 +271,12 @@ impl<B: Bus> Sx1255<B> {
     pub fn new(bus: B) -> io::Result<Self> {
         let mut chip = Sx1255 {
             bus,
+            clock: Clock::Unknown,
+            measured: None,
+            unmeasured: None,
             expected: Vec::new(),
             marked: None,
+            on_air: None,
             held: false,
         };
         // First of all, whatever another program has left behind.
@@ -262,16 +303,19 @@ impl<B: Bus> Sx1255<B> {
     }
 
     fn reset(&mut self) -> io::Result<()> {
-        // 0.1 ms and 5 ms are enough, section 6.2.2.
+        // 0.1 ms and 5 ms are enough, section 6.2.2, and this is twice that.
         self.bus.reset(true)?;
         self.bus.sleep(Duration::from_millis(1));
         self.bus.reset(false)?;
-        self.bus.sleep(Duration::from_millis(10));
+        self.bus.sleep(Duration::from_millis(11));
         Ok(())
     }
 
     /// Everything off but the oscillator, and the lowest transmit gain.
     fn standby(&mut self) -> io::Result<()> {
+        // There are no samples any more.
+        (self.clock, self.measured) = (Clock::Unknown, None);
+        self.unmeasured = None;
         self.expected = vec![(MODE, STANDBY)];
         self.silence()
     }
@@ -284,7 +328,7 @@ impl<B: Bus> Sx1255<B> {
 
     /// Switch the transmitter off, whatever it did.
     pub fn silence(&mut self) -> io::Result<()> {
-        self.marked = None;
+        (self.marked, self.on_air) = (None, None);
         // Try both even if one fails.
         let mode = self.put(MODE, self.mode());
         let gain = self.put(TX_GAIN, 0);
@@ -297,19 +341,82 @@ impl<B: Bus> Sx1255<B> {
         result
     }
 
-    /// Set up the transmitter, which has to be off.
+    /// Tell it how many samples a second come, each time that has been measured since
+    /// `receive`. The chip can transmit only once that has fitted `SAMPLE_RATE` twice in a
+    /// row. A NaN stands for measurements that are missing. Returns whether `clock` says something new.
+    pub fn clocked(&mut self, rate: f64) -> bool {
+        let before = self.clock;
+        let last = self.measured.replace(rate);
+        let told = !rate.is_nan() && self.unmeasured.take().is_some();
+        self.clock = match before {
+            Clock::Wrong(_) => before,
+            // Once is not enough, neither for this nor for `Wrong`.
+            _ if fits(rate) && last.is_some_and(fits) => Clock::Fits,
+            _ if fits(rate) => before,
+            // A place where measurements are missing. It says nothing, but nothing goes past it.
+            _ if rate.is_nan() => before,
+            _ if last.is_some_and(|last| near(rate, last) && !fits(last)) => Clock::Wrong(rate),
+            // A crystal does not change while the chip runs, and a new start begins with
+            // `Unknown`. So one that does not fit is a busy computer or lost samples. If it
+            // were the chip, `check` and `on_air` would see it in the registers.
+            Clock::Fits => before,
+            _ => Clock::Unfit(rate),
+        };
+        told || discriminant(&before) != discriminant(&self.clock)
+    }
+
+    /// Tell it why nothing could be measured for long. Returns whether `clock` says something
+    /// new, which is once, until something is measured.
+    pub fn unclocked(&mut self, why: String) -> bool {
+        let new = self.clock == Clock::Unknown && self.unmeasured.is_none();
+        if new {
+            self.unmeasured = Some(why);
+        }
+        new
+    }
+
+    /// Whether the samples show that the crystal is the right one, or why not.
+    pub fn clock(&self) -> io::Result<()> {
+        let sends = |rate: f64| {
+            let rate = (rate / 1e3).round() * 1e3;
+            format!("the SX1255 sends about {rate:.0} samples a second and not {SAMPLE_RATE}")
+        };
+        let why = match self.clock {
+            Clock::Fits => return Ok(()),
+            Clock::Unknown => {
+                let why = self.unmeasured.as_ref();
+                let why = why.map_or(String::new(), |why| format!(": {why}"));
+                format!("the sample rate of the SX1255 is not measured yet{why}")
+            }
+            Clock::Unfit(rate) => sends(rate),
+            Clock::Wrong(rate) => format!(
+                "{}, again and again, so its crystal is not one of {} MHz",
+                sends(rate),
+                CRYSTAL_HZ / 1_000_000
+            ),
+        };
+        Err(invalid(why))
+    }
+
+    /// Whether nothing but a new start can change what `clock` says.
+    pub fn has_wrong_crystal(&self) -> bool {
+        matches!(self.clock, Clock::Wrong(_))
+    }
+
+    /// Set up the transmitter, which has to be off: the frequency must never change while
+    /// the amplifier is on.
     fn prepare(&mut self, word: u32) -> io::Result<()> {
         let bytes = word.to_be_bytes();
         self.bus.write(TX_FREQUENCY, &bytes[1..])?;
-        for (address, value) in (TX_FREQUENCY..).zip(&bytes[1..]) {
-            self.verify(address, *value)?;
-        }
+        // It is so since `receive`, but a broken transfer could have changed it.
+        self.put(LOOPBACK, CLOCK_OUT)?;
         // The first two as the datasheet recommends: that includes the narrowest filter
         // behind the converter, 209 kHz to each side.
         self.put(TX_TANK, 4 << 3 | 4)?;
         self.put(TX_FILTER, 3 << 5)?;
         // The narrowest in the converter, 290 kHz.
-        self.put(TX_TAPS, 5)
+        self.put(TX_TAPS, 5)?;
+        self.verify_frequency(word)
     }
 
     /// Switch the transmitter on. The chip has to be receiving, and goes on with it.
@@ -329,13 +436,23 @@ impl<B: Bus> Sx1255<B> {
         if self.mode() != RECEIVE {
             return Err(invalid("the SX1255 has no clock for the samples".into()));
         }
+        self.clock()?;
         self.silence()?;
         self.prepare(word)?;
+        // A chip that has reset itself would not take the samples as they are. If it does so
+        // after this, the frequency below shows it.
+        self.check()?;
         // The amplifier only once the oscillator is where it should be. The chip has a bit
         // for each, and libsx1255 does it in this order, too.
         self.put(MODE, RECEIVE | TX_FRONT)?;
         self.wait_for(TX_LOCKED, "transmitter")?;
+        // A chip that has reset itself locks, too, but elsewhere.
+        self.verify_frequency(word)?;
         self.put(MODE, RECEIVE | TX_PARTS)?;
+        // `put` has read `MODE` back. This once more, before there is more power than the
+        // least.
+        self.verify_frequency(word)?;
+        self.on_air = Some(word);
         self.put(TX_GAIN, gain)
     }
 
@@ -347,16 +464,22 @@ impl<B: Bus> Sx1255<B> {
         if self.bus.read(STATUS)? & TX_LOCKED == 0 {
             return Err(invalid("the transmitter's oscillator lost its lock".into()));
         }
-        Ok(())
+        // Not if samples have shown meanwhile that this is wrong.
+        self.clock()?;
+        // Nobody else should write it, but this is where the signal is.
+        self.on_air
+            .map_or(Ok(()), |word| self.verify_frequency(word))
     }
 
     /// Take everything off the air, but leave the transmitter's oscillator to the watchdog
     /// to switch off, to see whether it works. Nothing goes out meanwhile. There must be
     /// no more samples on their way. Then ask `watched`, and whatever comes of it, end
-    /// with `silence`.
+    /// with `silence`. Before `clocked` this is an error, as the oscillator might run
+    /// anywhere.
     pub fn leave_to_watchdog(&mut self, settings: &TxSettings) -> io::Result<()> {
         // First of all.
         self.silence()?;
+        self.clock()?;
         let (word, _) = settings.registers()?;
         self.prepare(word)?;
         self.put(MODE, self.mode() | TX_FRONT)?;
@@ -380,7 +503,8 @@ impl<B: Bus> Sx1255<B> {
 
     /// Returns where the channel then is in the received samples, in Hz.
     ///
-    /// The chip drives the clock of the samples, and only from here on.
+    /// The chip drives the clock of the samples, and only from here on. How fast they come
+    /// is for `clocked`.
     pub fn receive(&mut self, settings: &Settings) -> io::Result<f64> {
         let (word, shift_hz) = tune(settings.channel_hz, settings.ppm)?;
         let gain = settings.gain.register()?;
@@ -399,12 +523,12 @@ impl<B: Bus> Sx1255<B> {
         self.set(RX_FILTER, 1 << 5 | 5 << 2 | 3)?;
         // The narrowest, 75 kHz.
         self.set(RX_PLL, 0)?;
-        // No loopback, and the clock output on, which is the clock of the samples.
-        self.set(LOOPBACK, 1 << 1)?;
-        // 32 MHz / (8 * 2^5) = 125 kS/s, and the highest bits of each sample first.
+        self.set(LOOPBACK, CLOCK_OUT)?;
+        // The crystal / (8 * 2^5), see `SAMPLE_RATE`, and the highest bits of each
+        // sample first.
         self.set(BRIDGE, 5 << 3 | 1 << 2)?;
-        // Mode B2, which is plain I2S, with a clock of 32 MHz / 4: 32 bits each for I
-        // and Q.
+        // Mode B2, which is plain I2S, with a clock of the crystal / 4: 32 bits each for I
+        // and Q. The 4 and the 256 above belong together.
         self.set(I2S, 2 << 4 | 2)?;
         self.set(MODE, RECEIVE)?;
         if let Err(e) = self.wait_for(RX_LOCKED, "receiver") {
@@ -460,6 +584,14 @@ impl<B: Bus> Sx1255<B> {
         self.verify(address, value)
     }
 
+    fn verify_frequency(&mut self, word: u32) -> io::Result<()> {
+        let bytes = word.to_be_bytes();
+        for (address, value) in (TX_FREQUENCY..).zip(&bytes[1..]) {
+            self.verify(address, *value)?;
+        }
+        Ok(())
+    }
+
     fn verify(&mut self, address: u8, value: u8) -> io::Result<()> {
         let got = self.bus.read(address)?;
         let ours = if address == MODE { MODE_BITS } else { 0xFF };
@@ -508,9 +640,9 @@ fn tune(channel_hz: f64, ppm: f64) -> io::Result<(u32, f64)> {
             "the SX1255 cannot tune to {channel_hz} Hz"
         )));
     }
-    let word = frequency_word(lo_hz, CRYSTAL_HZ);
+    let word = frequency_word(lo_hz);
     let corrected = channel_hz * (1.0 + ppm * 1e-6);
-    Ok((word, corrected - f64::from(word) * step(CRYSTAL_HZ)))
+    Ok((word, corrected - f64::from(word) * STEP_HZ))
 }
 
 fn check_ppm(ppm: f64) -> io::Result<()> {
@@ -522,12 +654,11 @@ fn check_ppm(ppm: f64) -> io::Result<()> {
     Ok(())
 }
 
-fn step(crystal_hz: f64) -> f64 {
-    crystal_hz / f64::from(1 << 20)
-}
+/// Of the frequency registers: 30.5 Hz.
+const STEP_HZ: f64 = CRYSTAL_HZ as f64 / (1 << 20) as f64;
 
-fn frequency_word(hz: f64, crystal_hz: f64) -> u32 {
-    (hz / step(crystal_hz)).round() as u32
+fn frequency_word(hz: f64) -> u32 {
+    (hz / STEP_HZ).round() as u32
 }
 
 /// Samples as ALSA delivers them, `S32_LE` with I on the left and Q on the right. Takes
@@ -567,13 +698,13 @@ fn invalid(why: String) -> io::Error {
 mod tests {
     use super::*;
 
-    /// The datasheet's own example, the reset value of the frequency registers.
     #[test]
     fn a_frequency_becomes_the_datasheets_register_value() {
-        assert_eq!(frequency_word(434e6, 36e6), 0xC0_E38E);
-        assert!((step(36e6) - 34.3323).abs() < 1e-4);
+        // Table 2-4 has this step.
+        assert!((STEP_HZ - 30.5).abs() < 0.02);
         // The first value in tejeez/sxxcvr, for 433.92 MHz with 32 MHz.
-        assert_eq!(frequency_word(433.92e6, 32e6), 0xD8_F5C3);
+        assert_eq!(frequency_word(433.92e6), 0xD8_F5C3);
+        assert_eq!(SAMPLE_RATE, 125_000);
     }
 
     #[test]
@@ -650,7 +781,8 @@ mod tests {
                     ppm,
                     ..fine
                 };
-                let hz = f64::from(settings.registers().unwrap().0) * step(CRYSTAL_HZ);
+                let (word, _) = settings.registers().unwrap();
+                let hz = f64::from(word) * STEP_HZ;
                 assert!((hz - f64::from(channel_hz) * (1.0 + ppm * 1e-6)).abs() < 15.3);
             }
         }

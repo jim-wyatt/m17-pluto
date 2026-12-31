@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Breaks the SX1255 code in copies of a worktree, one place at a time, and says whether
-the tests notice. It takes some minutes and four times four cores.
+the tests notice. It takes about an hour and four times four cores.
 
 usage: break-sx1255.py WORKTREE [NUMBER...]     only these, counted from 0
 """
-import subprocess,shutil,sys,os,concurrent.futures as cf
+import re,subprocess,shutil,sys,os,concurrent.futures as cf
 W=os.path.realpath(sys.argv[1]); B=os.path.expanduser(os.environ.get('M17_SCRATCH','~/.cache/m17-scratch'))+'/mut'
-R='crates/m17-radio/src/hat.rs'; S='crates/hotspot/src/source/board.rs'; C='crates/hotspot/src/config.rs'; X='crates/m17-radio/src/sx1255.rs'; W_='crates/m17-radio/src/watchdog.rs'; K='crates/hotspot/src/board_sink.rs'; T='crates/hotspot/src/transmitter.rs'; U='crates/hotspot/src/run.rs'; P='crates/m17-radio/src/pluto.rs'
+R='crates/m17-radio/src/hat.rs'; S='crates/hotspot/src/source/board.rs'; C='crates/hotspot/src/config.rs'; X='crates/m17-radio/src/sx1255.rs'; W_='crates/m17-radio/src/watchdog.rs'; K='crates/hotspot/src/board_sink.rs'; T='crates/hotspot/src/transmitter.rs'; U='crates/hotspot/src/run.rs'; P='crates/m17-radio/src/pluto.rs'; F='crates/m17-radio/src/rate.rs'; E='crates/m17-radio/src/beat.rs'; G='crates/hotspot/src/txguard.rs'; A='crates/hotspot/src/air.rs'; O='crates/hotspot/src/source.rs'; H='crates/hotspot/src/recheck.rs'; V='crates/hotspot/examples/signal_tx.rs'; Y='crates/hotspot/examples/sending/mod.rs'
 M=[(R,'self.lost.swap(false, Relaxed)','self.lost.load(Relaxed)'),
 (R,'impl Drop for Samples {\n    fn drop(&mut self) {\n        end(&mut self.program);','impl Drop for Samples {\n    fn drop(&mut self) {'),
 (R,'const PATIENCE: Duration = Duration::from_secs(3)','const PATIENCE: Duration = Duration::from_secs(30)'),
@@ -18,8 +18,7 @@ M=[(R,'self.lost.swap(false, Relaxed)','self.lost.load(Relaxed)'),
 (S,'            chip.check()?;\n',''),
 (S,'second && samples.overflowed()','false'),
 (S,'let gain = radio.sx1255_gain();','let gain = m17_radio::sx1255::Gain::default();'),
-(S,'    samples.read(&mut raw)?;\n    *shared','    *shared'),
-(S,'        raw.clear();\n',''),
+(S,'    samples.read(&mut Vec::new())?;\n    *shared','    *shared'),
 (C,'0.0..=sx1255::MAX_GAIN_DB','-10.0..=73.0'),
 (C,'(sx1255::CHANNELS_MHZ, " with an SX1255")','(70.0..=6000.0, " with an SX1255")'),
 (X,'find(|&l| f64::from(l) <= db)','find(|&l| f64::from(l) < db)'),
@@ -59,7 +58,7 @@ M=[(R,'self.lost.swap(false, Relaxed)','self.lost.load(Relaxed)'),
 (R,'if self.late.load(Relaxed) {','if false {'),
 (R,'const LEAD: usize = 16_384','const LEAD: usize = 8_192'),
 (K,'        self.renew();\n        if let Err(why)','        if let Err(why)'),
-(K,'if let Some(why) = self.refusal() {','if let Some(why) = None::<String> {'),
+(K,'self.refusal().or(held)','held'),
 (K,'self.shared.chip().as_mut().ok_or_else(away)?.on_air()','Ok(())'),
 (K,'        self.write(&[Complex32::default(); TAIL])?;\n',''),
 (K,'    let silenced = on_chip(&mut |chip| chip.silence().map(|()| None));','    let silenced = Ok(None::<WatchdogProof>);'),
@@ -85,18 +84,263 @@ M=[(R,'self.lost.swap(false, Relaxed)','self.lost.load(Relaxed)'),
 (W_,'(name.trim_end() == HOTSPOT).then_some(count)','Some(count)'),
 (W_,'            from.set_nonblocking(true)?;\n',''),
 (W_,'b"WATCHDOG=1"','b"READY=1"'),
-(K,'if self.seen.elapsed() < self.stale {','if false {'),
+(K,'|| self.seen.elapsed() < self.stale {','{'),
 (K,'            Ok(None) => return,','            Ok(None) => Err("no answer".into()),'),
 (K,'            if wanted() {\n                return Ok(None);\n            }\n',''),
 (K,'            Err(e) => Err(e.to_string()),\n        };','            Err(_) => return,\n        };'),
 (T,'sink.recheck(&|| flags.on_air.load(SeqCst) ||','sink.recheck(&||'),
 (U,'transmitter.send(Order::Recheck);',''),
-(U,'!(keyed || refused || waits || silent.is_none())','!(keyed || refused || silent.is_none())'),
-(U,'!(keyed || refused || waits || silent.is_none())','!(keyed || refused || waits)'),
+(U,'!(keyed || transmitter.refused() || waits || silent.is_none())','!(keyed || transmitter.refused() || silent.is_none())'),
+(U,'!(keyed || transmitter.refused() || waits || silent.is_none())','!(keyed || transmitter.refused() || waits)'),
 (U,'                asked_at = now;\n',''),
 (W_,'        alive.tell();\n        act\n','        act\n'),
 (W_,'    set(true)?;\n','    set(false)?;\n'),
-(K,'    let silenced = on_chip(','    if matches!(proof, Ok(None)) {\n        return Ok(None);\n    }\n    let silenced = on_chip(')]
+(K,'    let silenced = on_chip(','    if matches!(proof, Ok(None)) {\n        return Ok(None);\n    }\n    let silenced = on_chip('),
+# the crystal, and what each transmission writes and reads
+(X,'        self.clock()?;\n        self.silence()?;\n        self.prepare','        self.silence()?;\n        self.prepare'),
+(X,'        self.check()?;\n',''),
+(X,'        self.clock()?;\n        let (word, _)','        let (word, _)'),
+(X,'        (self.clock, self.measured) = (Clock::Unknown, None);\n',''),
+(X,'RATE_TOLERANCE: f64 = 0.01','RATE_TOLERANCE: f64 = 0.16'),
+(X,'(rate / other - 1.0).abs() <= RATE_TOLERANCE','!((rate / other - 1.0).abs() > RATE_TOLERANCE)'),
+(X,'CRYSTAL_HZ: u32 = 32_000_000','CRYSTAL_HZ: u32 = 32_000_100'),
+(X,'from_millis(11)','from_millis(10)'),
+(X,'        self.put(LOOPBACK, CLOCK_OUT)?;\n',''),
+(X,'        self.verify_frequency(word)?;\n        self.on_air =','        self.on_air ='),
+(X,'self.set(I2S, 2 << 4 | 2)?;','self.set(I2S, 2 << 4 | 1)?;'),
+(X,'        self.silence()?;\n        self.prepare(word)?;','        self.prepare(word)?;'),
+(X,'        // First of all.\n        self.silence()?;\n',''),
+(W_,'    let off = mode & MODE_BITS','    let mark = bus.read(MARK)?;\n    bus.write(MARK, &[mark])?;\n    let off = mode & MODE_BITS'),
+(S,'chip.clocked(rate)','chip.clocked(SAMPLE_RATE.into())'),
+(S,'            deliver(send, Heard::Judged);\n',''),
+(S,'                deliver(send, Heard::Note(text));\n','                let _ = text;\n'),
+(S,'rate.is_some_and(|rate| chip.clocked(rate))','rate.is_some_and(|rate| chip.clocked(rate) || true)'),
+(K,'        self.shared.chip().as_ref().ok_or_else(away)?.clock()?;\n',''),
+(K,'Some(chip) if chip.clock().is_ok() =>','Some(_) =>'),
+(T,'    tell(&*sink, &mut refusal, flags, notes);\n    while let','    while let'),
+(U,'Ok(Heard::Judged) => returned = true','Ok(Heard::Judged) => {}'),
+# after the review of the crystal
+(X,'if fits(rate) && last.is_some_and(fits) =>','if fits(rate) =>'),
+(X,'if last.is_some_and(|last| near(rate, last) && !fits(last)) =>','if true =>'),
+(X,'near(rate, last) && !fits(last)','!fits(last)'),
+(X,'near(rate, last) && !fits(last)','near(rate, last)'),
+(X,'            Clock::Wrong(_) => before,\n',''),
+(X,'            Clock::Fits => before,\n',''),
+(X,'        // Not if samples have shown meanwhile that this is wrong.\n        self.clock()?;\n',''),
+(X,'            .map_or(Ok(()), |word| self.verify_frequency(word))','            .map_or(Ok(()), |_| Ok(()))'),
+(X,'        self.verify_frequency(word)?;\n        self.put(MODE, RECEIVE | TX_PARTS)?;','        self.put(MODE, RECEIVE | TX_PARTS)?;'),
+(X,'        self.verify_frequency(word)\n    }\n\n    /// Switch the','        Ok(())\n    }\n\n    /// Switch the'),
+(W_,'if bus.read(MODE)? & TX_DRIVER == 0 {','if true {'),
+(K,'            Some(chip) if chip.has_wrong_crystal() => {','            Some(_) if false => {'),
+(H,'self.wait = (self.wait * 2).min(RECHECK_MOST);','self.wait = (self.wait * 2).max(RECHECK_MOST);'),
+(H,'(self.wait * 2).min(RECHECK_MOST)','self.wait * 2'),
+# samples at another rate than 384,000 a second
+(T,'f64::from(rate.hz())) as usize','f64::from(IQ_RATE)) as usize'),
+(T,'rate.hz() as usize / 1000','IQ_RATE as usize / 1000'),
+# the sign of life
+(E,'at.elapsed() < PACE) {','at.elapsed() < PACE / 4) {'),
+(E,'const PACE: Duration = Duration::from_millis(40)','const PACE: Duration = Duration::from_millis(200)'),
+(E,'before.is_some_and(|before| played > before)','before.is_some()'),
+(E,'"hw_ptr"))','"appl_ptr"))'),
+(E,'(field(&status, "owner_pid") == Some(self.player))','(true)'),
+(E,'            sleep(PACE.saturating_sub(at.elapsed()));\n','            let _ = at;\n'),
+(E,'        self.set(false)\n','        Ok(())\n'),
+(E,'        self.changed = Some(Instant::now());\n',''),
+(E,'        let _ = self.rest();\n',''),
+(R,'            tend()?;\n            match self','            match self'),
+(R,'            tend()?;\n            thread::sleep','            thread::sleep'),
+(T,'        sink.tend()?;\n',''),
+(K,'            beat.begin(playback.id());\n','            let _ = beat;\n'),
+(K,'playback.finish(&mut || tend(&mut self.beat))','playback.finish(&mut || Ok(()))'),
+(K,'            let _ = chip.silence();\n','            let _ = chip;\n'),
+(K,'let low = self.off();','let low = Ok(());'),
+(K,'Ok(None) if config.radio.guard_port.is_empty() =>','Ok(None) if true =>'),
+(K,'            Err(e) => (None, Some(Barred::by_line(e.to_string()))),\n        };\n        Ok(BoardSink','            Err(_) => (None, None),\n        };\n        Ok(BoardSink'),
+(K,'barred.or_else(unproven)','{ let _ = barred; unproven() }'),
+(K,'        if self.barred.is_none() {\n            self.renew();\n        }','        self.renew();'),
+# what the board's guard says
+(K,'self.refusal().or(held)','self.refusal().or(held.filter(|_| false))'),
+(K,'guard.forbids(now)','guard.forbids(now).filter(|_| false)'),
+(G,'        if u8::from_str_radix(sum, 16) != Ok(','        if false && u8::from_str_radix(sum, 16) != Ok('),
+(G,'!sum.bytes().all(|b| b.is_ascii_hexdigit())','false'),
+(G,'if place.replace(value).is_some() {','if place.replace(value).is_some() && false {'),
+(G,'.filter(|_| digits)','.filter(|_| digits || true)'),
+(G,'self.kept.len() < LONGEST {','self.kept.len() < LONGEST * 9 {'),
+(G,'Why::Nothing | Why::Frequency | Why::Heartbeat)','Why::Nothing | Why::Heartbeat)'),
+(G,'Why::Nothing | Why::Frequency | Why::Heartbeat)','Why::Nothing | Why::Frequency)'),
+(G,'Why::Nothing | Why::Frequency | Why::Heartbeat)','Why::Nothing | Why::Frequency | Why::Heartbeat | Why::Switch)'),
+(G,'} else if line.tripped || line.why.refuses() {','} else if line.why.refuses() {'),
+(G,'why == Why::Nothing && clock_hz.is_none()','why == Why::Nothing'),
+(G,'let ever = self.line().is_some();','let ever = true;'),
+(G,'const GONE: Duration = Duration::from_secs(10)','const GONE: Duration = Duration::from_secs(100)'),
+(G,'const LATE: Duration = Duration::from_secs(3)','const LATE: Duration = Duration::from_secs(5)'),
+(G,'        cfmakeraw(&mut settings);\n',''),
+(U,'transmitter.refused() || held.is_some()','transmitter.refused()'),
+(U,'missed |= unknown && long_ago;','let _ = unknown && long_ago;'),
+(U,'if returned && !keyed && supplied {','if returned && !keyed {'),
+(U,'                    if let Some(why) = &held {','                    if let Some(why) = held.as_ref().filter(|_| false) {'),
+(U,'                air.set_counted(guard.used());\n','                let _ = guard;\n'),
+(U,'&& let Some(end) = complaints.line(now, news)','&& let Some(end) = complaints.line(now, news).or(Some(""))'),
+(A,'own.sum::<Duration>().max(other)','own.sum::<Duration>().max(other * 0)'),
+(A,'counted + on.unwrap_or_default()','counted + on.unwrap_or_default() * 0'),
+(O,'if worth()\n','if (worth() || true)\n'),
+(C,'if !port.is_empty() && !sx1255 {','if false {'),
+(C,'if !port.is_empty() && !port.starts_with("/dev/") {','if false {'),
+# after the review of the guard
+(E,'let before = self.played.replace(played);','let before = self.played.filter(|b| played > *b); if before.is_some() || self.played.is_none() { self.played = Some(played); }'),
+(H,'if !by_guard || now >= self.at {','if true {'),
+(H,'if !by_guard || now >= self.at {','if !by_guard {'),
+(U,'            News::Trouble { tripped: true, .. } => self.trips.line(now),\n',''),
+(U,'let others = self.others.hidden(now);','let others = self.others.hidden(now).filter(|_| false);'),
+(U,'let trips = self.trips.hidden(now);','let trips = self.trips.hidden(now).filter(|_| false);'),
+# what the words of the guard mean
+(G,'if !line.tripped && why == Why::Nothing','if why == Why::Nothing'),
+(G,'} else if line.reset {','} else if false {'),
+(G,'if opened(line) && !before.is_some_and(|(_, before)| opened(before)) {','if opened(line) {'),
+(G,'} else if heard.opened > 1 {','} else if false {'),
+(G,'line.why == Why::Open && heard.opened > 1','false'),
+(G,'} else if heard.doubted(now) {','} else if false {'),
+(G,'now < doubt.until || ',''),
+(G,'const MEASURED: u32 = 2','const MEASURED: u32 = 1'),
+(G,'            doubt.fitted = 0;\n',''),
+(G,'            } else {\n                0\n            };','            } else {\n                doubt.fitted\n            };'),
+(G,'heard.doubt.is_some() && !heard.doubted(now)','heard.doubt.is_some()'),
+(G,'again && now >= doubt.until + RECHECK_MOST','false'),
+(G,'(doubt.next * 2).min(RECHECK_MOST)','doubt.next'),
+(G,'(doubt.next * 2).min(RECHECK_MOST)','doubt.next * 2'),
+(G,'line.tripped || matches!(line.why, Why::Spi | Why::Level)','line.tripped || matches!(line.why, Why::Spi)'),
+(U,'why: Why::Spi | Why::Level,','why: Why::Spi,'),
+(S,'guard.measured(fits(rate));','let _ = guard;'),
+(G,'self.why() == Why::Stuck && self.silent(now) < GONE','self.why() == Why::Stuck'),
+(K,"""        if let Some(chip) = self.shared.chip().as_mut() {
+            // If this fails, it holds the chip in reset, and the check says so.
+            let _ = chip.silence();
+        }
+        self.beat.as_mut().map_or(Ok(()), Beat::rest)""","""        let low = self.beat.as_mut().map_or(Ok(()), Beat::rest);
+        if let Some(chip) = self.shared.chip().as_mut() {
+            let _ = chip.silence();
+        }
+        low"""),
+# the bench tool that sends plain signals
+(V,'const TONE: i8 = 2;','const TONE: i8 = 3;'),
+(V,'Signal::Carrier => vec![0;','Signal::Carrier => vec![1;'),
+(V,'if !asked.config.radio.is_sx1255() {','if false {'),
+(V,'    while !stop.asked() {\n','    loop {\n'),
+(V,'.filter(|guard| guard.stuck(Instant::now()))','.filter(|_| false)'),
+(V,'if let Some(why) = board.sink.refusal() {','if let Some(why) = board.sink.refusal().filter(|_| false) {'),
+(V,'return heed(asked, board.guard.as_ref(), stop);','return Ok(());'),
+(V,'if checked.elapsed() > REPORTS {','if true {'),
+(V,'if used + Duration::from_secs(asked.seconds.into()) > MAX_ON_AIR {','if false {'),
+(V,'_source = Some(board.source);','_source = Some(());\n            drop(board.source);'),
+(V,'    if stop.asked() {\n        say(','    if false {\n        say('),
+(Y,'["--transmit"] => (true, false, None)','["--transmit"] => (true, true, None)'),
+(Y,'if file.is_none() && !load {','if false {'),
+(Y,'Permit::new(&config, flag)?','Permit::new(&config, true)?'),
+(Y,'(1..=most).contains(s)','*s > 0'),
+(Y,'if stop.asked() || !transmitter.on_air() {','if !transmitter.on_air() {'),
+(Y,'if stop.asked() || !transmitter.on_air() {','if stop.asked() {'),
+(Y,'        transmitter.send(Order::Unkey);\n',''),
+(Y,'            *on_air = start.elapsed();\n',''),
+(S,'guard: (!port.is_empty()).then(','guard: false.then('),
+# the count of the samples
+(X,'self.clock == Clock::Unknown && self.unmeasured.is_none()','self.unmeasured.is_none()'),
+(X,'self.clock == Clock::Unknown && self.unmeasured.is_none()','self.clock == Clock::Unknown'),
+(X,'        self.unmeasured = None;\n',''),
+(S,'unmeasured.is_some_and(|why| chip.unclocked(why))','false'),
+(R,'(meter.look(), meter.trouble())','(None, meter.trouble())'),
+(F,'const PRECISION: f64 = 0.002;','const PRECISION: f64 = 0.02;'),
+(F,'const SPAN: Duration = Duration::from_secs(5);','const SPAN: Duration = Duration::from_secs(1);'),
+(F,'const SLACK: f64 = 1024.0;','const SLACK: f64 = 0.0;'),
+(F,'const FASTEST: f64 = 1.5;','const FASTEST: f64 = 3.0;'),
+(F,'const SLOWEST: f64 = 0.5;','const SLOWEST: f64 = 0.0;'),
+(F,'const QUICK: Duration = Duration::from_millis(5);','const QUICK: Duration = Duration::from_secs(5);'),
+(F,'steps || least < SPAN','least < SPAN'),
+(F,'const STEP: usize = 512;','const STEP: usize = 1024;'),
+(F,'long.then(|| self.why','false.then(|| self.why'),
+(F,'(self.run, self.why) = (None, Some(why));','self.run = None;'),
+(F,'before.map(|_| Why::Anew).or(self.why)','self.why.or(None)'),
+(F,'(self.since, self.why) = (Instant::now(), None);','self.why = None;'),
+(F,'if steps && long {','if false {'),
+(F,'if last.is_some_and(|last| !self.follows(last, now)) {','if false {'),
+(F,'count + turn > most','true'),
+(F,'count - turn < least','true'),
+(F,'now.before.saturating_duration_since(first.after)','now.after.saturating_duration_since(first.after)'),
+(F,'now.after.saturating_duration_since(first.before)','now.before.saturating_duration_since(first.before)'),
+(F,'if owner != recorder {','if false {'),
+(F,'if state != "RUNNING" {','if false {'),
+(R,'Meter::new(SAMPLE_RATE, self.id(), ask)','Meter::new(SAMPLE_RATE, 1, ask)'),
+# a guard that does not let a transmission out, and one that waits after a trip
+(G,'const NOTICED: Duration = Duration::from_secs(2);','const NOTICED: Duration = Duration::from_secs(0);'),
+(G,'line.on || at < began + NOTICED','at < began + NOTICED'),
+(G,'on: state == "on",','on: state != "trip",'),
+(G,'if kept_back.count >= KEPT {','if false {'),
+(G,'const KEPT: u32 = 2;','const KEPT: u32 = 1;'),
+(G,'(kept_back.next * 2).min(RECHECK_MOST)','kept_back.next'),
+(G,'(kept_back.next * 2).min(RECHECK_MOST)','kept_back.next * 2'),
+(G,'(kept_back.why, kept_back.count) = (line.why, ','(_, kept_back.count) = (line.why, '),
+(G,'rests: now < kept.until,','rests: false,'),
+(G,'self.forbids(now).or_else(rests)','self.forbids(now).or_else(|| rests().filter(|_| false))'),
+(G,'            why = Why::State;\n','            return None;\n'),
+(G,'            heard.kept = None;\n',''),
+(G,'Some(kept) if news == News::Nothing && !on =>','Some(kept) if !on =>'),
+(K,'.or_else(kept)',''),
+(K,'            // `stop` does it again, and tells.\n            let _ = self.off();\n',''),
+(K,'Some(why) => Err(io::Error::other(why)),\n            None => self.finish()','Some(_) => Ok(()),\n            None => self.finish()'),
+(K,'let tended = tend(&mut self.beat);','let tended = Ok(());'),
+(K,'        if self.began.take().is_some() {\n            let _ = self.off();\n        }\n',''),
+(U,'now >= at + first);','now >= at);'),
+(U,'                    tripped = Some(now + transmitter.trip);\n','                    let _ = transmitter;\n'),
+(U,'                missed |= long_ago;\n','                missed = true;\n'),
+(U,'                if !trips(news) {\n                    tripped = None;\n                } else if !trips(before)','                if trips(news) && !trips(before)'),
+(U,'&& supplied && helps {','&& helps {'),
+(U,'&& supplied && helps {','&& supplied {'),
+(T,'const TRIP: Duration = Duration::from_secs(11);','const TRIP: Duration = Duration::from_secs(9);'),
+(Y,'stop.asked.store(unsure.is_some(), SeqCst);','stop.asked.store(false, SeqCst);'),
+(Y,'say(format!("{unsure}; {line}"))','say(line)'),
+(Y,'    say(unsure.into());\n',''),
+(Y,'if on_air.is_zero() || stop.hangs.load(SeqCst) {','if on_air.is_zero() || stop.unsure() {'),
+(Y,'if on_air.is_zero() || stop.hangs.load(SeqCst) {','if on_air.is_zero() {'),
+# after the third review of the guard
+(X,'let told = !rate.is_nan() && self.unmeasured.take().is_some();','let told = false;'),
+(X,'        told || discriminant','        discriminant'),
+(F,'if steps && long && self.stood {','if steps && long {'),
+(F,'if steps && long && self.stood {','if false {'),
+(F,'        } else if steps && long {\n','        } else if false {\n'),
+(F,'now.count == last.count && apart','apart'),
+(G,'if news == News::Nothing && !on =>','if news == News::Nothing =>'),
+(G,'line.on && at >= began','line.on'),
+(G,'line.on && at >= began','at >= began'),
+(G,'filter(|kept| now < kept.until)?.why','filter(|kept| now < kept.until && !heard.last.is_some_and(|(_, line)| line.on))?.why'),
+(K,'            guard.ended(began);\n',''),
+(K,'if let (Ok(()), Some(guard)) = (&finished, &self.shared.guard) {','if let Some(guard) = &self.shared.guard {'),
+(U,'if !news.repeats(before)\n','if true\n'),
+# the buffer that is played from, and lines of a guard that come fast
+(K,'if buffer > LARGEST_BUFFER {','if false {'),
+(K,'if buffer > LARGEST_BUFFER {','if buffer >= LARGEST_BUFFER {'),
+(K,'let barred = self.barred.insert(Barred::by_buffer(buffer));','let barred = Barred::by_buffer(buffer);'),
+(K,'playback.buffer(&self.granted)?','playback.buffer(&self.granted).unwrap_or(0)'),
+(K,'            return barred.until;\n','            let _ = barred.until;\n'),
+(R,'LEAD as u32 * 3 / 2','LEAD as u32 * 4'),
+(R,'field(&settings, "buffer_size")','field(&settings, "period_size")'),
+(R,'if self.program.try_wait()?.is_some() {','if false {'),
+(R,'const OPENING: Duration = Duration::from_millis(500)','const OPENING: Duration = Duration::from_millis(5000)'),
+(R,'if Instant::now() > deadline {\n                return Err(io::Error::other(\n                    "Linux','if true {\n                return Err(io::Error::other(\n                    "Linux'),
+(G,'(Lines::default(), [0; 1024])','(Lines::default(), [0; 64])'),
+# a sound card with a small buffer, and what goes ahead of other programs
+(R,'thread::sleep(EXTRA);','thread::sleep(EXTRA * 9);'),
+(R,'if let Some(rate) = measured {','pace.measured.clear();\n                if let Some(rate) = measured {'),
+(R,'if self.measured.len() >= Self::MOST {','if true {'),
+(R,'if self.measured.len() >= Self::MOST {','if false {'),
+(R,'            self.measured.push_back(f64::NAN);\n',''),
+(X,'_ if rate.is_nan() => before,\n',''),
+(X,'!rate.is_nan() && self.unmeasured.take()','self.unmeasured.take()'),
+(R,'pace.trouble = trouble;','let _ = trouble;'),
+(R,'.args(args).arg(thread)','.args(args).arg(std::process::id().to_string())'),
+(R,'if done.status.success() {','if true {'),
+(F,'const ROUND: u32 = 4096','const ROUND: u32 = 1'),
+(S,'!shared.told.swap(true, SeqCst)','!shared.told.load(SeqCst)'),
+(S,'!shared.told.swap(true, SeqCst)','false'),
+]
 bad=[(i,a) for i,(f,a,b) in enumerate(M) if open(f'{W}/{f}').read().count(a)!=1]
 if bad: sys.exit(f'not there once: {bad}')
 N=[int(n) for n in sys.argv[2:]] or list(range(len(M)))
@@ -105,16 +349,23 @@ def lane(k):
     subprocess.run(['rsync','-a','--exclude','.git','--exclude','firmware','--exclude','target',W+'/',d+'/'],check=True)
     # Newer than what an earlier run has built, perhaps from a broken one.
     for f in {f for f,_,_ in M}: os.utime(f'{d}/{f}')
-    e=dict(os.environ,CARGO_TARGET_DIR=f'{B}/t{k}',CARGO_BUILD_JOBS='4'); out=[]
-    def test(): return subprocess.run('timeout -k 1 60 cargo test --locked -p m17-radio --lib --test hat --test sx1255 --test channels && timeout -k 1 100 cargo test --locked -p hotspot --lib --test parts --test program -- sx1255 board_sink that_rests',shell=True,cwd=d,env=e,capture_output=True,text=True)
+    tmp=f'{B}/tmp{k}'; os.makedirs(tmp,exist_ok=True)
+    # Tests that are cut off leave their files behind.
+    e=dict(os.environ,CARGO_TARGET_DIR=f'{B}/t{k}',CARGO_BUILD_JOBS='4',TMPDIR=tmp); out=[]
+    def test():
+        # Built before the clock starts, or a slow build would pass for a test that hangs.
+        radio='cargo test --locked -p m17-radio --lib --test hat --test sx1255 --test channels'
+        hotspot='cargo test --locked -p hotspot --lib --test parts --test program --test air --test end_to_end'
+        only=' -- sx1255 board that_rests refuses_from_the_start stays_away guard 180_s 2_ms tended without_a_supply not_worth_it larger_count'
+        return subprocess.run(f'{radio} --no-run && {hotspot} --no-run && timeout -k 1 60 {radio} && timeout -k 1 100 {hotspot}{only}',shell=True,cwd=d,env=e,capture_output=True,text=True)
     if k==0:
-        r=test(); (lambda t: (out.append(t),print(t,flush=True)))(('unbroken',r.returncode==0,r.returncode,'' if r.returncode==0 else (r.stdout+r.stderr)[-1500:]))
+        r=test(); (lambda t: (out.append(t),print(t,flush=True)))(('unbroken',r.returncode==0,r.returncode,'' if r.returncode==0 else (r.stderr+r.stdout)[-1500:]))
     for i in N[k::4]:
         f,a,b=M[i]
         p=f'{d}/{f}'; s=open(p).read(); assert s.count(a)==1,(f,a,s.count(a))
         open(p,'w').write(s.replace(a,b)); r=test(); open(p,'w').write(s)
         built='error: could not compile' not in r.stderr
-        (lambda t: (out.append(t),print(t,flush=True)))((i,'caught' if r.returncode and built else 'BUILD' if not built else 'MISSED',a[:60],r.returncode))
+        (lambda t: (out.append(t),print(t,flush=True)))((i,'caught' if r.returncode and built else 'BUILD' if not built else 'MISSED',a[:60],r.returncode,re.findall(r'^    ([\w:]+)$',r.stdout.rpartition('failures:')[2],re.M)))
     return out
 with cf.ThreadPoolExecutor(4) as x:
     for o in x.map(lane,range(4)):

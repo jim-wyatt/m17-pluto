@@ -162,7 +162,14 @@ function radioRows(r) {
 
 const onAir = t => t.on_air && t.mode !== 'file';
 
+// What the transmit guard of a board complains about, if it has one.
+const guardRows = t => t.guard ? [['The board\'s transmit guard: ' + t.guard + '.']] : [];
+
 function txRows(t) {
+  return [...stateRows(t), ...guardRows(t)];
+}
+
+function stateRows(t) {
   const who = t.who ? ': ' + t.who : '';
   const from = t.since_ms != null ? [['Since ' + at(t.since_ms)]] : [];
   if (t.mode === 'file') {
@@ -171,6 +178,9 @@ function txRows(t) {
       : 'Set to write to a file instead of the radio.'], ...from];
   }
   if (t.on_air) return [['On the air' + who, 'big on'], ...from];
+  if (t.refused && t.guard) {
+    return [['Transmitting refused', 'big warn'], ['Receiving goes on. The log below says more.']];
+  }
   if (t.refused) {
     return [['Transmitting refused', 'big warn'],
       ['The transmit watchdog did not pass its last check.'],

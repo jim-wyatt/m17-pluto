@@ -1,9 +1,9 @@
 //! Where the radio signal comes from. Each source runs in a thread of its own
 //! and sends what it receives through a channel.
 
-use crate::{config::Radio, print_line};
+use crate::{config::Radio, print_line, txguard::TxGuard};
 use m17_phy::{
-    Complex32, IQ_RATE,
+    Complex32, IQ_RATE, IqRate,
     mixer::Mixer,
     resample::Resampler,
     rx::{Event, Receiver},
@@ -51,6 +51,8 @@ pub enum Heard {
     Overrun,
     /// Something for the log.
     Note(String),
+    /// Something was found out on which it depends whether the radio may transmit.
+    Judged,
     /// The recording is over.
     Finished,
 }
@@ -59,6 +61,8 @@ pub struct Source {
     pub events: Channel<Heard>,
     /// How long a radio that works may be silent before it hangs.
     pub(crate) patience: Duration,
+    /// Of the board, if the hotspot hears from it. `run` says what is new about it.
+    pub guard: Option<TxGuard>,
     thread: Option<JoinHandle<()>>,
     switches: Arc<Switches>,
 }
@@ -80,6 +84,7 @@ impl Source {
         Source {
             events,
             patience: PATIENCE,
+            guard: None,
             thread: Some(thread),
             switches,
         }
@@ -93,27 +98,41 @@ impl Source {
     /// The Pluto of the configuration, which may come and go. Its transmitter is
     /// switched off each time it connects.
     pub fn pluto(radio: Radio) -> Self {
-        Self::again_and_again(move |send, switches| {
-            Pluto::connect(&radio.uri)
-                .and_then(|p| listen(&p, &radio, send, switches))
-                .map_err(|e| e.to_string())
-        })
+        Self::again_and_again(
+            || true,
+            move |send, switches| {
+                Pluto::connect(&radio.uri)
+                    .and_then(|p| listen(&p, &radio, send, switches))
+                    .map_err(|e| e.to_string())
+            },
+        )
     }
 
     /// The same for an SX1255, which the transmitter gets from `shared`.
     #[cfg(not(target_arch = "arm"))]
     pub fn board(radio: Radio, shared: board::Shared) -> Self {
-        Self::again_and_again(move |send, switches| {
+        // Without its supply it would fail each time.
+        let guard = shared.guard.clone();
+        let supplied = move || {
+            !guard
+                .as_ref()
+                .is_some_and(|guard| guard.stuck(Instant::now()))
+        };
+        Self::again_and_again(supplied, move |send, switches| {
             board::connect(&radio, &shared, send, switches).map_err(|e| e.to_string())
         })
     }
 
+    /// Not while it is not `worth` it.
     fn again_and_again(
+        worth: impl Fn() -> bool + Send + 'static,
         listen: impl Fn(&SyncSender<Heard>, &Switches) -> Result<(), String> + Send + 'static,
     ) -> Self {
         Self::spawn(move |send, switches| {
             while !switches.stop.load(Relaxed) {
-                if let Err(e) = listen(send, switches) {
+                if worth()
+                    && let Err(e) = listen(send, switches)
+                {
                     deliver(send, Heard::Failed(e));
                 }
                 let until = Instant::now() + RECONNECT;
@@ -133,7 +152,7 @@ impl Source {
         Ok(Self::spawn(move |send, switches| {
             let mut mixer = Mixer::new(offset_hz, rate.into());
             let mut resampler = Resampler::new(rate, IQ_RATE as u32);
-            let mut listener = Listener::new(send, &switches.deaf);
+            let mut listener = Listener::new(send, &switches.deaf, IqRate::K384);
             let block = (rate / 25).max(1) as usize;
             let (start, mut samples) = (Instant::now(), 0u64);
             while !switches.stop.load(Relaxed) {
@@ -186,7 +205,7 @@ fn listen<H: Hardware>(
     })?;
     deliver(send, Heard::Connected(pluto.describe()));
     let mut mixer = Mixer::new(tuning.rx_shift_hz, SAMPLE_RATE.into());
-    follow(send, switches, |iq, second| {
+    follow(send, switches, IqRate::K384, |iq, second| {
         input.read(iq)?;
         let overrun = second && input.overflowed()?;
         mixer.process(iq);
@@ -196,14 +215,15 @@ fn listen<H: Hardware>(
 }
 
 /// Listens until it is told to stop, or there is nothing more to read. `read` appends 40 ms
-/// at `IQ_RATE`, with the channel in the middle. Once a second it is told so, and says
+/// at `rate`, with the channel in the middle. Once a second it is told so, and says
 /// whether samples were lost.
 fn follow<E: Display>(
     send: &SyncSender<Heard>,
     switches: &Switches,
+    rate: IqRate,
     mut read: impl FnMut(&mut Vec<Complex32>, bool) -> Result<bool, E>,
 ) {
-    let mut listener = Listener::new(send, &switches.deaf);
+    let mut listener = Listener::new(send, &switches.deaf, rate);
     let mut iq = Vec::new();
     for block in 1u64.. {
         if switches.stop.load(Relaxed) {
@@ -232,6 +252,7 @@ fn follow<E: Display>(
 
 /// Every transmission it reports the start of gets an end.
 struct Listener<'a> {
+    rate: IqRate,
     receiver: Receiver,
     /// In the middle of a transmission.
     active: bool,
@@ -240,9 +261,10 @@ struct Listener<'a> {
 }
 
 impl<'a> Listener<'a> {
-    fn new(send: &'a SyncSender<Heard>, deaf: &'a AtomicBool) -> Self {
+    fn new(send: &'a SyncSender<Heard>, deaf: &'a AtomicBool, rate: IqRate) -> Self {
         Listener {
-            receiver: Receiver::default(),
+            rate,
+            receiver: Receiver::new(rate),
             active: false,
             send,
             deaf,
@@ -254,7 +276,7 @@ impl<'a> Listener<'a> {
             // Start afresh afterwards. Somebody who is talking by then is
             // picked up in the middle.
             self.end();
-            self.receiver = Receiver::default();
+            self.receiver = Receiver::new(self.rate);
             return;
         }
         let mut events = Vec::new();
@@ -301,6 +323,7 @@ mod tests {
     };
     use m17_phy::{rx::Signal, tx::Modulator};
     use m17_sys::{Lsf, StreamFrame, TYPE_VOICE_STREAM};
+    use std::sync::Mutex;
 
     /// A device that tunes low by `ppm` hears a signal on the channel where the
     /// channel is.
@@ -350,6 +373,31 @@ mod tests {
             }
             assert_eq!(frames, 5, "{ppm} ppm");
         }
+    }
+
+    /// Such as a board whose guard has taken the supply away.
+    #[test]
+    fn a_radio_that_is_not_worth_it_is_not_tried_again() {
+        let (tried, worth) = (Arc::new(Mutex::new(0)), Arc::new(AtomicBool::new(false)));
+        let source = Source::again_and_again(
+            {
+                let worth = worth.clone();
+                move || worth.load(Relaxed)
+            },
+            {
+                let tried = tried.clone();
+                move |_, _| {
+                    *tried.lock().unwrap() += 1;
+                    Err("no device".into())
+                }
+            },
+        );
+        thread::sleep(RECONNECT + Duration::from_secs(1));
+        assert_eq!(*tried.lock().unwrap(), 0);
+        assert!(source.events.try_recv().is_err());
+        worth.store(true, Relaxed);
+        thread::sleep(RECONNECT);
+        assert_eq!(*tried.lock().unwrap(), 1);
     }
 
     /// What a Pluto that comes and goes causes, all at once, in the log and in

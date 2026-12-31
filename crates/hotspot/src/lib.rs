@@ -10,16 +10,21 @@
 
 #![deny(clippy::print_stdout, clippy::print_stderr)]
 
-// The name that `bert_tx.rs` knows this crate by.
+// The name that `bert_tx.rs` and `signal_tx.rs` know this crate by.
 #[cfg(test)]
 extern crate self as hotspot;
 
 pub mod air;
-// A bench tool, here only to be tried with the pretended radio. The hotspot has none of it.
+// Two bench tools, here only to be tried with the pretended radios. The hotspot has none of
+// them.
 #[cfg(test)]
 #[path = "../examples/bert_tx.rs"]
-#[allow(dead_code)]
+#[allow(dead_code, clippy::duplicate_mod)]
 mod bert_tx;
+#[cfg(all(test, not(target_arch = "arm")))]
+#[path = "../examples/signal_tx.rs"]
+#[allow(dead_code, clippy::duplicate_mod)]
+mod signal_tx;
 // The board that a program for a Pluto has no use for.
 #[cfg(not(target_arch = "arm"))]
 pub mod board_sink;
@@ -34,12 +39,14 @@ pub mod json;
 pub mod packets;
 pub mod playout;
 pub mod pluto_sink;
+mod recheck;
 pub mod relay;
 pub mod run;
 pub mod source;
 pub mod status;
 pub mod summary;
 pub mod transmitter;
+pub mod txguard;
 pub mod web;
 
 /// Writes a line of the log. A reader that has gone or a full disk must not end

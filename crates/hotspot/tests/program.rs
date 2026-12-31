@@ -304,6 +304,9 @@ fn the_service_of_that_watchdog_covers_the_whole_time() {
         "WantedBy=sysinit.target",
         "ExecStopPost=-/usr/local/bin/sx1255-watchdog --reset",
         "Restart=always",
+        // Where Linux does not allow it, the watchdog has to run all the same.
+        "ExecStartPost=-+/bin/sh -c 'chrt -r -p 30 \"$$MAINPID\" || \
+         echo \"sx1255-watchdog: runs, but not ahead of other programs\"'",
         "WatchdogSec=5",
     ] {
         assert!(text.lines().any(|l| l == line), "{line}");

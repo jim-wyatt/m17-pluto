@@ -44,6 +44,8 @@ pub struct Radio {
     pub ppm: f64,
     /// Relay and echo only this channel access number. Any if left out.
     pub can: Option<u8>,
+    /// Where the transmit guard of an SX1255's board reports. Empty for nowhere.
+    pub guard_port: String,
 }
 
 impl Default for Radio {
@@ -55,6 +57,7 @@ impl Default for Radio {
             gain_db: None,
             ppm: 0.0,
             can: None,
+            guard_port: String::new(),
         }
     }
 }
@@ -349,6 +352,17 @@ impl Config {
         if sx1255 && cfg!(target_arch = "arm") {
             return Err(
                 "radio.uri: this program is for a Pluto; an SX1255 needs a 64-bit one".into(),
+            );
+        }
+        let port = &self.radio.guard_port;
+        if !port.is_empty() && !sx1255 {
+            return Err(format!(
+                "radio.guard_port is only for an SX1255, uri = \"{SX1255}\"; leave it out"
+            ));
+        }
+        if !port.is_empty() && !port.starts_with("/dev/") {
+            return Err(
+                "radio.guard_port must be a serial device, such as /dev/ttyS1, or empty".into(),
             );
         }
         let (tunes, with) = if sx1255 {

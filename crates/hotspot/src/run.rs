@@ -6,10 +6,12 @@ use crate::{
     packets::Fate,
     playout::{Playout, Step},
     print_line,
+    recheck::{RECHECK, Recheck},
     relay::{Action, Recorder, Refusal, Relay},
     source::{Heard, Source},
     status::{LinkState, Packet, RadioState, Report, Reporter},
     transmitter::Transmitter,
+    txguard::{News, TxGuard, Why},
 };
 use m17_net::{
     client::{self, Dropped, SendError},
@@ -27,9 +29,6 @@ use std::{
 
 /// How often to look at the radio's queue.
 const TICK: Duration = Duration::from_millis(5);
-
-/// How often to see whether a watchdog that failed the check is back.
-const RECHECK: Duration = Duration::from_secs(300);
 
 /// A pass of the main loop counts as no longer than this. After a longer one, the
 /// whole program stood still, or the computer slept: that is nobody's fault.
@@ -137,6 +136,32 @@ impl Chatter {
     }
 }
 
+/// The same for what a board's transmit guard says. That it switched the transmitter off is
+/// counted apart, so that nothing else hides it.
+#[derive(Default)]
+struct Complaints {
+    trips: Chatter,
+    others: Chatter,
+}
+
+impl Complaints {
+    fn line(&mut self, now: Instant, news: News) -> Option<&'static str> {
+        match news {
+            News::Trouble { tripped: true, .. } => self.trips.line(now),
+            _ => self.others.line(now),
+        }
+    }
+
+    fn hidden(&mut self, now: Instant) -> impl Iterator<Item = String> {
+        let trips = self.trips.hidden(now);
+        let others = self.others.hidden(now);
+        let trips =
+            trips.map(|count| format!("guard: it switched the transmitter off {count} more times"));
+        let others = others.map(|count| format!("guard: {count} more lines are not in the log"));
+        trips.into_iter().chain(others)
+    }
+}
+
 /// Run until `stop` is set or a recording is over and everything has played.
 pub fn run(
     config: &Config,
@@ -198,14 +223,27 @@ pub fn run(
     let (mut invited, mut advised) = (false, false);
     let mut news = LinkNews::default();
     let mut chatter = Chatter::default();
+    // Of the board's transmit guard: what was said last, and why it holds the transmitter
+    // back.
+    let (mut guarded, mut held) = (News::Nothing, None::<String>);
+    let mut complaints = Complaints::default();
+    // It does not know what was written to the radio. When that was last written anew at
+    // once, and whether it is to be now.
+    let (mut rewritten, mut missed) = (None::<Instant>, false);
+    // It has switched the transmitter off, and when to write them once more: it waits for that,
+    // and what ended the transmission may have been lost.
+    let mut tripped = None::<Instant>;
     let mut heard_any = false;
     // Reports from the radio, and how many of `actions` come before each.
     let mut pending = Vec::new();
-    // The transmitter refuses to start, and when to let it check again.
-    let (mut refused, mut check_at) = (false, Instant::now());
+    // The transmitter refuses to start, and when to let it check again. Without a watchdog,
+    // each check has the transmitter's oscillator on for up to 2 s.
+    let first = (air.as_ref()).map_or(RECHECK, |(_, transmitter)| transmitter.recheck);
+    let (mut refused, mut recheck) = (false, Recheck::new(Instant::now(), first));
     // When a transmitter that does not refuse was last asked to see whether it still can.
     let mut asked_at = Instant::now();
-    // The radio was away. Perhaps it has started again, or is another one.
+    // The radio was away. Perhaps it has started again, or is another one. Or it is known
+    // only now whether it may transmit.
     let mut returned = false;
     // For how long the radio has been silent, while it works, and for how long the
     // transmitter has been on the air.
@@ -233,6 +271,44 @@ pub fn run(
         sending += passed;
         if let Some(count) = chatter.hidden(now) {
             log(format!("NET: {count} more packets are not in the log"));
+        }
+        complaints.hidden(now).for_each(&mut *log);
+        if let Some(guard) = &source.guard {
+            // The check writes the registers anew. More of them follow as after any refusal, and
+            // no sooner if the guard changes its mind all the time.
+            let long_ago = rewritten.is_none_or(|at| now >= at + first);
+            let news = guard.news(now);
+            let before = std::mem::replace(&mut guarded, news);
+            if news != before {
+                let text = guard.tell(news);
+                if !news.repeats(before)
+                    && let Some(end) = complaints.line(now, news)
+                {
+                    let said = text.as_deref().unwrap_or("all is well again");
+                    log(format!("guard: {said}{end}"));
+                }
+                reports.report(Report::Guard(text));
+                let unknown = matches!(
+                    news,
+                    News::Trouble {
+                        why: Why::Spi | Why::Level,
+                        ..
+                    }
+                );
+                missed |= unknown && long_ago;
+                let trips = |news| matches!(news, News::Trouble { tripped: true, .. });
+                if !trips(news) {
+                    tripped = None;
+                } else if !trips(before)
+                    && let Some((_, transmitter)) = &air
+                {
+                    tripped = Some(now + transmitter.trip);
+                }
+            }
+            if tripped.is_some_and(|at| now >= at) {
+                tripped = None;
+                missed |= long_ago;
+            }
         }
         match event {
             Some(client::Event::Frame(packet)) => playout.push(now, packet),
@@ -332,6 +408,7 @@ pub fn run(
                     pending.push((actions.len(), Report::Overrun));
                 }
                 Ok(Heard::Note(text)) => log(text),
+                Ok(Heard::Judged) => returned = true,
                 Ok(Heard::Finished) => {
                     finished = Some(now);
                     log(if heard_any {
@@ -464,6 +541,9 @@ pub fn run(
                     playing = Some(*lsf);
                     meta = Some(*lsf);
                     reports.report(Report::NetStart(*lsf));
+                    if let Some(why) = &held {
+                        log(format!("TX: {} has to wait: {why}", lsf.src()));
+                    }
                 }
                 Step::Frame(frame) => {
                     if let Some(lsf) = frame.map(|f| f.lsf).filter(|lsf| meta != Some(*lsf)) {
@@ -537,26 +617,44 @@ pub fn run(
             if keyed && sending > transmitter.patience {
                 abort("the transmitter's thread does not come to an end", log);
             }
-            let was = std::mem::replace(&mut refused, !keyed && transmitter.refused());
+            held = (transmitter.guard.as_ref()).and_then(|guard| guard.refusal(now));
+            let refuses = transmitter.refused() || held.is_some();
+            let was = std::mem::replace(&mut refused, !keyed && refuses);
+            // There is nothing to check without a supply.
+            let supplied = !(transmitter.guard.as_ref()).is_some_and(|guard| guard.stuck(now));
+            // Nor can a check change what else the board's guard holds against transmitting.
+            let writes = (transmitter.guard.as_ref()).is_some_and(TxGuard::wants_a_write);
+            let helps = transmitter.refused() || writes;
             if refused && !was {
-                check_at = now + RECHECK;
+                recheck.refused(now, !transmitter.refused());
             }
             // What was seen of the watchdog before the radio was away proves nothing,
             // so this does not wait for a pause.
-            if (returned && !keyed) || (refused && now >= check_at && !air.busy(now)) {
+            if returned && !keyed && supplied {
                 transmitter.send(Order::Check);
-                returned = false;
-                check_at = now + RECHECK;
+                (returned, missed) = (false, false);
+                recheck.anew(now);
+            } else if missed && !keyed && supplied {
+                transmitter.send(Order::Check);
+                (rewritten, missed) = (Some(now), false);
+                recheck.refused(now, true);
+            } else if refused && now >= recheck.at && !air.busy(now) && supplied && helps {
+                transmitter.send(Order::Check);
+                recheck.again(now);
             }
             // Only while the radio is there, and nobody is heard or about to be sent.
             let waits = playout.next_due().is_some() || air.busy(now);
             if now.saturating_duration_since(asked_at) >= transmitter.pause
-                && !(keyed || refused || waits || silent.is_none())
+                && !(keyed || transmitter.refused() || waits || silent.is_none())
+                && supplied
             {
                 transmitter.send(Order::Recheck);
                 asked_at = now;
             }
             air.set_refused(refused);
+            if let Some(guard) = &transmitter.guard {
+                air.set_counted(guard.used());
+            }
             for fate in air.fates() {
                 let Fate { number, text, .. } = fate;
                 if !fate.sent {
@@ -667,7 +765,7 @@ impl Output for LogOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{source::Heard::*, transmitter::Sink};
+    use crate::{source::Heard::*, transmitter::Sink, txguard::Line};
     use m17_phy::{Complex32, rx::Signal};
     use m17_sys::{StreamFrame, TYPE_VOICE_STREAM};
     use std::{
@@ -1023,7 +1121,7 @@ mod tests {
         let sink = Refusing(Arc::clone(&state));
         let transmitter = Transmitter::with_limit(Box::new(sink), 180_000 * MS);
         let lines = log_of(source, Some(transmitter), |line, stop| {
-            stop.fetch_or(line.contains("works again"), Relaxed);
+            stop.fetch_or(line.contains("the transmit watchdog works"), Relaxed);
         });
         let position = |text: &str| {
             let found = lines.iter().position(|l| l.contains(text));
@@ -1031,8 +1129,365 @@ mod tests {
         };
         let refused = position("transmitting is refused until");
         let echo = position("no echo: transmitting is refused");
-        assert!(refused < echo && echo < position("works again"));
+        assert!(refused < echo && echo < position("the transmit watchdog works"));
         // The second echo is not made up for.
         assert_eq!(*state.lock().unwrap(), (1, 2));
+    }
+
+    /// A sink that counts its starts and its checks, and a board whose guard says every 50 ms
+    /// what `said` holds.
+    struct Guarded {
+        counts: Arc<Mutex<(u32, u32)>>,
+        said: Arc<Mutex<&'static str>>,
+        guard: TxGuard,
+        /// Of the transmitter: `recheck` and `trip`.
+        pauses: Option<[Duration; 2]>,
+    }
+
+    impl Sink for Arc<Mutex<(u32, u32)>> {
+        fn start(&mut self) -> io::Result<()> {
+            self.lock().unwrap().0 += 1;
+            Ok(())
+        }
+        fn write(&mut self, _: &[Complex32]) -> io::Result<()> {
+            Ok(())
+        }
+        fn stop(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn check(&mut self) {
+            self.lock().unwrap().1 += 1;
+        }
+    }
+
+    impl Guarded {
+        fn new() -> Self {
+            let said = Arc::new(Mutex::new("state=ready why=none used=0"));
+            let guard = TxGuard::new("/dev/ttyS9", Instant::now());
+            let (weak, to) = (Arc::downgrade(&said), guard.clone());
+            std::thread::spawn(move || {
+                while let Some(said) = weak.upgrade() {
+                    let text = format!("G1 {} clock=32000000", said.lock().unwrap());
+                    let sum = text.bytes().fold(0, |x, b| x ^ b);
+                    let line = Line::parse(format!("{text}*{sum:02x}").as_bytes());
+                    to.hear(Instant::now(), line.unwrap());
+                    sleep(50 * MS);
+                }
+            });
+            let counts = Arc::default();
+            Guarded {
+                counts,
+                said,
+                guard,
+                pauses: None,
+            }
+        }
+
+        fn with_pauses(recheck: Duration, trip: Duration) -> Self {
+            Guarded {
+                pauses: Some([recheck, trip]),
+                ..Self::new()
+            }
+        }
+
+        /// Follows a script. It gets what to say things to, and what counts.
+        fn log(
+            self,
+            script: impl FnOnce(&SyncSender<Heard>, &dyn Fn(&'static str), &dyn Fn() -> (u32, u32))
+            + Send
+            + 'static,
+        ) -> Vec<String> {
+            let sink = Box::new(self.counts.clone());
+            let mut transmitter = Transmitter::with_limit(sink, 180_000 * MS);
+            transmitter.guard = Some(self.guard.clone());
+            if let Some([recheck, trip]) = self.pauses {
+                (transmitter.recheck, transmitter.trip) = (recheck, trip);
+            }
+            let guard = self.guard.clone();
+            let mut source = Source::spawn(move |send, switches| {
+                let say = |text| {
+                    *self.said.lock().unwrap() = text;
+                    sleep(200 * MS);
+                };
+                sleep(200 * MS);
+                send.send(Connected("a radio".into())).unwrap();
+                script(send, &say, &|| *self.counts.lock().unwrap());
+                send.send(Finished).unwrap();
+                // The guard goes on.
+                while !switches.stop.load(Relaxed) {
+                    sleep(5 * MS);
+                }
+            });
+            source.guard = Some(guard);
+            log_of(source, Some(transmitter), |_, _| ())
+        }
+    }
+
+    #[test]
+    fn a_guard_that_has_tripped_holds_back_what_comes_and_is_told_once() {
+        let lines = Guarded::new().log(|send, say, counts| {
+            say("state=trip why=heartbeat used=0");
+            // The same for a while.
+            sleep(500 * MS);
+            echo(send);
+            sleep(1000 * MS);
+            assert_eq!(counts(), (0, 0));
+            say("state=ready why=none used=0");
+            echo(send);
+            sleep(1500 * MS);
+            assert_eq!(counts(), (1, 0));
+        });
+        let told: Vec<_> = lines.iter().filter(|l| l.starts_with("guard: ")).collect();
+        let tripped = "guard: it switched the transmitter off: no sign of life from the hotspot \
+                       (heartbeat)";
+        assert_eq!(told, [tripped, "guard: all is well again"]);
+        let echoes: Vec<_> = lines.iter().filter(|l| l.contains("ECHO")).collect();
+        assert!(echoes[0].contains("no echo: transmitting is refused"));
+        assert!(echoes[1].ends_with(", echo"));
+    }
+
+    /// The check writes the registers anew.
+    #[test]
+    fn a_guard_that_does_not_know_a_register_gets_a_check() {
+        for why in ["state=ready why=spi used=0", "state=ready why=level used=0"] {
+            let lines = Guarded::new().log(move |_, say, counts| {
+                // As before the first transmission.
+                say("state=ready why=freq used=0");
+                assert_eq!(counts(), (0, 0));
+                say(why);
+                sleep(500 * MS);
+                assert_eq!(counts(), (0, 1));
+            });
+            let told = lines.iter().filter(|l| l.starts_with("guard: "));
+            assert_eq!(told.count(), 1, "{lines:?}");
+        }
+    }
+
+    /// Nothing is written for it, and it is over at once.
+    #[test]
+    fn a_switch_on_the_board_holds_back_what_comes_until_it_is_on_again() {
+        let lines = Guarded::new().log(|send, say, counts| {
+            say("state=ready why=switch used=0");
+            echo(send);
+            sleep(1000 * MS);
+            assert_eq!(counts(), (0, 0));
+            say("state=ready why=none used=0");
+            echo(send);
+            sleep(1500 * MS);
+            assert_eq!(counts(), (1, 0));
+        });
+        let told: Vec<_> = lines.iter().filter(|l| l.starts_with("guard: ")).collect();
+        let off = "guard: transmitting is switched off on the board (switch)";
+        assert_eq!(told, [off, "guard: all is well again"]);
+    }
+
+    #[test]
+    fn without_a_supply_nothing_is_tried_again() {
+        Guarded::new().log(|send, say, counts| {
+            say("state=trip why=stuck used=0");
+            // The radio is measured, or comes back.
+            send.send(Judged).unwrap();
+            send.send(Failed("gone".into())).unwrap();
+            send.send(Connected("a radio".into())).unwrap();
+            echo(send);
+            sleep(500 * MS);
+            assert_eq!(counts(), (0, 0));
+            say("state=ready why=none used=0");
+            sleep(200 * MS);
+            assert_eq!(counts(), (0, 1));
+        });
+    }
+
+    #[test]
+    fn the_time_on_the_air_that_a_guard_counted_counts_here() {
+        let lines = Guarded::new().log(|send, say, counts| {
+            say("state=ready why=none used=600");
+            echo(send);
+            sleep(1000 * MS);
+            assert_eq!(counts(), (0, 0));
+        });
+        let rest = "TX: on the air for 10 of the last 15 minutes";
+        assert!(lines.iter().any(|l| l.starts_with(rest)), "{lines:?}");
+    }
+
+    /// At once, but then only now and then, however often the guard changes its mind.
+    #[test]
+    fn a_guard_that_misses_registers_all_the_time_gets_one_check() {
+        Guarded::new().log(|_, say, counts| {
+            for _ in 0..8 {
+                say("state=ready why=spi used=0");
+                say("state=ready why=none used=0");
+            }
+            assert_eq!(counts(), (0, 1));
+        });
+    }
+
+    /// The write that ended the transmission may have been lost, and it waits for one.
+    #[test]
+    fn a_guard_that_has_tripped_gets_one_more_check() {
+        let (rare, soon) = (600_000 * MS, 600 * MS);
+        Guarded::with_pauses(rare, soon).log(move |send, say, counts| {
+            // This one is over before.
+            say("state=trip why=time used=0");
+            say("state=ready why=none used=0");
+            sleep(2 * soon);
+            assert_eq!(counts(), (0, 0));
+            say("state=trip why=time used=0");
+            assert_eq!(counts(), (0, 0));
+            let deadline = Instant::now() + 10_000 * MS;
+            while counts().1 == 0 {
+                assert!(Instant::now() < deadline, "it waits for ever");
+                sleep(10 * MS);
+            }
+            say("state=ready why=none used=0");
+            echo(send);
+            sleep(1000 * MS);
+            assert_eq!(counts(), (1, 1));
+            // Again and again, and then for long.
+            for _ in 0..3 {
+                say("state=trip why=time used=0");
+                sleep(2 * soon);
+                assert_eq!(counts(), (1, 1));
+                say("state=ready why=none used=0");
+            }
+        });
+        // Only a start of the board helps.
+        Guarded::with_pauses(rare, soon).log(move |_, say, counts| {
+            say("state=trip why=stuck used=0");
+            sleep(2 * soon);
+            assert_eq!(counts(), (0, 0));
+        });
+        let sink = Box::new(Arc::<Mutex<_>>::default());
+        let transmitter = Transmitter::with_limit(sink, 180_000 * MS);
+        assert_eq!(transmitter.trip, 11_000 * MS);
+        assert_eq!(transmitter.recheck, 300_000 * MS);
+    }
+
+    /// Less and less often, and only while it may help.
+    #[test]
+    fn a_guard_that_goes_on_refusing_gets_later_checks_only_if_they_help() {
+        let later = |said: &'static str, want: std::ops::RangeInclusive<u32>| {
+            let guarded = Guarded::with_pauses(500 * MS, 600_000 * MS);
+            guarded.log(move |_, say, counts| {
+                // The first pause is not that of the start of the program.
+                sleep(700 * MS);
+                say(said);
+                sleep(200 * MS);
+                assert_eq!(counts(), (0, 0));
+                // After 500, 1500 and 3500 ms.
+                sleep(2000 * MS);
+                let checks = counts().1;
+                assert!(want.contains(&checks), "{said}: {checks}");
+            });
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| later("state=trip why=heartbeat used=0", 1..=2));
+            // Without a supply there is nothing to check.
+            scope.spawn(|| later("state=trip why=stuck used=0", 0..=0));
+            scope.spawn(|| later("state=ready why=switch used=0", 0..=0));
+        });
+    }
+
+    #[test]
+    fn that_a_guard_switched_off_is_never_hidden_by_the_rest() {
+        let now = Instant::now();
+        let mut complaints = Complaints::default();
+        let trip = News::Trouble {
+            tripped: true,
+            why: Why::Heartbeat,
+            clock_hz: None,
+        };
+        let mut told = |n, news| (0..n).filter_map(|_| complaints.line(now, news)).count();
+        assert_eq!(told(500, News::Nothing), 20);
+        assert_eq!(told(7, trip), 7);
+        assert_eq!(told(500, trip), 13);
+        assert_eq!(complaints.hidden(now + 59_000 * MS).count(), 0);
+        let hidden: Vec<_> = complaints.hidden(now + 60_000 * MS).collect();
+        assert_eq!(
+            hidden,
+            [
+                "guard: it switched the transmitter off 487 more times",
+                "guard: 480 more lines are not in the log"
+            ]
+        );
+        assert_eq!(complaints.hidden(now + 120_000 * MS).count(), 0);
+    }
+
+    /// Only that the transmitter has to wait is said, and not the same again after the pause.
+    #[test]
+    fn the_end_of_a_pause_after_a_guard_that_lets_nothing_out_is_not_in_the_log() {
+        let guarded = Guarded::new();
+        let guard = guarded.guard.clone();
+        let lines = guarded.log(move |_, _, _| {
+            // The pause of 5 minutes has begun long ago, and ends soon.
+            let then = Instant::now() - 299_400 * MS;
+            for _ in 0..2 {
+                guard.keeps(then - 3000 * MS, then).unwrap();
+            }
+            sleep(300 * MS);
+            assert!(guard.refusal(Instant::now()).is_some());
+            sleep(700 * MS);
+            assert_eq!(guard.refusal(Instant::now()), None);
+        });
+        let last = lines.iter().rfind(|l| l.starts_with("guard: ")).unwrap();
+        assert!(last.ends_with("so the next one has to wait"), "{lines:?}");
+    }
+
+    /// It may be broken, or somebody else's.
+    #[test]
+    fn a_guard_that_changes_its_mind_all_the_time_does_not_fill_the_log() {
+        let lines = Guarded::new().log(|_, say, _| {
+            for _ in 0..15 {
+                say("state=ready why=inhibit used=0");
+                say("state=ready why=none used=0");
+            }
+        });
+        let told: Vec<_> = lines.iter().filter(|l| l.starts_with("guard: ")).collect();
+        assert_eq!(told.len(), 20, "{told:?}");
+        assert!(told[19].ends_with("; no more of these for a minute"));
+    }
+
+    /// As with an SX1255, whose sample rate has to be measured first.
+    #[test]
+    fn a_transmitter_that_refuses_from_the_start_is_checked_once_that_may_help() {
+        struct Waiting(Arc<AtomicBool>, Arc<Mutex<u32>>, bool);
+        impl Sink for Waiting {
+            fn start(&mut self) -> io::Result<()> {
+                *self.1.lock().unwrap() += 1;
+                Ok(())
+            }
+            fn write(&mut self, _: &[Complex32]) -> io::Result<()> {
+                Ok(())
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn refusal(&self) -> Option<String> {
+                (!self.2).then(|| "nobody knows".into())
+            }
+            fn check(&mut self) {
+                self.2 = self.0.load(Relaxed);
+            }
+        }
+        let (known, starts) = (Arc::<AtomicBool>::default(), Arc::default());
+        let sink = Waiting(known.clone(), Arc::clone(&starts), false);
+        let transmitter = Transmitter::with_limit(Box::new(sink), 180_000 * MS);
+        let source = Source::spawn(move |send, switches| {
+            sleep(300 * MS);
+            send.send(Connected("a radio".into())).unwrap();
+            echo(send);
+            sleep(1500 * MS);
+            known.store(true, Relaxed);
+            send.send(Judged).unwrap();
+            while !switches.stop.load(Relaxed) {
+                sleep(5 * MS);
+            }
+        });
+        let lines = log_of(source, Some(transmitter), |line, stop| {
+            stop.fetch_or(line.contains("the transmit watchdog works"), Relaxed);
+        });
+        let at = |text: &str| lines.iter().position(|l| l.contains(text)).unwrap();
+        assert!(at("is refused until") < at("no echo: transmitting is refused"));
+        assert_eq!(*starts.lock().unwrap(), 0);
     }
 }

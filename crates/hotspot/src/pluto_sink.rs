@@ -242,7 +242,7 @@ mod tests {
         t.send(Order::Check);
         wait(|| !t.refused());
         transmit_once(&t);
-        assert!(t.note().unwrap().contains("works again"));
+        assert!(t.note().unwrap().contains("the transmit watchdog works"));
         assert_eq!((t.note(), fake.board().on_air.len()), (None, 3));
         assert!(fake.board().is_off() && fake.board().mistakes.is_empty());
     }

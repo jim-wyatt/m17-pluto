@@ -154,6 +154,8 @@ now receive and transmit with this radio, but none of this has been tried on a c
   [the configuration](docs/configuration.md#the-sx1255-board) says so. SPI and the reset
   pin work in an emulated Raspberry Pi with its own Linux and the board's overlay. The
   samples need the board, as the emulator has no clock for them.
+- **The crystal (done in software).** The hotspot measures how fast the samples come, and
+  does not transmit with a crystal that is not the right kind.
 - **Transmitting, with a watchdog (done in software).** The same ten channels, time
   limits, power limit and off-by-default rule as for the Pluto. A program of its own
   switches the chip off when the hotspot hangs or ends, and the hotspot does not transmit

@@ -809,6 +809,16 @@ fn an_sx1255_has_limits_of_its_own() {
             "[transmit]\ngain_db = -19.9",
             "transmit.gain_db must be -39 to -20 with an SX1255",
         ),
+        (
+            "ip:192.168.2.1",
+            "guard_port = \"/dev/ttyS1\"",
+            "radio.guard_port is only for an SX1255, uri = \"sx1255:\"",
+        ),
+        (
+            "sx1255:",
+            "guard_port = \"ttyS1\"",
+            "radio.guard_port must be a serial device, such as /dev/ttyS1",
+        ),
         // A typing error of 2.0, and what puts 441.025 on the calling frequency.
         ("sx1255:", "ppm = 20.0", "radio.ppm must be -3 to 3 with an"),
         (
@@ -839,6 +849,10 @@ fn an_sx1255_has_limits_of_its_own() {
     }
     parse("sx1255:", "frequency_mhz = 400.02\ngain_db = 78.0").unwrap();
     parse("sx1255:", "ppm = 3.0\n[transmit]\ngain_db = -39.0").unwrap();
+    for port in ["", "/dev/ttyS1"] {
+        let radio = parse("sx1255:", &format!("guard_port = \"{port}\"")).unwrap();
+        assert_eq!(radio.radio.guard_port, port);
+    }
     parse("ip:192.168.2.1", "ppm = -25.0").unwrap();
     parse("ip:192.168.2.1", "frequency_mhz = 145.0\ngain_db = -10.0").unwrap();
 }

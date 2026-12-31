@@ -6,7 +6,25 @@ All notable changes to this project are written here. The layout follows
 
 ## [Unreleased]
 
-Nothing yet that a user would notice.
+### With a Pluto
+
+- After the watchdog has failed its check, the hotspot checks it again after 5, 10, 20 and 40
+  minutes and then every hour, instead of every 5 minutes.
+  The log then says `the transmit watchdog works` where it said `works again`.
+- `bert_tx` also waits after sending if the last check of the watchdog failed.
+- The JSON of the status page has a new key, `guard`. It is `null` with a Pluto.
+
+### In the source, never tried on hardware
+
+- With the M17 Project's SX1255 board, the hotspot measures the board's crystal before it
+  transmits, and transmits nothing with a wrong one. So it cannot transmit in about the first
+  11 s.
+- With that board the hotspot also starts without its watchdog, and then only receives.
+- It works with an SX1255 board that has a
+  [transmit guard of its own](docs/configuration.md#a-board-with-a-transmit-guard):
+  it gives that guard a sign of life, and shows what it reports.
+- Bench tools for an SX1255: `pace` prints how fast its samples come, and `signal_tx` sends
+  test signals into a dummy load.
 
 ## [0.1.0-alpha.1] - 2026-12-31
 

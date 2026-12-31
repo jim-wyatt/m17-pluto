@@ -126,6 +126,8 @@ pub struct Air {
     on_air: Option<Instant>,
     /// Start and end of those before, as far as they count for `MAX_ON_AIR`.
     past: VecDeque<(Instant, Instant)>,
+    /// How much a board's own transmit guard counted of the same, and when.
+    counted: Option<(Instant, Duration)>,
     /// `MAX_ON_AIR` is used up.
     resting: bool,
     /// The transmitter would refuse to start.
@@ -156,6 +158,7 @@ impl Air {
             deaf_until: None,
             on_air: None,
             past: VecDeque::new(),
+            counted: None,
             resting: false,
             refused: false,
             cut: false,
@@ -202,12 +205,24 @@ impl Air {
         self.resting
     }
 
-    /// How long the transmitter was on during the last `WINDOW`.
+    /// What somebody else counted at that time, who may remember more. It never makes ours
+    /// less.
+    pub fn set_counted(&mut self, counted: Option<(Instant, Duration)>) {
+        self.counted = counted;
+    }
+
+    /// How long the transmitter was on during the last `WINDOW`, by the larger count.
     fn used(&self, now: Instant) -> Duration {
         let since = self.on_air.map(|start| (start, now));
         let all = self.past.iter().copied().chain(since);
-        all.map(|(start, end)| (end - start).min(WINDOW.saturating_sub(now - end)))
-            .sum()
+        let own = all.map(|(start, end)| (end - start).min(WINDOW.saturating_sub(now - end)));
+        let other = self.counted.map_or(Duration::ZERO, |(at, counted)| {
+            let on = self
+                .on_air
+                .map(|start| now.saturating_duration_since(start.max(at)));
+            counted + on.unwrap_or_default()
+        });
+        own.sum::<Duration>().max(other)
     }
 
     fn worn_out(&self, now: Instant) -> bool {

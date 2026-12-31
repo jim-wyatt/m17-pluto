@@ -170,7 +170,8 @@ far; the count begins anew after an end marker. `--file` counts in a recording m
 
 #### Send one, into a load
 
-**`bert_tx` TRANSMITS with a Pluto.** The test carries no callsign, so it is for a dummy
+**`bert_tx` TRANSMITS with a Pluto.** With an SX1255, [`signal_tx`](#plain-signals-for-an-analyser)
+sends the same. The test carries no callsign, so it is for a dummy
 load and never for an antenna. It takes the
 hotspot's configuration, with `enabled = true` under `[transmit]`, and a time of 1 to 179
 seconds. `dummy-load` says that there is a load on the transmit port:
@@ -223,23 +224,103 @@ the chip.
 
 **Until step 4.5 is measured, do not leave a hotspot with `--transmit` alone on an
 antenna**, also if nothing is to be sent. Every 4 to 5 minutes its check of the watchdog has
-the transmit oscillator on for 0.5 to 0.8 s, and nobody knows yet what leaks out.
+the transmit oscillator on for 0.5 to 0.8 s, or for up to 2 s if the watchdog does not
+answer, and nobody knows yet what leaks out.
 
 | Step | Run | Pass |
 |---|---|---|
 | 4.1 The board is found | `ls /dev/spidev0.0`; `gpioinfo \| grep SX1255`; `arecord -l`; `aplay -l` | Each shows the board. The card is called `SX1255`, with recording as device 0 and playing as device 1 |
-| 4.2 Receive | The hotspot without `--transmit` | `radio: SX1255, ...`, which also means that its registers read back and that the reset pin works. No `overrun` in an hour |
+| 4.2 Receive | The hotspot without `--transmit` | `radio: SX1255, ...`, which also means that its registers read back and that the reset pin works. No `overrun` in an hour. In the first 20 s it does not say that the chip `sends about ... samples a second and not 125000`. While it runs, `cat /proc/asound/SX1255/pcm0c/sub0/hw_params` shows what the driver has granted: on a Raspberry Pi a `buffer_size` of 65536 and a `period_size` of 4096. Others may grant less, such as 4096 and 512: that works, but then step 4.4a counts all the more. Write both down. In `status` there, `hw_ptr` moves in steps of 512 at most, and not only in whole periods if those are longer. Over 100 s by a clock that is known to be right, it grows by 12,500,000 to 0.1 %. The measurement of the crystal depends on all of that |
 | 4.3 A handheld | Steps 3.1 and 3.2 with the hotspot | Your callsign, and not a mirror image: a wrong order of I and Q decodes nothing. Write down the best `gain_db` |
 | 4.4 The watchdog alone | Start it, stop the hotspot, reset the chip: with `gpioset`, set the pin `SX1255_RESET` to 1 and then back to 0, as the chip does nothing while it is 1. Then set register 0x00 to 0x05 with the board's own tool | It reads 0x01 again within a second. In the log is no line, as nothing was on the air |
-| 4.5 **TRANSMITS**, by mistake at most: the check | `--transmit`, and nothing to send. Another receiver at the load, or close to it | The hotspot starts. Write down what is heard on the channel during the check, 0.5 to 0.8 s at the start and every 4 to 5 minutes. The datasheet does not say how much the switched-off amplifier lets through |
+| 4.4a The measurement goes on | The hotspot ends. [`pace`](#the-pace-of-the-samples) for an hour, with all processors busy: `stress-ng --cpu 0 --io 2` | All measurements fit, no sample is lost, and the longest time without a measurement is below 15 s. If not, [give the hotspot its right](configuration.md#so-that-no-samples-are-lost) to run ahead of others, and try again. Write down both |
+| 4.4b A wrong pace is refused | `pace` with another sound card at 96000 samples a second, for a minute | About `96000 a second, does NOT fit` each time |
+| 4.5 **TRANSMITS**, by mistake at most: the check | `--transmit`, and nothing to send. Another receiver at the load, or close to it | About 11 s after `radio: SX1255, ...` comes `TX: the transmit watchdog works`. Write down what is heard on the channel during the check, 0.5 to 0.8 s just before that line and every 4 to 5 minutes. The datasheet does not say how much the switched-off amplifier lets through |
 | 4.6 Receive during the check | As 4.5, with a handheld that begins to send just then | Its callsign appears as usual |
+| 4.6a The buffer that is played from | With the hotspot receiving, and nothing sent: `aplay -D hw:SX1255,1 -t raw -f S32_LE -c 2 -r 48000 --period-size=1024 --buffer-size=16384 /dev/zero`, as the hotspot does it. The transmitter stays off. End it with Ctrl-C | While it runs, `hw_params` in `/proc/asound/SX1255/pcm1p/sub0` shows what the driver has granted: on a Raspberry Pi a `buffer_size` of 16384 and a `period_size` of 1024. Others may grant less, such as 4096 and 512. Write down both, and how large the steps are in which `hw_ptr` moves in `status` there. With a buffer of more than 24576 the hotspot does not transmit, and says so |
 | 4.7 **TRANSMITS**: the first time | `gain_db = -39.0`, one echo of 15 s | `TX: end`, no `samples came too late`, no `something switched the transmitter off` |
 | 4.8 **TRANSMITS**: another receiver | As 4.7, received by SDRangel or a handheld | It decodes. Write down the frequency error with `ppm = 0.0`, the deviation, the level of the other sideband, of the carrier in the middle, at 125 kHz and its multiples, and of the harmonics |
-| 4.9 **TRANSMITS**: the carrier | As 4.7. Look at the first 0.13 s, before the signal begins | Its level below the signal is written down. The datasheet gives 8 dB below a signal at -10 dBFS, before a calibration that the hotspot does not do. That would be about 15 dB below ours, and may cost others some range |
+| 4.9 **TRANSMITS**: the carrier | As 4.7. Look at the first 0.1 s, before the signal begins | Its level below the signal is written down. The datasheet gives 8 dB below a signal at -10 dBFS, before a calibration that the hotspot does not do. That would be about 15 dB below ours, and may cost others some range |
 | 4.10 **TRANSMITS**: power | `gain_db` at -39, -30 and -20, a power meter in place of the load | Written down. -20 should be about -15 dBm, and no more than -10 |
 | 4.11 **TRANSMITS**: something hangs or is killed | During a transmission: `kill -9` the hotspot; `kill -STOP` the hotspot; `kill -STOP` its `aplay` | Off within a second, 3 times of 3, and the log of the watchdog says `no samples` |
-| 4.12 **TRANSMITS**: the watchdog is stopped | With the hotspot running and nothing sent or heard: `systemctl stop sx1255-watchdog`, and wait for the refusal. Then `systemctl start sx1255-watchdog`, and wait again. Then `kill -STOP` the watchdog, and wait 10 s | The log says that transmitting is refused, before anything is sent. That can take until the next check, about 5 minutes; a transmission before it would run without a watchdog. After the start, up to 5 minutes later: `the transmit watchdog works again`. After `kill -STOP`, `systemctl status` shows that systemd has started it again |
+| 4.12 **TRANSMITS**: the watchdog is stopped | With the hotspot running and nothing sent or heard: `systemctl stop sx1255-watchdog`, and wait for the refusal. Then `systemctl start sx1255-watchdog`, and wait again. Then `kill -STOP` the watchdog, and wait 10 s | The log says that transmitting is refused, before anything is sent. That can take until the next check, about 5 minutes; a transmission before it would run without a watchdog. After the start, at the next check: `the transmit watchdog works`. The checks come 5, 15, 35 and 75 minutes after the refusal, and then every hour. After `kill -STOP`, `systemctl status` shows that systemd has started it again |
 | 4.13 **TRANSMITS**: the system goes down | During a transmission: `systemctl reboot`; then `reboot -f` | The first ends in silence. For the second, write down how long the carrier stays |
+
+A board [with a transmit guard](configuration.md#a-board-with-a-transmit-guard) needs these
+too, with the same load, before it ever gets an antenna. They have not been tried either.
+
+| Step | Run | Pass |
+|---|---|---|
+| 4.14 **TRANSMITS**: the sign of life | A logic analyser on `SX1255_TX_KEEPALIVE`. One echo of 15 s, and one as short as you can | Low before and after. During both: the first change in the first 0.1 s, then one about every 40 to 50 ms, none sooner than 20 ms and none later than 120 ms. If the computer is busy with something else, take the best of up to five, and none later than 400 ms in any. At the end it goes low, if it is not, only after the transmitter is off |
+| 4.15 **TRANSMITS**: it stops | As 4.11, with the watchdog stopped by `kill -STOP` just before, so that only the guard is left. The one with `aplay` counts most | The line stands still at once, and with `aplay` stopped as soon as what waits in the sound card is played: the `buffer_size` of step 4.6a divided by 125000, so 131 ms with 16384, 33 ms with 4096, and 196 ms with 24576, the largest that the hotspot transmits from. Off within a second, and `guard: it switched the transmitter off: ... (heartbeat)` if the hotspot still runs |
+| 4.16 No line | `radio.guard_port` set while another program holds the line, for example `gpioset` | It receives, says why, and transmits nothing |
+| 4.17 The reports | `radio.guard_port` set. Pull the wire of the serial port for 15 s, and put it back | `guard: nothing comes from it on ...` after about 3 s. After 10 s an echo is refused. Then `guard: all is well again` |
+| 4.18 **TRANSMITS**: the board forbids it | If the board has a switch for that: off, and an echo. Then on, and another. Then off during one | The first is refused with `(switch)`, the second goes out, and the third ends within 2 s |
+| 4.18a **TRANSMITS**: the guard notices | Ten echoes, the second right after the first. Write down when the line goes high for the first time in each, and when the guard's first report with `state=on` comes, from a copy of the serial port | The report comes well below 2 s after the start each time, and no transmission ends by itself. The hotspot ends one that the guard has not noticed after 2 s |
+| 4.18b **TRANSMITS**: each word | Bring about each reason that the guard has, one at a time, as its own description says | The log and the status page name it as in [this list](troubleshooting.md#guard--or-tx--has-to-wait-), and nothing goes out |
+
+### The pace of the samples
+
+`pace` measures how fast the samples of an SX1255 come, as the hotspot does before it may
+transmit, and prints each result. It never transmits. The hotspot must not run at the same time.
+
+```bash
+cargo run --release -p m17-radio --example pace -- 3600
+cargo run --release -p m17-radio --example pace -- 60 CARD 96000
+```
+
+The second one records from another sound card. `arecord -l` shows its name.
+
+### Plain signals for an analyser
+
+**`signal_tx` TRANSMITS with an SX1255.** It sends one steady signal, so that an analyser can
+show what the board adds to it. Nothing in it says who sends, so it is for a dummy load and
+**never for an antenna**. It has not been tried with a chip yet. The hotspot must not run at
+the same time.
+
+```bash
+cargo run --release -p hotspot --example signal_tx -- hotspot.toml 30 tone --transmit dummy-load
+```
+
+It takes the hotspot's configuration, with `uri = "sx1255:"` and `enabled = true` under
+`[transmit]`, a time of 1 to 179 seconds, and one of these:
+
+| Signal | On an analyser |
+|---|---|
+| `carrier` | One line on the channel. **The chip's own oscillator is on the channel, too, and leaks out there.** Nobody can tell the two apart: leakage 15 dB below the carrier would make its level wrong by up to 1.4 dB one way or 1.7 dB the other. It is for the frequency, the power, the harmonics and the noise beside the carrier, and says nothing about the leakage |
+| `tone` | One line 1.6 kHz above the channel, as strong as the `carrier`. What is on the channel is the leakage. What is 1.6 kHz below it is the image, which comes from I and Q that are not quite equal, or not quite 90 degrees apart |
+| `m17` | M17's bit error rate test, which [`bert`](#bit-error-rate) counts errors in |
+
+The tone itself has weaker lines beside it, every 4.8 kHz and 74 dB or more below it. The
+nearest are 3.2 kHz below the channel and 6.4 kHz above it. Anything stronger, or elsewhere,
+comes from the board. All three signals have the
+same amplitude as the hotspot's, 0.7 of what the chip takes, and `gain_db` sets the power.
+
+It goes the hotspot's own way to the radio, with the ten channels, at most -20 dB, 180 s, the
+[watchdog](configuration.md#transmit-with-the-sx1255-board) and the sign of life for a
+transmit guard. So it also waits about 11 s until the sample rate is measured and the watchdog
+checked. If anything refuses, it says `error: ...` and ends with exit code 1, and
+nothing has been sent. The limit of 10 minutes in any 15 is not part of that way. In place of
+it, the tool waits after sending for three quarters of the time that the transmitter was on. If
+it is not sure that the transmitter is off, it says so before and after that wait, and Ctrl-C
+ends it at once.
+
+Ctrl-C ends the signal early. **Wait until it says that the transmitter is off.** A second
+Ctrl-C does not wait: the transmitter may still be on until the watchdog switches it off. If
+in doubt, pull the Raspberry Pi's plug.
+
+With `--transmit --tx-iq FILE` in place of `--transmit dummy-load` it writes the signal to a
+file, as `bert_tx` does, and uses no radio.
+
+For these steps an analyser with a 50 ohm input, and the attenuation that it needs, takes the
+place of the load. Do steps 4.1 to 4.7 first.
+
+| Step | Run | Pass |
+|---|---|---|
+| 4.19 **TRANSMITS**: a plain carrier | `carrier` for 30 s, with `gain_db = -39.0` | It says `sent 30.0 s; the transmitter is off`, and the analyser shows nothing after that. Write down the frequency, which has steps of 30.5 Hz, and the level of the carrier and its harmonics |
+| 4.20 **TRANSMITS**: leakage and image | `tone` for 30 s, at `gain_db` -39, -30 and -20, with a resolution of 300 Hz or less | Written down for each, in dB below the line: what is on the channel, what is 1.6 kHz below it, and any other line within 12.5 kHz. The leakage should be about what step 4.9 found |
+| 4.21 **TRANSMITS**: it ends when it has to | `carrier` for 60 s, Ctrl-C after 5 s. Then the same with `systemctl stop sx1255-watchdog` before it | The first: off at once, and it says so. The second: `error: transmitting is refused: the transmit watchdog is not running`, and nothing on the analyser |
+| 4.22 **TRANSMITS**: bits | `m17` for 60 s, received by another radio with [`bert`](#bit-error-rate) | Written down: the errors, and the level at which they begin |
 
 ## SDRangel
 

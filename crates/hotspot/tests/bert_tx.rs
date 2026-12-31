@@ -358,6 +358,6 @@ fn the_pause_can_be_ended_and_says_how_long_is_left() {
     assert_eq!(said.borrow().len(), 1);
     rest::rest(Duration::from_secs(60), || true, say);
     let said = said.borrow();
-    assert!(said[1].starts_with("waiting 45 s with the transmitter off"));
+    assert!(said[1].starts_with("waiting 45 s, "));
     assert!(said[2].contains("again in 45 s"), "{said:?}");
 }
