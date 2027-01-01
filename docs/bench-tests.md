@@ -229,6 +229,7 @@ answer, and nobody knows yet what leaks out.
 
 | Step | Run | Pass |
 |---|---|---|
+| 4.0 What works on this board | [`board_check`](#what-works-on-a-new-board), first with a terminator on the receive connector, then with a signal generator, `--carrier` and `--play-silence` | `0 FAILED`, twice. It takes less than a minute each time. It never transmits. If something failed, repair that first. Keep its log, and compare what is `to compare` with other boards |
 | 4.1 The board is found | `ls /dev/spidev0.0`; `gpioinfo \| grep SX1255`; `arecord -l`; `aplay -l` | Each shows the board. The card is called `SX1255`, with recording as device 0 and playing as device 1 |
 | 4.2 Receive | The hotspot without `--transmit` | `radio: SX1255, ...`, which also means that its registers read back and that the reset pin works. No `overrun` in an hour. In the first 20 s it does not say that the chip `sends about ... samples a second and not 125000`. While it runs, `cat /proc/asound/SX1255/pcm0c/sub0/hw_params` shows what the driver has granted: on a Raspberry Pi a `buffer_size` of 65536 and a `period_size` of 4096. Others may grant less, such as 4096 and 512: that works, but then step 4.4a counts all the more. Write both down. In `status` there, `hw_ptr` moves in steps of 512 at most, and not only in whole periods if those are longer. Over 100 s by a clock that is known to be right, it grows by 12,500,000 to 0.1 %. The measurement of the crystal depends on all of that |
 | 4.3 A handheld | Steps 3.1 and 3.2 with the hotspot | Your callsign, and not a mirror image: a wrong order of I and Q decodes nothing. Write down the best `gain_db` |
@@ -258,6 +259,140 @@ too, with the same load, before it ever gets an antenna. They have not been trie
 | 4.18 **TRANSMITS**: the board forbids it | If the board has a switch for that: off, and an echo. Then on, and another. Then off during one | The first is refused with `(switch)`, the second goes out, and the third ends within 2 s |
 | 4.18a **TRANSMITS**: the guard notices | Ten echoes, the second right after the first. Write down when the line goes high for the first time in each, and when the guard's first report with `state=on` comes, from a copy of the serial port | The report comes well below 2 s after the start each time, and no transmission ends by itself. The hotspot ends one that the guard has not noticed after 2 s |
 | 4.18b **TRANSMITS**: each word | Bring about each reason that the guard has, one at a time, as its own description says | The log and the status page name it as in [this list](troubleshooting.md#guard--or-tx--has-to-wait-), and nothing goes out |
+
+### What works on a new board
+
+`board_check` tells in about half a minute what works on a board with an SX1255, and what does
+not. **It never transmits**: the first thing that it does to the chip is to switch the
+transmitter off, and it can neither switch any part of it on nor raise its gain above the lowest.
+It plays nothing, unless you say `--play-silence`: then it plays zeros, and only zeros, and the
+transmitter stays off all the same. It has not been tried with a real chip yet. The hotspot must
+not run at the same time.
+
+**Stop a hotspot that is started again when it ends**, or it comes back in the middle:
+
+- With the [scripts for BusyBox's init](configuration.md#the-sx1255-board),
+  `/etc/init.d/S90hotspot stop`, and afterwards `start`. `kill` is not enough: the script starts it
+  again, after 10 s if its settings do not allow transmitting, and otherwise after 5 minutes.
+  `/etc/init.d/S90hotspot status` has to say `not running`, and not that it will be started.
+- With systemd, stop the service that you have made for it.
+
+The watchdog can go on: it leaves a chip alone whose transmitter is off.
+
+```bash
+cargo run --release -p hotspot --example board_check
+cargo run --release -p hotspot --example board_check -- --label "board 3" --json boards.jsonl --carrier 441000000
+```
+
+It looks for what the overlay of M17's board brings: `/dev/spidev0.0`, a GPIO line named
+`SX1255_RESET`, and a sound card named `SX1255`. An evaluation kit needs its wires on the same
+pins. Any other computer needs a device tree that gives these names. A Raspberry Pi with little memory builds this slowly. On another computer with the
+[tools for that](../CONTRIBUTING.md), this makes the program for a 64-bit system, as
+`target/aarch64-unknown-linux-gnu/release/examples/board_check`:
+
+```bash
+cargo zigbuild --release -p hotspot --example board_check --target aarch64-unknown-linux-gnu.2.31
+```
+
+For a 32-bit system, take `armv7-unknown-linux-gnueabihf.2.25`.
+
+| Option | What it adds |
+|---|---|
+| `--label NAME` | A name for this board, for the log |
+| `--json FILE` | Adds one line to the file, with every check and every number. So one file can have all boards |
+| `--carrier HZ` | Looks for a signal generator's plain carrier at that frequency, 400020000 to 510000000. **About -60 dBm on the receive connector. Above 0 dBm nothing is right, and above +6 dBm the chip may break**, by its datasheet. Never a handheld |
+| `--guard PORT` | Listens to the [transmit guard](configuration.md#a-board-with-a-transmit-guard) of a board that has one, such as `/dev/ttyS1` |
+| `--hours N` | Goes on receiving for so long, and gives each gap, each loss of lock and each reset of the chip a line with its time |
+| `--play-silence` | Plays zeros for about 5 seconds, as the hotspot plays what it transmits. See [below](#play-silence) |
+
+Each check prints one line. After `FAILED` and `to compare` comes what to look at, the most likely
+first.
+
+| A line begins with | Meaning |
+|---|---|
+| `ok` | As it should be |
+| `FAILED` | Not as the datasheet says, or the hotspot cannot work with it. **Begin with the first line that failed**: what comes later often follows from it |
+| `to compare` | Unusual, but only by a guess: no datasheet has a number for it, and nobody has measured good boards. It is no failure. Compare it with other boards |
+| `note` | Only a number, for the log. Nobody knows yet what is usual, so nothing judges it, and the totals at the end do not count it |
+| `not checked` | What it depends on has failed, the board does not have it, or an option is missing. The line says which |
+
+The exit code is 0 if nothing failed, 1 if something did, and 2 if it could not begin or was
+stopped with Ctrl-C. After one Ctrl-C it puts the chip to sleep and ends. After a second one, or
+`kill -9`, it cleans up nothing: the chip may go on receiving. The transmitter is off then, too,
+as it was all the time.
+
+| It says | What was tried |
+|---|---|
+| `SPI device`, `GPIO lines`, `sound card`, `sound programs`, `kernel's counts`, `bits` | What Linux shows of the board, and whether `arecord` and `aplay` are installed |
+| `SPI answers`, `SPI patterns` | The chip's version, and 4000 values written and read back. It tells apart: always 00, always FF, always the same, moved by one bit, turned round, and single wrong bits |
+| `reset pin` | A register is back at the value that the datasheet gives |
+| `transmit registers` | Those of the transmitter's frequency and filters hold what is written, while the transmitter is off. Afterwards 441.150 MHz is in the chip, and not the 385.778 MHz that a reset leaves |
+| `oscillator`, `receive PLL` | The chip's own signs, at 14 frequencies from 400.02 to 510 MHz, with up to three tries at each. If the chip does not say that its oscillator runs, a lock proves it all the same |
+| `supply` | The chip's own sign while it receives. The datasheet does not say below how many volts it calls the supply low, so a low one is only `to compare` |
+| `lock pin` | The line `RADIO_PLL_LOCK_RX`, if there is one, against the chip's register while it receives. Then once in standby, where nothing can be locked: a pin that is high there may always be high. The datasheet does not say what it is in standby, so that is only `to compare` |
+| `transmitter's lock pin` | Nothing: `RADIO_PLL_LOCK_TX` shows something only while something is transmitted |
+| `guard's reports`, `guard ready` | Only with a transmit guard. If it says something about the board's second sign of life, `guard ready` shows its word: `idle`, `seen`, `miss` or `live`. Only the reason that the guard gives decides whether that is a fault |
+| `sign-of-life pin`, `sign-of-life wire` | The first is only what Linux sees at its own end of the line. The second is `ok` if the guard's reports say `beat=alive` while the line changes and did not before. **Else it is `not checked`, and the wire may be broken.** A guard may count the changes only while the transmitter's amplifier is on, which is bit 3 of register 0x00. This program never switches that on, so with such a guard the wire is always `not checked`. It is then first proven by the first transmission into a load, step 4.7: with a broken wire the guard ends that one if it lasts longer than half a second, and the hotspot says `(heartbeat)`. Step 4.14 shows the rest |
+| `samples`, `sample counter`, `sample rate`, `gaps` | Whether they come, evenly and at 125000 a second |
+| `sound buffer` | How much the sound driver has granted. With less than 100 ms the computer loses samples sooner. That is the kernel's limit and not the board's: some sound drivers grant only small buffers, such as 4096 samples, or 33 ms, in periods of 512. What helps is in [the configuration](configuration.md#so-that-no-samples-are-lost) |
+| `I and Q alive`, `sample format`, `level`, `clipping`, `DC offset`, `I and Q balance` | What the samples look like. The DC offset is judged at a gain of 24 dB, which the hotspot has unless you change it, and the log has it for all |
+| `single spikes` | Samples that fit to neither neighbour, as after a bit that was read wrongly |
+| `gain steps` | With a carrier, each step to 3 dB. Without one, only that the noise rises. If it hardly does, by less than 3 dB, the chip may hear nothing at all: use `--carrier` |
+| `receive path` | Always `not checked`, and only there without `--carrier`: the chip's own noise says nothing about the way from the connector to the chip |
+| `carrier`, `order of I and Q`, `word position`, `image` | Only with `--carrier`. The receiver is also tuned 5 kHz lower, to see to which side the carrier moves. `word position` needs a carrier that is too strong at the highest gain. If it says that none was, raise the level, but stay far below 0 dBm |
+| `chip stays set up`, `transmitter off` | At the end. `transmitter off` also covers the line `SX1255_TX_STATE`, if there is one. An open wire there looks the same as a transmitter that is off |
+| `processor` | The hotspot's receiver on made-up samples. Below 20 % of one core is enough and up to 40 % is tight: a Raspberry Pi that is hot or short of power goes down to 600 MHz, and then needs up to 2.5 times as much |
+
+These can say `FAILED`:
+
+- By the datasheet: `reset pin`, `transmit registers`, `oscillator`, `receive PLL`, `lock pin` while
+  it receives, `image`, and `I and Q balance` with a carrier.
+- As gross faults, for which no datasheet is needed: a wrong bit in `SPI answers` or `SPI patterns`,
+  a dead or very weak channel in `I and Q alive`, bits in the wrong place in `sample format`,
+  `clipping` at a gain of 24 dB or less, no `carrier` at all, a wrong `order of I and Q`, and a
+  `sign-of-life pin` that is not as it was set.
+- As needs of the hotspot: what Linux shows of the board, `samples`, `sample counter`,
+  `sound buffer` if Linux does not say how large it is, `sample rate`, `gaps`, `chip stays set up`,
+  `soak`, fewer than three good `guard's reports`, `guard ready`, `transmitter off`, a `processor`
+  that is too slow in any case, and [with `--play-silence`](#play-silence) `playing silence`,
+  `player's counter`, `sign-of-life logic` with no change at all or more than 400 ms from one to the
+  next, and `recording starts anew` if there is no recording at all.
+- **Any check that needs samples, if they stop in the middle:** the first one that is still missing
+  then says `FAILED`, and why no samples come. That is no fault of what it is named after.
+
+These can only say `to compare`: `supply`, `DC offset`, `gain steps`, `single spikes`,
+`word position`, `I and Q balance` if there is only noise, and how far off the `carrier` is, as nobody
+knows how much of that is the generator's.
+
+Some that can fail can also say `to compare`, if it is less bad: `lock pin` if it is high in standby,
+`oscillator` if the chip does not say that it runs but the synthesizer locks, `guard's reports` with a
+bad line among good ones, `processor` above 40 %, `soak` if one measurement of the rate did not fit,
+`sign-of-life logic` above 120 ms, and `recording starts anew` if the player stalls, or if either of
+the two fails then.
+
+**What it cannot see:** anything of the transmitter but its registers, so neither its power, its
+filters, its lock nor its connector; without `--carrier`, whether anything gets from the connector to
+the chip; how sensitive the receiver is, as the level of the generator is not known
+to it; harmonics and other signals that the board itself makes, if they are not on the channel; a
+crystal that is off by less than the generator is; samples that get lost without Linux noticing;
+without a strong carrier, words that begin one bit early, which only doubles every value; and the
+real speed of SPI, of which Linux tells only the limit that was set.
+
+#### Play silence
+
+With `--play-silence` the program also uses the part of the sound card that would feed the
+transmitter, the way the hotspot does. **The transmitter stays off, its gain stays at the lowest,
+and only zeros are played.**
+
+| It says | What was tried |
+|---|---|
+| `playing silence` | Zeros for 3 seconds without a gap, and how large a buffer the driver has granted, as in [step 4.6a](#the-sx1255-board). With more than 24576 samples the hotspot does not transmit, so that is a failure |
+| `player's counter` | Linux counts what is played, `hw_ptr`, and how large its steps are |
+| `sign-of-life logic` | The hotspot's own code would change the line of a transmit guard in time with that count. The line itself is not touched |
+| `recording starts anew` | The recording ends and begins again while the zeros are played. The player goes on, or it stalls, or there is an error. That is up to the kernel's driver and not to the board, so write it down. The zeros come from a thread of their own, so a recorder that begins slowly does not let the player run dry. It is `FAILED` only if the recording fails before that, and then nothing is said about the player |
+
+**It does not show that the data wire into the chip works.** The chip does not say what it hears
+there. Only [step 4.7](#the-sx1255-board) and those after it can.
 
 ### The pace of the samples
 

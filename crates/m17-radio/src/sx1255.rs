@@ -72,42 +72,42 @@ const TX_AMPLITUDE: f32 = 0.7;
 /// The watchdog has to act within this time. It needs 0.5 to 0.8 s.
 pub const WATCHDOG: Duration = Duration::from_secs(2);
 
-pub(crate) const MODE: u8 = 0x00;
+pub const MODE: u8 = 0x00;
 /// The bits of `MODE` that mean something. The datasheet calls the others unused, and does
 /// not promise what they read.
-pub(crate) const MODE_BITS: u8 = 0x0F;
-const RX_FREQUENCY: u8 = 0x01;
-const TX_FREQUENCY: u8 = 0x04;
+pub const MODE_BITS: u8 = 0x0F;
+pub const RX_FREQUENCY: u8 = 0x01;
+pub const TX_FREQUENCY: u8 = 0x04;
 /// The lowest byte of the transmitter's frequency. The watchdog counts here each time it
 /// has switched off, when nobody hears that. It is set anew for each transmission.
 pub(crate) const MARK: u8 = 0x06;
-const VERSION: u8 = 0x07;
-pub(crate) const TX_GAIN: u8 = 0x08;
-const TX_TANK: u8 = 0x09;
-const TX_FILTER: u8 = 0x0A;
-const TX_TAPS: u8 = 0x0B;
-const RX_GAIN: u8 = 0x0C;
-const RX_FILTER: u8 = 0x0D;
+pub const VERSION: u8 = 0x07;
+pub const TX_GAIN: u8 = 0x08;
+pub const TX_TANK: u8 = 0x09;
+pub const TX_FILTER: u8 = 0x0A;
+pub const TX_TAPS: u8 = 0x0B;
+pub const RX_GAIN: u8 = 0x0C;
+pub const RX_FILTER: u8 = 0x0D;
 const RX_PLL: u8 = 0x0E;
 const LOOPBACK: u8 = 0x10;
-const STATUS: u8 = 0x11;
+pub const STATUS: u8 = 0x11;
 const I2S: u8 = 0x12;
-const BRIDGE: u8 = 0x13;
+pub const BRIDGE: u8 = 0x13;
 
 /// Oscillator on, the rest off.
-const STANDBY: u8 = 1 << 0;
-const RECEIVE: u8 = STANDBY | 1 << 1;
+pub const STANDBY: u8 = 1 << 0;
+pub const RECEIVE: u8 = STANDBY | 1 << 1;
 /// All of the transmitter but the amplifier at its end.
 const TX_FRONT: u8 = 1 << 2;
 /// That amplifier. Nothing goes out without it.
 pub(crate) const TX_DRIVER: u8 = 1 << 3;
-pub(crate) const TX_PARTS: u8 = TX_FRONT | TX_DRIVER;
+pub const TX_PARTS: u8 = TX_FRONT | TX_DRIVER;
 /// In `LOOPBACK`: no loopback, and the output on for the clock of the samples.
 const CLOCK_OUT: u8 = 1 << 1;
-const V1A: u8 = 0x11;
+pub const V1A: u8 = 0x11;
 const TX_LOCKED: u8 = 1 << 0;
-const RX_LOCKED: u8 = 1 << 1;
-const I2S_ERROR: u8 = 1 << 1;
+pub const RX_LOCKED: u8 = 1 << 1;
+pub const I2S_ERROR: u8 = 1 << 1;
 
 /// Not what a reset leaves in `RX_FREQUENCY`, which is 0xC0.
 const BEFORE_RESET: u8 = 0x3F;
@@ -175,7 +175,8 @@ impl Gain {
         self.lna_db + self.pga_db
     }
 
-    fn register(self) -> io::Result<u8> {
+    /// For `RX_GAIN`.
+    pub fn register(self) -> io::Result<u8> {
         // Codes 0 and 7 are not allowed.
         let lna = match self.lna_db {
             48 => 1,
@@ -192,6 +193,44 @@ impl Gain {
         }
         // Bit 0 is the input impedance of 200 ohms, as after a reset.
         Ok((lna << 5) | ((self.pga_db / 2) << 1) | 1)
+    }
+}
+
+/// What the registers hold while the chip receives.
+pub struct Receiving {
+    /// From `RX_FREQUENCY` on. The new frequency counts from the last of these bytes on.
+    pub frequency: [u8; 3],
+    /// The others, in this order, and `MODE` last. The rate must not change while it
+    /// receives: tejeez/sxxcvr has seen I and Q change places.
+    pub registers: [(u8, u8); 7],
+    /// Where the channel then is in the received samples, in Hz.
+    pub shift_hz: f64,
+}
+
+impl Receiving {
+    pub fn new(settings: &Settings) -> io::Result<Self> {
+        let (word, shift_hz) = tune(settings.channel_hz, settings.ppm)?;
+        let [_, high, middle, low] = word.to_be_bytes();
+        Ok(Receiving {
+            frequency: [high, middle, low],
+            registers: [
+                (RX_GAIN, settings.gain.register()?),
+                // For less than 100 kHz, the recommended trim, and the narrowest filter in
+                // front of the converter, 500 kHz.
+                (RX_FILTER, 1 << 5 | 5 << 2 | 3),
+                // The narrowest, 75 kHz.
+                (RX_PLL, 0),
+                (LOOPBACK, CLOCK_OUT),
+                // The crystal / (8 * 2^5), see `SAMPLE_RATE`, and the highest bits of each
+                // sample first.
+                (BRIDGE, 5 << 3 | 1 << 2),
+                // Mode B2, which is plain I2S, with a clock of the crystal / 4: 32 bits each
+                // for I and Q. The 4 and the 256 above belong together.
+                (I2S, 2 << 4 | 2),
+                (MODE, RECEIVE),
+            ],
+            shift_hz,
+        })
     }
 }
 
@@ -506,36 +545,20 @@ impl<B: Bus> Sx1255<B> {
     /// The chip drives the clock of the samples, and only from here on. How fast they come
     /// is for `clocked`.
     pub fn receive(&mut self, settings: &Settings) -> io::Result<f64> {
-        let (word, shift_hz) = tune(settings.channel_hz, settings.ppm)?;
-        let gain = settings.gain.register()?;
-        // The rate must not change while it receives: tejeez/sxxcvr has seen I and Q
-        // change places.
+        let setup = Receiving::new(settings)?;
         self.standby()?;
-        // The new frequency counts from the last of these bytes on.
-        let bytes = word.to_be_bytes();
-        self.bus.write(RX_FREQUENCY, &bytes[1..])?;
-        for (address, value) in (RX_FREQUENCY..).zip(&bytes[1..]) {
-            self.expect(address, *value)?;
+        self.bus.write(RX_FREQUENCY, &setup.frequency)?;
+        for (address, value) in (RX_FREQUENCY..).zip(setup.frequency) {
+            self.expect(address, value)?;
         }
-        self.set(RX_GAIN, gain)?;
-        // For less than 100 kHz, the recommended trim, and the narrowest filter in front
-        // of the converter, 500 kHz.
-        self.set(RX_FILTER, 1 << 5 | 5 << 2 | 3)?;
-        // The narrowest, 75 kHz.
-        self.set(RX_PLL, 0)?;
-        self.set(LOOPBACK, CLOCK_OUT)?;
-        // The crystal / (8 * 2^5), see `SAMPLE_RATE`, and the highest bits of each
-        // sample first.
-        self.set(BRIDGE, 5 << 3 | 1 << 2)?;
-        // Mode B2, which is plain I2S, with a clock of the crystal / 4: 32 bits each for I
-        // and Q. The 4 and the 256 above belong together.
-        self.set(I2S, 2 << 4 | 2)?;
-        self.set(MODE, RECEIVE)?;
+        for (address, value) in setup.registers {
+            self.set(address, value)?;
+        }
         if let Err(e) = self.wait_for(RX_LOCKED, "receiver") {
             self.standby()?;
             return Err(e);
         }
-        self.check().map(|()| shift_hz)
+        self.check().map(|()| setup.shift_hz)
     }
 
     fn wait_for(&mut self, lock: u8, whose: &str) -> io::Result<()> {
@@ -657,7 +680,7 @@ fn check_ppm(ppm: f64) -> io::Result<()> {
 /// Of the frequency registers: 30.5 Hz.
 const STEP_HZ: f64 = CRYSTAL_HZ as f64 / (1 << 20) as f64;
 
-fn frequency_word(hz: f64) -> u32 {
+pub fn frequency_word(hz: f64) -> u32 {
     (hz / STEP_HZ).round() as u32
 }
 

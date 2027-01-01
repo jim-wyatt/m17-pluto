@@ -50,6 +50,13 @@ const STEP: usize = 512;
 /// Samples in the smallest round of `Count::places`, or a few more. Steps are not seen in a
 /// period that is as short as they are.
 const ROUND: u32 = 4096;
+/// Samples in the sound card's buffer, and in the part of it after which it tells Linux, by the
+/// file `hw_params` of a device that a program has open.
+pub fn granted(settings: &str) -> Option<(u32, u32)> {
+    let size = |name| field(settings, name);
+    Some((size("buffer_size")?, size("period_size")?))
+}
+
 /// After this long without a result somebody has to be told why.
 const LONG: Duration = Duration::from_secs(30);
 
@@ -150,8 +157,7 @@ impl Meter {
             let before = self.run.take();
             self.why = before.map(|_| Why::Anew).or(self.why);
             let settings = (self.ask)("hw_params").unwrap_or_default();
-            let size = |name| field(&settings, name);
-            let (Some(buffer), Some(period)) = (size("buffer_size"), size("period_size")) else {
+            let Some((buffer, period)) = granted(&settings) else {
                 self.why = Some(Why::NoSizes);
                 return None;
             };

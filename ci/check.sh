@@ -27,31 +27,30 @@ lint)
     reuse lint
     ;;
 test)
-    # Built once. Then the files below crates/*/tests run at the same time, as many
-    # of their tests mostly wait. `cargo test` runs the same, one after another.
+    # Built once. Then the files below crates/*/tests run side by side, as many of their
+    # tests mostly wait. Only half as many as there are processors: others look at the
+    # clock, and fail if they get no time. `cargo test` runs the same, one after another.
     cargo test --locked --no-run
     logs=$(mktemp -d)
-    running=
-    start() {
+    export logs
+    at_once=$(($(nproc) / 2))
+    bad=0
+    {
+        echo units --workspace --lib --bins --examples
+        # Files with the same name in two crates are run together.
+        for file in crates/*/tests/*.rs; do basename "$file" .rs; done | sort -u |
+            sed 's/.*/& --test &/'
+        echo doc --workspace --doc
+    } >"$logs/all"
+    # shellcheck disable=SC2016 # for the inner shell
+    xargs -L 1 -P $((at_once > 0 ? at_once : 1)) sh -c '
         name=$1
         shift
-        cargo test --locked "$@" >"$logs/$name" 2>&1 &
-        running="$running $name:$!"
-    }
-    start units --workspace --lib --bins --examples
-    start doc --workspace --doc
-    for file in crates/*/tests/*.rs; do
-        name=$(basename "$file" .rs)
-        start "$name" --test "$name"
-    done
-    bad=0
+        cargo test --locked "$@" >"$logs/$name.log" 2>&1' sh <"$logs/all" || bad=1
+    cat "$logs"/*.log
+    rm -r "$logs"
     python3 device/r1/test_make_card.py || bad=1
     python3 ci/test_release.py || bad=1
-    for job in $running; do
-        wait "${job#*:}" || bad=1
-        cat "$logs/${job%:*}"
-    done
-    rm -r "$logs"
     exit $bad
     ;;
 cross)

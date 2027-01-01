@@ -19,4 +19,7 @@ serde = { version = "1", features = ["derive"] }
 toml = "1"
 
 [dev-dependencies]
+# Both for `board_check`: the lines of a board, and the time that a thread has used.
+gpiocdev = "0.8"
+nix = { version = "0.32", default-features = false, features = ["term", "time"] }
 serde_json = "1"
