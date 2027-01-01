@@ -56,6 +56,9 @@ What to know before you start:
 - **The Pluto switches its own transmitter on at every power-up**, until the
   hotspot or the [watchdog](device/README.md#transmit-watchdog) switches it off. Keep
   a dummy load on the transmit port, also to receive only.
+- **The published `v0.1.0-alpha.1` makes the Pluto send a burst at every start**, also to
+  receive only: about 11 ms, far stronger than the limits below allow. It is the radio
+  chip's own calibration. Later versions prevent it.
 - Packets, such as text messages, go from the radio to the reflector. The other way
   they are only [shown](#status-page), unless you
   [switch it on](docs/configuration.md#packets-from-the-reflector). No radio has

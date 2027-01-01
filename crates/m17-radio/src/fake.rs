@@ -28,6 +28,7 @@ const MARK: &str = "dac out altvoltage3 phase";
 const CHANNELS_KHZ: [u32; 10] = [
     440_925, 440_950, 440_975, 441_025, 441_050, 441_075, 441_100, 441_125, 441_150, 441_175,
 ];
+const CALIB_MODE: &str = "phy calib_mode";
 const OFF_DB: f64 = -89.75;
 /// Of both converters: underflow is bit 0, overflow is bit 2.
 const STATUS: u32 = 0x8000_0088;
@@ -78,6 +79,8 @@ pub struct Board {
     /// while somebody sleeps.
     idle: Duration,
     now: Instant,
+    /// Where the transmitter was last calibrated, in Hz.
+    calibrated: f64,
     /// It has been off since it started.
     settled: bool,
     /// Frequency and gain each time a signal began to go out.
@@ -118,6 +121,7 @@ impl Fake {
         put("phy out voltage0 rf_bandwidth", "18000000");
         // Both directions have the same one.
         put("phy sampling_frequency", "30720000");
+        put(CALIB_MODE, "auto");
         put("dac divider", "1");
         put("adc divider", "1");
         for n in 0..4 * transmitters {
@@ -139,6 +143,7 @@ impl Fake {
             visitor: false,
             idle: Duration::ZERO,
             now: Instant::now(),
+            calibrated: 2.45e9,
             settled: false,
             on_air: Vec::new(),
             aired: Vec::new(),
@@ -193,6 +198,13 @@ impl Board {
         }
     }
 
+    /// What another program may do, too.
+    pub fn let_it_calibrate(&mut self) {
+        self.attrs.insert(CALIB_MODE.into(), "auto".into());
+        self.attrs
+            .insert("phy in voltage0 rf_bandwidth".into(), "18000000".into());
+    }
+
     /// What another program does.
     pub fn switch_on(&mut self) {
         self.attrs.insert(TX_POWERDOWN.into(), "0".into());
@@ -232,6 +244,27 @@ impl Board {
         match fault {
             Some(Fault::Late) => result.and(Err(Error::invalid(entry))),
             _ => result,
+        }
+    }
+
+    /// As the driver does, after it was told something: with the oscillator on, a test
+    /// tone, and no regard for the attenuation.
+    fn calibrate(&mut self, name: &str, same: bool) {
+        let mode = self.attrs[CALIB_MODE].clone();
+        let hz = self.number(TX_FREQUENCY);
+        let due = match name {
+            "phy sampling_frequency" => !mode.starts_with("manual_tx_quad"),
+            _ if name.ends_with(" rf_bandwidth") => !same && !mode.starts_with("manual_tx_quad"),
+            // At once, in every mode.
+            CALIB_MODE => true,
+            TX_FREQUENCY => mode == "auto" && (hz - self.calibrated).abs() > 100e6,
+            _ => false,
+        };
+        if name == TX_FREQUENCY && due {
+            self.calibrated = hz;
+        }
+        if due {
+            self.mistakes.push(format!("calibrated on the air: {name}"));
         }
     }
 
@@ -342,6 +375,17 @@ impl Board {
                 }
                 "scale" => format!("{:.6}", altered(decimal(0.0, 1.0)?)),
                 "gain_control_mode" => value.into(),
+                "calib_mode" => match value {
+                    "manual_tx_quad" if fault != Some(Fault::Altered) => format!("{value} 14"),
+                    "manual" | "manual_tx_quad" => "manual".into(),
+                    "auto" => value.into(),
+                    _ if value.starts_with("tx_quad") => {
+                        board.calibrate(&name, false);
+                        return Ok(());
+                    }
+                    // The driver takes anything, and does nothing.
+                    _ => return Ok(()),
+                },
                 "hardwaregain" if name.starts_with("phy out") => {
                     // In steps of a quarter, and rather more power than less.
                     let v = altered(decimal(OFF_DB, 0.0)?);
@@ -361,7 +405,11 @@ impl Board {
             if board.tuning_wakes && name == TX_FREQUENCY {
                 board.attrs.insert(TX_POWERDOWN.into(), "0".into());
             }
+            let same = board.attrs.get(&name) == Some(&new);
             board.attrs.insert(divider.unwrap_or(&name).into(), new);
+            if divider.is_none() && name != CALIB_MODE {
+                board.calibrate(&name, same);
+            }
             Ok(())
         })
     }
@@ -476,6 +524,15 @@ impl hardware::Device for Device {
             fake: self.fake.clone(),
             name,
         })
+    }
+
+    fn read(&self, attr: &str) -> Result<String> {
+        self.fake.board().read(&format!("{} {attr}", self.name))
+    }
+
+    fn write(&self, attr: &str, value: impl Display) -> Result<()> {
+        let name = format!("{} {attr}", self.name);
+        self.fake.board().write(&name, &value.to_string())
     }
 
     fn read_register(&self, address: u32) -> Result<u32> {

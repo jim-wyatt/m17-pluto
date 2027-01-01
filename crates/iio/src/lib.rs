@@ -97,6 +97,46 @@ fn c_string(s: &str) -> Result<CString> {
     CString::new(s).map_err(|e| error(format!("{s:?}"), e.into()))
 }
 
+/// An attribute of a device or a channel. It lives as long as the context.
+struct Attr<'a> {
+    raw: NonNull<ffi::iio_attr>,
+    name: String,
+    _context: PhantomData<&'a Context>,
+}
+
+impl Attr<'_> {
+    /// `found` is what libiio has under this name in a context that `'a` borrows.
+    fn new(found: *const ffi::iio_attr, owner: &str, attr: &str) -> Result<Self> {
+        let name = format!("{owner}/{attr}");
+        Ok(Attr {
+            raw: NonNull::new(found.cast_mut()).ok_or_else(|| missing(name.clone()))?,
+            name,
+            _context: PhantomData,
+        })
+    }
+
+    fn read(&self) -> Result<String> {
+        let mut buf = [0u8; 4096];
+        // SAFETY: valid attribute; the length matches the buffer.
+        let ret = unsafe {
+            ffi::iio_attr_read_raw(self.raw.as_ptr(), buf.as_mut_ptr().cast(), buf.len())
+        };
+        let n = check(ret as i64, || format!("reading {}", self.name))?;
+        let text = &buf[..n.min(buf.len())];
+        let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+        Ok(String::from_utf8_lossy(&text[..end]).trim().into())
+    }
+
+    fn write(&self, value: impl fmt::Display) -> Result<()> {
+        let value = value.to_string();
+        let c_value = c_string(&value)?;
+        // SAFETY: valid attribute and NUL-terminated string.
+        let ret = unsafe { ffi::iio_attr_write_string(self.raw.as_ptr(), c_value.as_ptr()) };
+        check(ret as i64, || format!("setting {} to {value}", self.name))?;
+        Ok(())
+    }
+}
+
 pub struct Context(NonNull<ffi::iio_context>);
 
 impl Context {
@@ -173,6 +213,22 @@ impl<'a> Device<'a> {
         })
     }
 
+    fn attr(&self, name: &str) -> Result<Attr<'a>> {
+        let c_name = c_string(name)?;
+        // SAFETY: valid device and string.
+        let attr = unsafe { ffi::iio_device_find_attr(self.raw.as_ptr(), c_name.as_ptr()) };
+        Attr::new(attr, &self.name, name)
+    }
+
+    /// An attribute of the device itself, not of a channel.
+    pub fn read(&self, attr: &str) -> Result<String> {
+        self.attr(attr)?.read()
+    }
+
+    pub fn write(&self, attr: &str, value: impl fmt::Display) -> Result<()> {
+        self.attr(attr)?.write(value)
+    }
+
     pub fn read_register(&self, address: u32) -> Result<u32> {
         let mut value = 0;
         // SAFETY: valid device and out-pointer.
@@ -228,25 +284,16 @@ pub struct Channel<'a> {
     _context: PhantomData<&'a Context>,
 }
 
-impl Channel<'_> {
-    fn attr(&self, name: &str) -> Result<NonNull<ffi::iio_attr>> {
+impl<'a> Channel<'a> {
+    fn attr(&self, name: &str) -> Result<Attr<'a>> {
         let c_name = c_string(name)?;
-        // SAFETY: valid channel and string. The attribute lives as long as the
-        // context.
+        // SAFETY: valid channel and string.
         let attr = unsafe { ffi::iio_channel_find_attr(self.raw.as_ptr(), c_name.as_ptr()) };
-        NonNull::new(attr.cast_mut()).ok_or_else(|| missing(format!("{}/{name}", self.name)))
+        Attr::new(attr, &self.name, name)
     }
 
     pub fn read(&self, attr: &str) -> Result<String> {
-        let raw = self.attr(attr)?;
-        let mut buf = [0u8; 4096];
-        // SAFETY: valid attribute; the length matches the buffer.
-        let ret =
-            unsafe { ffi::iio_attr_read_raw(raw.as_ptr(), buf.as_mut_ptr().cast(), buf.len()) };
-        let n = check(ret as i64, || format!("reading {}/{attr}", self.name))?;
-        let text = &buf[..n.min(buf.len())];
-        let end = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-        Ok(String::from_utf8_lossy(&text[..end]).trim().into())
+        self.attr(attr)?.read()
     }
 
     pub fn read_number(&self, attr: &str) -> Result<f64> {
@@ -254,14 +301,7 @@ impl Channel<'_> {
     }
 
     pub fn write(&self, attr: &str, value: impl fmt::Display) -> Result<()> {
-        let value = value.to_string();
-        let (raw, c_value) = (self.attr(attr)?, c_string(&value)?);
-        // SAFETY: valid attribute and NUL-terminated string.
-        let ret = unsafe { ffi::iio_attr_write_string(raw.as_ptr(), c_value.as_ptr()) };
-        check(ret as i64, || {
-            format!("setting {}/{attr} to {value}", self.name)
-        })?;
-        Ok(())
+        self.attr(attr)?.write(value)
     }
 
     /// Factor from raw samples to full scale 1.0. Only signed little-endian

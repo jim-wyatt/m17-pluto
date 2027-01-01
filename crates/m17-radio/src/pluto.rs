@@ -4,6 +4,8 @@
 //! connection is to switch it off and check that it is off. Only `transmit`
 //! switches it on, and only on `CHANNELS_HZ`.
 //!
+//! The driver would switch it on by itself, too, see `prevent_calibration`.
+//!
 //! A program that is killed cannot switch it off again, nor can one whose cable
 //! is pulled. That is up to `device/tx-watchdog.sh`, which runs on the board. So
 //! `transmit` needs a proof that it works, and the end of each transmission gives
@@ -22,6 +24,8 @@ pub const SAMPLE_RATE: u32 = ADC_RATE / 8;
 const RF_BANDWIDTH: u32 = 200_000;
 /// The largest attenuation the transmitter has.
 const TX_OFF_GAIN_DB: f64 = -89.75;
+/// The driver's `calib_mode` in which it never calibrates the transmitter by itself.
+const NO_TX_CALIBRATION: &str = "manual_tx_quad";
 /// The most power anything here transmits with, about -11 dBm. A cable from the
 /// transmitter to the receiver is then harmless, which it is not at full power:
 /// that is about 9 dBm, and the receiver takes 2.5 dBm.
@@ -166,7 +170,27 @@ impl<H: Hardware> Pluto<H> {
     pub fn new(context: H) -> Result<Self> {
         let pluto = Pluto { context };
         pluto.silence_transmitter()?;
+        pluto.prevent_calibration()?;
         Ok(pluto)
+    }
+
+    /// Keep the driver from calibrating the transmitter. It does so whenever the sample
+    /// rate or a filter is set, also for the receiver, and after a large step in
+    /// frequency. Then it powers the oscillator up, without showing that in `powerdown`,
+    /// and sends a test tone for about 10 ms, far above `TX_MAX_GAIN_DB` whatever the
+    /// attenuation is. So this has to come before anything is set, and each time, as
+    /// another program may have changed it back. It stays so until the board restarts.
+    fn prevent_calibration(&self) -> Result<()> {
+        let phy = self.context.device("ad9361-phy")?;
+        phy.write("calib_mode", NO_TX_CALIBRATION)?;
+        // It reads back with a number after it.
+        let mode = phy.read("calib_mode")?;
+        if mode.split_whitespace().next() == Some(NO_TX_CALIBRATION) {
+            return Ok(());
+        }
+        Err(iio::Error::invalid(format!(
+            "calib_mode is {mode:?}, expected {NO_TX_CALIBRATION}"
+        )))
     }
 
     pub fn describe(&self) -> String {
@@ -210,6 +234,7 @@ impl<H: Hardware> Pluto<H> {
     /// Tune and set up everything for transmitting, with the transmitter off.
     fn prepare(&self, lo_hz: u64) -> Result<()> {
         self.silence_transmitter()?;
+        self.prevent_calibration()?;
         let phy = self.context.device("ad9361-phy")?;
         let tx = phy.channel("voltage0", Direction::Output)?;
         let lo = phy.channel("altvoltage1", Direction::Output)?;
@@ -222,8 +247,7 @@ impl<H: Hardware> Pluto<H> {
                 expect("test tone", tone.read_number("scale")?, 0.0, 0.0)?;
             }
         }
-        // Writing these can start a calibration that disturbs the receiver, and
-        // the receiver shares the first one.
+        // Writing these disturbs the receiver, which shares the first one.
         let set = |channel: &ChannelOf<H>, attr, value: u32, tolerance| {
             let right = |got: f64| (got - f64::from(value)).abs() <= tolerance;
             if !right(channel.read_number(attr)?) {
@@ -331,6 +355,7 @@ impl<H: Hardware> Pluto<H> {
     }
 
     pub fn receive(&self, settings: &Settings) -> Result<Receiver<'_, H>> {
+        self.prevent_calibration()?;
         let phy = self.context.device("ad9361-phy")?;
         let rx = phy.channel("voltage0", Direction::Input)?;
         let lo = phy.channel("altvoltage0", Direction::Output)?;
@@ -576,7 +601,11 @@ mod tests {
         let proof = format!("{MARK}{still_on}{MARK}read phy out altvoltage1 powerdown\n{MARK}");
         let expected = format!(
             "{SILENCE}
+            write phy calib_mode manual_tx_quad
+            read phy calib_mode
             {SILENCE}
+            write phy calib_mode manual_tx_quad
+            read phy calib_mode
             {tones}
             read phy sampling_frequency
             write phy sampling_frequency 3072000
@@ -726,6 +755,53 @@ mod tests {
         assert!(send(&fake).is_err());
         assert!(fake.board().is_off());
         assert!(!fake.board().log.iter().any(|e| e.starts_with("open")));
+    }
+
+    /// The pretended driver notes each calibration as a mistake.
+    #[test]
+    fn nothing_is_set_while_the_driver_may_calibrate() {
+        let settings = Settings {
+            lo_hz: 441_050_000,
+            gain: Gain::ManualDb(40.0),
+        };
+        for fault in [
+            None,
+            Some(Fault::Refused),
+            Some(Fault::Late),
+            Some(Fault::Ignored),
+            Some(Fault::Altered),
+        ] {
+            let fake = Fake::new(1);
+            let write = 4;
+            fake.board().fault = fault.map(|fault| (write, fault));
+            let opened = Pluto::new(fake.clone());
+            assert_eq!(opened.is_ok(), fault.is_none(), "{fault:?}");
+            if let Ok(pluto) = opened {
+                let _ = pluto.receive(&settings);
+            }
+            let board = fake.board();
+            assert_eq!(board.log[write], "write phy calib_mode manual_tx_quad");
+            assert!(board.mistakes.is_empty(), "{fault:?}: {:?}", board.mistakes);
+            let set = board.log.iter().any(|e| e.contains("write phy sampling"));
+            assert_eq!(set, fault.is_none(), "{fault:?}");
+        }
+    }
+
+    #[test]
+    fn another_program_cannot_bring_the_calibration_back() {
+        let fake = Fake::new(1);
+        let pluto = Pluto::new(fake.clone()).unwrap();
+        let settings = Settings {
+            lo_hz: 441_050_000,
+            gain: Gain::Auto,
+        };
+        fake.board().let_it_calibrate();
+        let _ = pluto.receive(&settings);
+        fake.board().let_it_calibrate();
+        let _ = pluto.dry_run(&SETTINGS);
+        let board = fake.board();
+        assert!(board.log.iter().any(|e| e.starts_with("open dac")));
+        assert!(board.mistakes.is_empty(), "{:?}", board.mistakes);
     }
 
     #[test]

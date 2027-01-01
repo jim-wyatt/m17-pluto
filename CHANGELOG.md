@@ -8,6 +8,15 @@ All notable changes to this project are written here. The layout follows
 
 ### With a Pluto
 
+- **Fixed: a burst at every start, also to receive only.** When the hotspot set the sample
+  rate, the radio chip calibrated its transmitter and sent a test tone for about 11 ms, far
+  above the limit of -20 dB and whatever the attenuation was. An independent receiver on the
+  cable found it on 1 January 2027. `v0.1.0-alpha.1` and everything before it does this.
+  Now every program here switches that calibration off before it sets anything, and the same
+  receiver saw nothing in three starts. The signal measured as before.
+  The Pluto still transmits for some seconds at every power-up, before any program of ours runs.
+  The setting stays until the Pluto restarts, so another program, such as SDRangel, then
+  transmits without this calibration, too.
 - After the watchdog has failed its check, the hotspot checks it again after 5, 10, 20 and 40
   minutes and then every hour, instead of every 5 minutes.
   The log then says `the transmit watchdog works` where it said `works again`.
