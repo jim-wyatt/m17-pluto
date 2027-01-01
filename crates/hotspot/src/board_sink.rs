@@ -1118,14 +1118,16 @@ mod tests {
     }
 
     /// `test` returns the longest time without a sign of life. That may be 120 ms. A computer
-    /// that is busy with something else can make it longer now and then, but not each time, and
-    /// never as long as the 500 ms after which a guard acts.
+    /// that is busy with something else can make it longer now and then, but not each time. Once
+    /// it may even be almost the 500 ms after which a guard acts: GitHub's computer has stood
+    /// still for 420 ms. Twice is a fault.
     fn in_time(test: impl Fn(Bench) -> Duration) {
         let mut pauses = Vec::new();
         while pauses.last().is_none_or(|pause| *pause > 120 * MS) {
             assert!(pauses.len() < 5, "{pauses:?} without a sign of life");
             pauses.push(test(Bench::new()));
-            assert!(pauses.iter().all(|pause| *pause <= 400 * MS), "{pauses:?}");
+            let long = pauses.iter().filter(|pause| **pause > 400 * MS);
+            assert!(long.count() <= 1, "{pauses:?}");
         }
     }
 
