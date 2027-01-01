@@ -6,11 +6,12 @@ use hotspot::{
     config::Config,
     pluto_sink::PlutoSink,
     print_line,
-    run::{LogOutput, run},
+    run::{Failure, LogOutput, run},
     source::{Source, board::Shared},
     status::{Fixed, RadioState, Report, Reporter, TxMode},
     summary::summary,
     transmitter::{FileSink, Permit, Sink, Transmitter},
+    txguard::TxGuard,
     web,
 };
 use m17_radio::file::Format;
@@ -21,6 +22,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering::Relaxed},
     },
+    time::Instant,
 };
 
 const USAGE: &str = "usage: hotspot CONFIG [--check] \
@@ -40,7 +42,11 @@ An M17 hotspot. CONFIG is a file like hotspot.example.toml.
   --tx-iq FILE     with --transmit: write to a file, not to the radio
                    (cs16, 384000 samples per second)
   -h, --help       show this
-  --version        show the version";
+  --version        show the version
+
+The exit code is 0 after a normal end and 1 after an error. It is 75 if the
+transmit guard of an SX1255's board has cut the radio's supply: that has to be
+switched off and on before the next start.";
 
 /// Whether this was started under the name `m17-tunnel`. On a Pluto that name is
 /// a link to this program, as there is little room for a second one.
@@ -65,9 +71,9 @@ fn main() -> ExitCode {
     }
     match start() {
         Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            print_line(io::stderr(), format_args!("error: {e}"));
-            ExitCode::FAILURE
+        Err(Failure { why, code }) => {
+            print_line(io::stderr(), format_args!("error: {why}"));
+            ExitCode::from(code)
         }
     }
 }
@@ -93,7 +99,7 @@ fn radio_source(config: &Config, board: &Shared) -> Source {
     Source::pluto(config.radio.clone())
 }
 
-fn start() -> Result<(), String> {
+fn start() -> Result<(), Failure> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     if args.iter().any(|a| ["-h", "--help"].contains(a)) {
@@ -107,9 +113,8 @@ fn start() -> Result<(), String> {
     }
     let (path, rest) = args.split_first().ok_or(USAGE)?;
     if path.starts_with('-') {
-        return Err(misused(format!(
-            "the configuration file comes first, not {path}"
-        )));
+        let why = misused(format!("the configuration file comes first, not {path}"));
+        return Err(why.into());
     }
     let (mut check, mut transmit, mut tx_file, mut recording) = (false, false, None, None);
     let mut rest = rest;
@@ -145,15 +150,15 @@ fn start() -> Result<(), String> {
                 recording = Some((*file, format, rate, offset));
                 rest
             }
-            ["--tx-iq"] => return Err(misused("--tx-iq needs FILE".into())),
+            ["--tx-iq"] => return Err(misused("--tx-iq needs FILE".into()).into()),
             ["--iq", ..] => {
-                return Err(misused("--iq needs FILE cs16|cf32 RATE OFFSET_HZ".into()));
+                return Err(misused("--iq needs FILE cs16|cf32 RATE OFFSET_HZ".into()).into());
             }
-            [word, ..] => return Err(misused(format!("unknown option {word}"))),
+            [word, ..] => return Err(misused(format!("unknown option {word}")).into()),
         }
     }
     if tx_file.is_some() && !transmit {
-        return Err(misused("--tx-iq needs --transmit too".into()));
+        return Err(misused("--tx-iq needs --transmit too".into()).into());
     }
     let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let config = Config::parse(&text).map_err(|e| format!("{path}: {e}"))?;
@@ -192,7 +197,18 @@ fn start() -> Result<(), String> {
         (false, None) => None,
         (true, None) => {
             let permit = Permit::new(&config, true)?;
-            let sink = radio_sink(&permit, &config, &board).map_err(|e| format!("TX: {e}"))?;
+            let sink = radio_sink(&permit, &config, &board).map_err(|e| {
+                // Nothing answers without a supply.
+                let guard = board.guard.as_ref();
+                let said = guard.and_then(TxGuard::explains);
+                match guard.is_some_and(|guard| guard.has_cut(Instant::now())) {
+                    true => Failure::without_supply(),
+                    false => {
+                        let said = said.map_or(String::new(), |said| format!("; {said}"));
+                        format!("TX: {e}{said}").into()
+                    }
+                }
+            })?;
             log(format!(
                 "TX: the radio transmits on {:.4} MHz, gain {} dB",
                 config.radio.frequency_mhz, config.transmit.gain_db

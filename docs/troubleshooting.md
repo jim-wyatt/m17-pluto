@@ -119,7 +119,7 @@ wrong with a board, stop the hotspot and run
 | `/dev/spidev0.0: No such file or directory` | The board's overlay is not loaded. Install it as [the board's own guide](https://github.com/M17-Project/SX1255_HAT-hw/blob/main/sw/README.md) says, and restart |
 | `/dev/spidev0.0: Permission denied` | Add your user to the groups: `sudo usermod -aG spi,gpio,audio $USER`, then log in again |
 | `there is no pin named SX1255_RESET` | As both above |
-| `no SX1255 answers` | Is the board pushed onto all 40 pins? |
+| `no SX1255 answers` | Is the board pushed onto all 40 pins? If the system or a guard switches the radio's supply, is it on? |
 | `arecord is missing, ...`, `aplay is missing, ...` | `sudo apt install alsa-utils` |
 | `arecord: ... audio open error: ...` | `arecord -l` has to list a card `SX1255`. If it is busy, another program records from it |
 | `no samples come from the SX1255` | The chip was set up but sends no clock. Restart the Raspberry Pi |
@@ -391,13 +391,23 @@ board. The word in brackets is the guard's own.
 - `(crystal)`: the guard does not see the clock that it expects. The hotspot measures the crystal
   again, which takes about 11 s, and then may transmit. Each time after that it also waits: 5
   minutes, then 10, 20 and 40, and then an hour.
-- `(supply)`, `(reset)`: the radio has no supply, or it is held in reset. The hotspot starts the
-  radio anew when it is back. If that repeats, look at the power supply: `vcgencmd get_throttled`
-  should say `0x0`.
+- `(supply)`, `(reset)`: the radio has no supply, or not the right one, or it is held in reset. The
+  hotspot starts the radio anew when it is back. If your system has to switch the supply on, has it
+  done so? If it repeats, look at the power supply: `vcgencmd get_throttled` should say `0x0`.
+- `(supply=cut)`: the radio was told to transmit although the guard forbade it, for 5 s. So the guard
+  has cut the radio's supply, and the hotspot ends
+  [with exit code 75](configuration.md#when-the-guard-cuts-the-supply). Switch the supply off and on,
+  or the whole board, and start the hotspot again. Find out why before you transmit again. The
+  hotspot ends a transmission as soon as the guard forbids it. So either its reports did not
+  arrive, or the radio did not do what it was told, or another program used it: look at the lines
+  before, at the log of `sx1255-watchdog`, at the serial port and at the 40 pins.
 - `(spi)`, `(level)`: the guard did not follow what was written to the radio, or the transmit
   level is above the limit of this board. The hotspot writes it again at once, but not more often
   than every 5 minutes, and then with its usual checks. If it stays so, look at the 40 pins, and
-  with `(level)` at `transmit.gain_db`.
+  with `(level)` at `transmit.gain_db`. A single one right after the start of a transmission, with
+  `all is well again` after it, is no fault: the guard sent it before it knew what the hotspot had
+  just written. The hotspot checks the radio once more after that transmission, as after any such
+  report.
 - `(open)`: a connection on the board was open. After the first time the hotspot may transmit
   again. After the second since it started it does not until you start it again: look at the
   board first.

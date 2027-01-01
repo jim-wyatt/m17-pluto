@@ -260,6 +260,12 @@ too, with the same load, before it ever gets an antenna. They have not been trie
 | 4.18a **TRANSMITS**: the guard notices | Ten echoes, the second right after the first. Write down when the line goes high for the first time in each, and when the guard's first report with `state=on` comes, from a copy of the serial port | The report comes well below 2 s after the start each time, and no transmission ends by itself. The hotspot ends one that the guard has not noticed after 2 s |
 | 4.18b **TRANSMITS**: each word | Bring about each reason that the guard has, one at a time, as its own description says | The log and the status page name it as in [this list](troubleshooting.md#guard--or-tx--has-to-wait-), and nothing goes out |
 
+If the guard can cut the radio's supply, take this step, too:
+
+| Step | Run | Pass |
+|---|---|---|
+| 4.18c **MAY TRANSMIT**: the guard cuts the supply | As the guard's own description says, bring it to cut the supply. Once with a hotspot that only receives, and once with `--transmit`. Then start the hotspot with `--transmit` while the supply is still cut. At last switch the supply off and on, and start it again | Each time the log names `(supply=cut)`, and the hotspot ends within 10 s with exit code 75, which `echo $?` shows. After the last start it receives, and after about 11 s an echo goes out. The log of `sx1255-watchdog` has one line about it at most every 5 minutes, and not one every second |
+
 ### What works on a new board
 
 `board_check` tells in about half a minute what works on a board with an SX1255, and what does
@@ -331,7 +337,7 @@ as it was all the time.
 | `supply` | The chip's own sign while it receives. The datasheet does not say below how many volts it calls the supply low, so a low one is only `to compare` |
 | `lock pin` | The line `RADIO_PLL_LOCK_RX`, if there is one, against the chip's register while it receives. Then once in standby, where nothing can be locked: a pin that is high there may always be high. The datasheet does not say what it is in standby, so that is only `to compare` |
 | `transmitter's lock pin` | Nothing: `RADIO_PLL_LOCK_TX` shows something only while something is transmitted |
-| `guard's reports`, `guard ready` | Only with a transmit guard. If it says something about the board's second sign of life, `guard ready` shows its word: `idle`, `seen`, `miss` or `live`. Only the reason that the guard gives decides whether that is a fault |
+| `guard's reports`, `guard ready` | Only with a transmit guard. If it says something about the board's second sign of life, `guard ready` shows its word: `idle`, `seen`, `miss` or `live`. If it says something about the radio's supply, that word is there, too: `on`, `off` or `cut`. Only the reason that the guard gives decides whether that is a fault, and `cut`, which always is one |
 | `sign-of-life pin`, `sign-of-life wire` | The first is only what Linux sees at its own end of the line. The second is `ok` if the guard's reports say `beat=alive` while the line changes and did not before. **Else it is `not checked`, and the wire may be broken.** A guard may count the changes only while the transmitter's amplifier is on, which is bit 3 of register 0x00. This program never switches that on, so with such a guard the wire is always `not checked`. It is then first proven by the first transmission into a load, step 4.7: with a broken wire the guard ends that one if it lasts longer than half a second, and the hotspot says `(heartbeat)`. Step 4.14 shows the rest |
 | `samples`, `sample counter`, `sample rate`, `gaps` | Whether they come, evenly and at 125000 a second |
 | `sound buffer` | How much the sound driver has granted. With less than 100 ms the computer loses samples sooner. That is the kernel's limit and not the board's: some sound drivers grant only small buffers, such as 4096 samples, or 33 ms, in periods of 512. What helps is in [the configuration](configuration.md#so-that-no-samples-are-lost) |
@@ -435,10 +441,11 @@ It goes the hotspot's own way to the radio, with the ten channels, at most -20 d
 [watchdog](configuration.md#transmit-with-the-sx1255-board) and the sign of life for a
 transmit guard. So it also waits about 11 s until the sample rate is measured and the watchdog
 checked. If anything refuses, it says `error: ...` and ends with exit code 1, and
-nothing has been sent. The limit of 10 minutes in any 15 is not part of that way. In place of
-it, the tool waits after sending for three quarters of the time that the transmitter was on. If
-it is not sure that the transmitter is off, it says so before and after that wait, and Ctrl-C
-ends it at once.
+nothing has been sent. A guard that cuts the radio's supply ends the signal, too, and the error
+says so. The exit code is 1 then as well: nobody starts this tool again by itself. The limit of
+10 minutes in any 15 is not part of that way. In place of it, the tool waits after sending for
+three quarters of the time that the transmitter was on. If it is not sure that the transmitter
+is off, it says so before and after that wait, and Ctrl-C ends it at once.
 
 Ctrl-C ends the signal early. **Wait until it says that the transmitter is off.** A second
 Ctrl-C does not wait: the transmitter may still be on until the watchdog switches it off. If

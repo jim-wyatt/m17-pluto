@@ -394,7 +394,71 @@ fn what_keeps_an_sx1255_off_keeps_a_signal_off() {
             refused(&bench, "1", bench.slow_sink(1e9), "has no supply");
             assert!(start.elapsed() < Duration::from_secs(5));
         });
+        scope.spawn(|| {
+            let bench = guarded("reset", "supply supply=cut", 0, 60);
+            let start = Instant::now();
+            refused(&bench, "1", bench.slow_sink(1e9), "(supply=cut)");
+            assert!(start.elapsed() < Duration::from_secs(5));
+        });
     });
+}
+
+/// Without a supply it does not answer, and the guard knows why.
+#[test]
+fn a_guard_says_why_there_is_no_sx1255_for_a_signal() {
+    for (word, says) in [("off", "(supply)"), ("cut", "(supply=cut)")] {
+        let (bench, guard) = super::guarded();
+        let file = bench.file();
+        let args = [&*file.0, "1", "carrier", LOAD[0], LOAD[1]];
+        let ran = run_with(&args, &Stop::default(), |_, _| {
+            let source = Source::spawn(move |send, _| {
+                let _ = send.send(Heard::Failed("no SX1255 answers".into()));
+                for _ in 0..3 {
+                    sleep(200 * MS);
+                    let what = format!("state=reset why=supply supply={word}");
+                    say(&guard, Instant::now(), &what);
+                }
+            });
+            Ok(Board {
+                source,
+                ..bench.board(bench.slow_sink(1e9))
+            })
+        });
+        assert_eq!((ran.on_air, bench.aired()), (Duration::ZERO, 0));
+        let error = ran.error();
+        assert!(error.starts_with("the radio failed: no SX1255"), "{error}");
+        assert!(error.contains(says), "{error}");
+    }
+}
+
+#[test]
+fn a_guard_that_cuts_the_supply_ends_a_signal_of_an_sx1255() {
+    let (bench, guard) = super::guarded();
+    let over = AtomicBool::new(false);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut aired = None;
+            while !over.load(SeqCst) {
+                if bench.fake.chip().transmits() && aired.is_none() {
+                    aired = Some(Instant::now());
+                }
+                let what = match aired {
+                    None => "state=ready why=none supply=on",
+                    Some(at) if at.elapsed() < 500 * MS => "state=on why=none supply=on",
+                    Some(_) => "state=reset why=supply supply=cut",
+                };
+                say(&guard, Instant::now(), what);
+                sleep(20 * MS);
+            }
+        });
+        let ran = bench.run("60", "carrier", &Stop::default());
+        over.store(true, SeqCst);
+        assert!(ran.on_air < Duration::from_secs(10), "{:?}", ran.on_air);
+        let error = ran.error();
+        assert!(error.contains("(supply=cut)"), "{error}");
+    });
+    bench.assert_off();
+    bench.assert_low();
 }
 
 #[test]

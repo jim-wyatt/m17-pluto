@@ -23,9 +23,50 @@ use std::{
     hash::{BuildHasher, RandomState},
     io,
     sync::atomic::{AtomicBool, Ordering::Relaxed},
-    sync::mpsc::TryRecvError,
+    sync::mpsc::{TryRecvError, channel},
+    thread,
     time::{Duration, Instant},
 };
+
+/// The exit code of a hotspot that has ended because the board's transmit guard has cut the
+/// radio's supply. Whoever starts it can switch the supply off and on before the next start.
+pub const SUPPLY_CUT: u8 = 75;
+
+/// How long the transmitter and then the receiver may take to end without a supply. Either may
+/// have to wait for a radio that is gone.
+const LEAVE: [Duration; 2] = [Duration::from_secs(3), Duration::from_secs(5)];
+
+/// Why the hotspot has ended, and its exit code.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub why: String,
+    pub code: u8,
+}
+
+impl Failure {
+    /// The guard has cut the radio's supply.
+    pub fn without_supply() -> Self {
+        Failure {
+            why: format!(
+                "the board's transmit guard has cut the radio's supply. It has to be switched off \
+                 and on before the next start, see docs/troubleshooting.md (exit code {SUPPLY_CUT})"
+            ),
+            code: SUPPLY_CUT,
+        }
+    }
+}
+
+impl From<String> for Failure {
+    fn from(why: String) -> Self {
+        Failure { why, code: 1 }
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(why: &str) -> Self {
+        String::from(why).into()
+    }
+}
 
 /// How often to look at the radio's queue.
 const TICK: Duration = Duration::from_millis(5);
@@ -162,7 +203,8 @@ impl Complaints {
     }
 }
 
-/// Run until `stop` is set or a recording is over and everything has played.
+/// Run until `stop` is set or a recording is over and everything has played, or the board's guard
+/// has cut the radio's supply.
 pub fn run(
     config: &Config,
     source: Source,
@@ -171,7 +213,7 @@ pub fn run(
     log: &mut dyn FnMut(String),
     reports: &Reporter,
     stop: &AtomicBool,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let (mut link, delay, target) = match &config.reflector {
         Some(r) => {
             let settings = client::Config {
@@ -308,6 +350,16 @@ pub fn run(
             if tripped.is_some_and(|at| now >= at) {
                 tripped = None;
                 missed |= long_ago;
+            }
+            // The first such line has ended the transmission.
+            if guard.has_cut(now) {
+                log(
+                    "hotspot: the board's transmit guard has cut the radio's supply, and \
+                     goes on saying so, so the program ends here"
+                        .into(),
+                );
+                leave(air.map(|(_, transmitter)| transmitter), source, LEAVE);
+                return Err(Failure::without_supply());
             }
         }
         match event {
@@ -677,6 +729,28 @@ pub fn run(
     Ok(())
 }
 
+/// Ends both as at any end, the transmitter first, but waits for each only so long. The end of the
+/// program does the rest: it takes the radio away from a thread that hangs.
+fn leave(
+    transmitter: Option<Transmitter>,
+    source: Source,
+    [for_transmitter, for_source]: [Duration; 2],
+) {
+    // The sign for the end is that nobody can send any more.
+    let (sending, sent) = channel::<()>();
+    thread::spawn(move || {
+        drop(transmitter);
+        drop(sending);
+    });
+    let _ = sent.recv_timeout(for_transmitter);
+    let (listening, listened) = channel::<()>();
+    thread::spawn(move || {
+        drop(source);
+        drop(listening);
+    });
+    let _ = listened.recv_timeout(for_source);
+}
+
 /// Ends the program without waiting for a thread that hangs, as a normal end would.
 /// The watchdog on the board then switches the transmitter off, and the keeper in
 /// device/hotspot.sh starts the program again.
@@ -765,7 +839,11 @@ impl Output for LogOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{source::Heard::*, transmitter::Sink, txguard::Line};
+    use crate::{
+        source::{Heard::*, Switches},
+        transmitter::Sink,
+        txguard::Line,
+    };
     use m17_phy::{Complex32, rx::Signal};
     use m17_sys::{StreamFrame, TYPE_VOICE_STREAM};
     use std::{
@@ -1363,6 +1441,164 @@ mod tests {
         assert_eq!(transmitter.recheck, 300_000 * MS);
     }
 
+    /// How a hotspot ends whose guard says these, one every 50 ms and the last one on and on, what it
+    /// logs, and after what time. Somebody stops it after 2 s.
+    fn ended(
+        said: &[&str],
+        transmitter: Option<Transmitter>,
+        work: impl FnOnce(&SyncSender<Heard>, &Switches) + Send + 'static,
+    ) -> (Result<(), Failure>, Vec<String>, Duration) {
+        let guard = TxGuard::new("/dev/ttyS9", Instant::now());
+        let mut source = Source::spawn(work);
+        source.guard = Some(guard.clone());
+        let transmitter = transmitter.map(|mut transmitter| {
+            transmitter.guard = Some(guard.clone());
+            transmitter
+        });
+        let config = Config::parse("callsign = \"W1AW\"").unwrap();
+        let (stop, start, mut lines) = (AtomicBool::new(false), Instant::now(), Vec::new());
+        let parsed = said.iter().map(|said| {
+            let text = format!("G1 {said} used=0 clock=32000000");
+            let sum = text.bytes().fold(0, |x, b| x ^ b);
+            Line::parse(format!("{text}*{sum:02x}").as_bytes()).unwrap()
+        });
+        let parsed: Vec<_> = parsed.collect();
+        let (result, after) = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for n in 0..40 {
+                    guard.hear(Instant::now(), *parsed.get(n).or(parsed.last()).unwrap());
+                    sleep(50 * MS);
+                }
+                stop.store(true, Relaxed);
+            });
+            let result = run(
+                &config,
+                source,
+                transmitter,
+                &mut LogOutput::default(),
+                &mut |line| lines.push(line),
+                &Reporter::none(),
+                &stop,
+            );
+            (result, start.elapsed())
+        });
+        (result, lines, after)
+    }
+
+    const CUT: &str = "state=reset why=supply supply=cut";
+
+    /// Until it is told to stop.
+    fn listens(_: &SyncSender<Heard>, switches: &Switches) {
+        while !switches.stop.load(Relaxed) {
+            sleep(5 * MS);
+        }
+    }
+
+    /// The radio is gone for a hotspot that only receives, too.
+    #[test]
+    fn a_guard_that_has_cut_the_supply_ends_the_hotspot_with_a_code_of_its_own() {
+        let counts = Arc::<Mutex<(u32, u32)>>::default();
+        let sink = Box::new(counts.clone());
+        let transmitter = Transmitter::with_limit(sink, 180_000 * MS);
+        for transmitter in [None, Some(transmitter)] {
+            let (result, lines, after) =
+                ended(&["state=ready why=none", CUT], transmitter, listens);
+            let Failure { why, code } = result.unwrap_err();
+            assert_eq!(code, 75);
+            assert!(why.contains("has cut the radio's supply"), "{why}");
+            assert!(after < 1500 * MS, "{after:?}");
+            let last = lines.last().unwrap();
+            assert!(last.ends_with("so the program ends here"), "{lines:?}");
+            let told = lines.iter().filter(|l| l.starts_with("guard: "));
+            assert_eq!(told.count(), 1, "{lines:?}");
+        }
+        // Nothing was written to a radio that is gone.
+        assert_eq!(*counts.lock().unwrap(), (0, 0));
+        // Any other error.
+        let error: Failure = String::from("another").into();
+        assert_eq!(error.code, 1);
+    }
+
+    #[test]
+    fn a_guard_that_says_anything_else_of_the_supply_does_not_end_the_hotspot() {
+        for said in [
+            // Once, and then something else.
+            &[
+                CUT,
+                "state=ready why=none supply=on",
+                CUT,
+                "state=ready why=none",
+            ][..],
+            &["state=reset why=supply supply=off"],
+            &["state=reset why=supply supply=moon"],
+            &["state=reset why=supply"],
+            &["state=trip why=stuck supply=cut"],
+        ] {
+            let (result, lines, after) = ended(said, None, listens);
+            assert_eq!(result, Ok(()), "{said:?}: {lines:?}");
+            assert!(after > 1500 * MS);
+        }
+    }
+
+    /// SPI or the sound card may never answer again.
+    #[test]
+    fn a_guard_that_has_cut_the_supply_ends_a_hotspot_that_hangs() {
+        struct Hanging;
+        impl Sink for Hanging {
+            fn start(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn write(&mut self, _: &[Complex32]) -> io::Result<()> {
+                sleep(60_000 * MS);
+                Ok(())
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let transmitter = Transmitter::with_limit(Box::new(Hanging), 180_000 * MS);
+        transmitter.send(Order::Key);
+        transmitter.send(Order::Symbols([0; 192]));
+        sleep(100 * MS);
+        let hangs = |_: &SyncSender<Heard>, _: &Switches| sleep(60_000 * MS);
+        let (result, _, after) = ended(&[CUT], Some(transmitter), hangs);
+        assert_eq!(result.unwrap_err().code, 75);
+        let most = LEAVE[0] + LEAVE[1];
+        assert!(after >= most && after < most + 3000 * MS, "{after:?}");
+    }
+
+    /// The receiver has to go on for the transmitter's last words to the chip.
+    #[test]
+    fn a_guard_that_has_cut_the_supply_lets_the_transmitter_end_before_the_receiver() {
+        struct Last(Arc<Mutex<Vec<&'static str>>>);
+        impl Sink for Last {
+            fn start(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+            fn write(&mut self, _: &[Complex32]) -> io::Result<()> {
+                sleep(40 * MS);
+                Ok(())
+            }
+            fn stop(&mut self) -> io::Result<()> {
+                sleep(300 * MS);
+                self.0.lock().unwrap().push("transmitter");
+                Ok(())
+            }
+        }
+        let ends = Arc::<Mutex<Vec<_>>>::default();
+        let sink = Box::new(Last(ends.clone()));
+        let transmitter = Transmitter::with_limit(sink, 180_000 * MS);
+        transmitter.send(Order::Key);
+        transmitter.send(Order::Symbols([0; 192]));
+        let to = ends.clone();
+        let (result, ..) = ended(&[CUT], Some(transmitter), move |send, switches| {
+            listens(send, switches);
+            to.lock().unwrap().push("receiver");
+        });
+        assert_eq!(result.unwrap_err().code, 75);
+        assert_eq!(*ends.lock().unwrap(), ["transmitter", "receiver"]);
+    }
+
     /// Less and less often, and only while it may help.
     #[test]
     fn a_guard_that_goes_on_refusing_gets_later_checks_only_if_they_help() {
@@ -1394,6 +1630,7 @@ mod tests {
         let mut complaints = Complaints::default();
         let trip = News::Trouble {
             tripped: true,
+            cut: false,
             why: Why::Heartbeat,
             clock_hz: None,
         };

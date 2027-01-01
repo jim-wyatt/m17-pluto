@@ -19,6 +19,12 @@ long=300
 unknown=", as it does not know how long it was on the air"
 pause=$long why=$unknown
 
+# If the board's guard can cut the radio's supply, the hotspot ends with exit code 75 when that has
+# happened, and the supply has to be switched off and on. Nothing here does that. The place for it is
+# in `launch`, before `exec`: then it happens before every start, whatever the reason was.
+# Keep the pause all the same. Otherwise a board that transmits against its guard gets its supply back
+# again and again, and nobody is there to see it. Better still, give up after a few tries in a row,
+# such as three, until a person has looked at the board.
 # shellcheck disable=SC2086
 launch() { exec "$root/usr/bin/hotspot" "$root/etc/m17/hotspot.toml" $options; }
 

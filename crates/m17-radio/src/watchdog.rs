@@ -24,6 +24,10 @@ const STALLED: Duration = Duration::from_millis(500);
 pub const HOTSPOT: &str = "hotspot";
 /// Longer than the hotspot's own limit, which counts samples from later on.
 const LIMIT: Duration = Duration::from_secs(185);
+/// The same that comes sooner than this is nothing new.
+const AGAIN: Duration = Duration::from_secs(5);
+/// But if that goes on, it is told as often as this.
+const STILL: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Default)]
 pub struct Watchdog {
@@ -44,6 +48,63 @@ pub enum Act {
     Off(String),
     /// It could not switch off.
     Failed(String),
+}
+
+/// What of that goes to the log. A chip without a supply may look as if it transmitted, and then
+/// it is switched off again and again, for as long as that lasts.
+#[derive(Default)]
+pub struct Told {
+    off: Option<Off>,
+    failed: String,
+}
+
+struct Off {
+    why: String,
+    last: Duration,
+    /// When there was a line for it, and how often it has happened since without one.
+    told: Duration,
+    untold: u32,
+}
+
+impl Told {
+    /// A line, if there is something new to say. `now` is from the same clock as for `look`.
+    pub fn line(&mut self, act: Act, now: Duration) -> Option<String> {
+        match act {
+            Act::Off(why) => {
+                self.failed.clear();
+                let untold = match &mut self.off {
+                    Some(off)
+                        if off.why == why && now < off.last + AGAIN && now < off.told + STILL =>
+                    {
+                        (off.last, off.untold) = (now, off.untold.saturating_add(1));
+                        return None;
+                    }
+                    off => off.as_ref().map_or(0, |off| off.untold),
+                };
+                let text = match untold {
+                    0 => format!("transmitter switched off: {why}"),
+                    _ => format!(
+                        "transmitter switched off: {why}; {} times since the last line",
+                        untold.saturating_add(1)
+                    ),
+                };
+                let (last, told) = (now, now);
+                self.off = Some(Off {
+                    why,
+                    last,
+                    told,
+                    untold: 0,
+                });
+                Some(text)
+            }
+            // It goes on trying, but says so once.
+            Act::Failed(why) => {
+                let again = self.failed == why;
+                self.failed.clone_from(&why);
+                (!again).then(|| format!("cannot switch the transmitter off: {why}"))
+            }
+        }
+    }
 }
 
 impl Watchdog {

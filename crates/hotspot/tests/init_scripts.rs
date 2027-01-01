@@ -11,7 +11,7 @@ use std::{
 };
 
 /// Writes down when it starts and ends. It takes a while to switch the transmitter off, and
-/// with a file `deaf` it does not listen at all. After a minute it ends, in case the scripts
+/// with a file `deaf` it does not listen at all. With a file `cut` it ends at once, and only once. After a minute it ends, in case the scripts
 /// are broken and lose it.
 const PROGRAM: &str = "#!/bin/sh
 root=${0%/usr/bin/*}
@@ -32,6 +32,7 @@ esac
 trap 'sleep 0.2; say off; exit' TERM
 [ ! -e \"$root/deaf\" ] || trap '' TERM
 say start \"$@\"
+[ ! -e \"$root/cut\" ] || { rm \"$root/cut\"; exit 75; }
 echo 'hello from the program'
 n=0
 while [ $n -lt 1200 ]; do sleep 0.05; n=$((n + 1)); done
@@ -315,6 +316,31 @@ fn a_hotspot_that_may_transmit_stays_off_for_5_minutes_after_a_crash() {
             .lines()
             .all(|l| l.ends_with("--transmit --loud --check")),
         "{checked}"
+    );
+}
+
+/// The script does not ask for the reason of an end. Where a person switches the supply off and on,
+/// that happens before every start, and the pause stays.
+#[test]
+fn a_hotspot_without_a_supply_is_started_again_with_one() {
+    let mut system = System::new("init-supply");
+    system.tick = "0.1";
+    fs::write(system.root.join("cut"), "").unwrap();
+    system.edit(
+        "launch() { exec ",
+        "launch() { echo supply >>\"$root/story\"; sleep 0.2; exec ",
+    );
+    let (supply, start) = ("supply", "hotspot start SETTINGS");
+    let began = Instant::now();
+    assert!(system.script(HOTSPOT, "start"));
+    system.wait("start", "story", 2);
+    assert!(began.elapsed() >= Duration::from_secs(1));
+    assert_eq!(system.story(), [supply, start, supply, start]);
+    assert!(system.script(HOTSPOT, "stop"));
+    assert!(
+        system
+            .read("log")
+            .contains("ended, starting it again in 10 s")
     );
 }
 

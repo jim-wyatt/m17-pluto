@@ -6,7 +6,7 @@ use arbitrary::Arbitrary;
 use hotspot::{
     config::Config,
     status::{Fixed, Load, Status, TxMode},
-    txguard::{Lines, TxGuard, Why},
+    txguard::{Lines, Supply, TxGuard, Why},
     web::{answer, auth::Guard, http},
 };
 use libfuzzer_sys::fuzz_target;
@@ -241,11 +241,13 @@ fuzz_target!(|input: Input| {
             }
             Op::Port(bytes, kind) => {
                 let mut bytes = bytes.clone();
-                let start: Option<&[u8]> = match kind % 4 {
+                let start: Option<&[u8]> = match kind % 6 {
                     0 => None,
                     1 => Some(b"G1 "),
                     2 => Some(b"G1 state=ready why=helper used=0 clock=32000000 helper="),
-                    _ => Some(b"G1 state=ready used=0 clock=32000000 helper=miss why="),
+                    3 => Some(b"G1 state=ready used=0 clock=32000000 helper=miss why="),
+                    4 => Some(b"G1 state=reset why=supply used=0 clock=32000000 supply="),
+                    _ => Some(b"G1 used=0 clock=32000000 supply=cut why=none state="),
                 };
                 if let Some(start) = start {
                     bytes.splice(..0, start.iter().copied());
@@ -257,7 +259,17 @@ fuzz_target!(|input: Input| {
                     let guard = TxGuard::new("", now);
                     guard.hear(now, line);
                     let well = [Why::Nothing, Why::Heartbeat, Why::Frequency].contains(&line.why);
-                    assert!(well || guard.refusal(now).is_some());
+                    let cut = line.supply == Some(Supply::Cut) && line.why != Why::Stuck;
+                    assert!((well && !cut) || guard.refusal(now).is_some());
+                    // One line alone never ends the hotspot, and what ends a transmission that
+                    // has just begun would also keep it from beginning.
+                    assert!(!guard.has_cut(now));
+                    let ends = guard.ends(now, now).is_some();
+                    assert!(!ends || guard.refusal(now).is_some());
+                    assert!(ends || !(line.tripped || cut));
+                    let later = now + Duration::from_secs(1);
+                    guard.hear(later, line);
+                    assert_eq!(guard.has_cut(later), cut);
                 });
                 continue;
             }

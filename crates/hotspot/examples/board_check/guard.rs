@@ -169,9 +169,12 @@ pub fn reports<D: Board>(board: &mut D, port: Option<&str>, report: &mut Report)
         Some(why) => format!("{state}; {why}"),
         None => state.into(),
     };
-    // Not every guard has the word. By itself it is neither good nor bad.
+    // Not every guard has these words. By themselves they are neither good nor bad.
     if let Some(helper) = last.helper {
         measured += &format!("; the board's second sign of life: {}", helper.text());
+    }
+    if let Some(supply) = last.supply {
+        measured += &format!("; the radio's supply, by the guard: {}", supply.text());
     }
     let good = why.is_none() && !heard.on;
     report.add(
@@ -183,6 +186,8 @@ pub fn reports<D: Board>(board: &mut D, port: Option<&str>, report: &mut Report)
         )
         .causes(&[
             "what it names: docs/troubleshooting.md has a list, under `guard:`",
+            "the radio's supply, if the guard can cut it: is it switched on, and was it switched off \
+             and on after a cut?",
             "the switch on the board that forbids transmitting, if it has one",
             "the wires from the guard to the radio's SPI and reset",
         ]),

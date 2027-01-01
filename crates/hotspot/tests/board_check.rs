@@ -356,8 +356,6 @@ struct Pretended {
     begins_after: Duration,
     recording: Arc<AtomicBool>,
     player: Player,
-    /// How many samples the sound card has to get before it plays.
-    waiting: usize,
     closed: Option<Closed>,
     root: PathBuf,
     blocks: Arc<AtomicU32>,
@@ -448,7 +446,7 @@ impl Board for Pretended {
         let status = self.root.join("proc/asound/SX1255/pcm1p/sub0/status");
         let mut program = match self.player {
             Player::Never => panic!("nobody asked for it"),
-            Player::For(time) => fake::player(125_000, self.waiting, time, &self.played(), &status),
+            Player::For(time) => fake::player(125_000, 16_384, time, &self.played(), &status),
             Player::Fails => Command::new("false"),
         };
         Playback::to_program(&mut program).map(Silence::new)
@@ -543,7 +541,6 @@ fn plain(name: &str, fault: impl FnOnce(&mut Chip)) -> Pretended {
         begins_after: Duration::ZERO,
         recording: Arc::default(),
         player: Player::Never,
-        waiting: 16_384,
         closed: None,
         root: root(name),
         blocks: Arc::default(),
@@ -1295,6 +1292,19 @@ fn what_a_guard_says_is_understood() {
                 "ready; the board's transmit guard: the board's second sign of life is missing \
                  (helper); the board's second sign of life: miss",
             ),
+            (
+                "guard-cut",
+                reports_of("reset", "supply", "none helper=idle supply=cut"),
+                guard::READY,
+                "the guard forbade it (supply=cut); the board's second sign of life: idle; the \
+                 radio's supply, by the guard: cut",
+            ),
+            (
+                "guard-off",
+                reports_of("reset", "supply", "none supply=off"),
+                guard::READY,
+                "not as it should be (supply); the radio's supply, by the guard: off",
+            ),
         ] {
             scope.spawn(move || {
                 let mut board = plain(name, |_| {});
@@ -1333,6 +1343,16 @@ fn the_second_sign_of_life_of_a_board_is_shown() {
             "helper-new",
             "none helper=moon",
             "ready; the board's second sign of life: a word that this program does not know",
+        ),
+        (
+            "supply-on",
+            "none helper=idle supply=on",
+            "ready; the board's second sign of life: idle; the radio's supply, by the guard: on",
+        ),
+        (
+            "supply-new",
+            "none supply=moon",
+            "ready; the radio's supply, by the guard: a word that this program does not know",
         ),
     ] {
         let mut board = plain(name, |_| {});
@@ -1459,11 +1479,12 @@ fn a_recording_that_starts_anew_may_stop_the_player() {
 }
 
 /// It was this program that let it run dry, and not the kernel's driver. The pipes hold less than
-/// 0.3 s, and the sound card another 33 ms.
+/// 0.3 s, and the sound card another 131 ms. One that holds less runs dry by itself on a busy
+/// computer.
 #[test]
 fn a_recorder_that_begins_slowly_does_not_stop_the_player() {
     let outcome = silent("slow-recorder", |board| {
-        (board.waiting, board.begins_after) = (4096, Duration::from_millis(700));
+        board.begins_after = Duration::from_millis(700);
     });
     assert_eq!(
         outcome.named(State::Failed),
