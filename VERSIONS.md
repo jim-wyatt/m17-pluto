@@ -1,7 +1,7 @@
 # Versions
 
 Every component this project runs on or is built with. The aim is the latest
-stable version that its maintainers support. Last checked 27 December 2026.
+stable version that its maintainers support. Last checked 1 January 2027 for the Pluto, the libraries of `Cargo.lock`, libiio and libm17; the rest 27 December 2026.
 
 ## Behind
 
@@ -19,7 +19,7 @@ There is no package manager: ADI releases the whole system as one image.
 | ADI firmware | v0.40 | v0.40 (14 Dec 2026) | |
 | FPGA design (hdl) | 2026.1.0 | part of the firmware | |
 | U-Boot (boot loader) | 2025.01 (`b234c`) | the one in v0.40 | updated by itself, from `boot.frm`: a firmware update does not replace it. It needs its own settings block, so the board's settings have to be carried over. A failed update can leave the board unable to start |
-| Linux | 6.12.77 | 6.12.123 | longterm series, still maintained |
+| Linux | 6.12.77 | 6.12.124 | longterm series, still maintained |
 | Buildroot | 2026.02 | 2026.11 | |
 | Dropbear (SSH) | 2025.89 | 2026.95 | |
 | BusyBox | 1.37.0 | 1.38.0 | |
@@ -73,7 +73,7 @@ libiio is 1.0.0 (22 Sep 2026), the latest, from ADI's own package, as Ubuntu has
 | rustup | 1.29.4 | 1.29.4 |
 | ctrlc | 3.5.4 | 3.5.4 |
 | serde | 1.0.230 | 1.0.230 |
-| serde_json (tests) | 1.0.157 | 1.0.157 |
+| serde_json (tests) | 1.0.158 | 1.0.158 |
 | toml | 1.2.3 | 1.2.3 |
 | spidev (SX1255 board) | 0.7.1 | 0.7.1 |
 | gpiocdev (SX1255 board) | 0.8.0 | 0.8.0 |
