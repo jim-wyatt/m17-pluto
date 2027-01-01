@@ -1,5 +1,9 @@
 //! The program itself: its options, and what it says at the start.
 
+use nix::{
+    fcntl::OFlag,
+    pty::{grantpt, posix_openpt, ptsname_r, unlockpt},
+};
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -45,6 +49,7 @@ fn help_and_version() {
         for option in ["--check", "--iq", "--transmit", "--tx-iq", "--version"] {
             assert!(said.contains(&format!("\n  {option} ")), "{option}: {said}");
         }
+        assert!(said.contains("It is 75 if"), "{said}");
     }
     let version = format!("hotspot {}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(hotspot(&["--version"]), (true, version, String::new()));
@@ -273,6 +278,72 @@ fn an_sx1255_transmits_only_when_told_to() {
     assert!(ok, "{error}");
     let off = "transmitter: off, add --transmit to switch it on\n";
     assert!(said.contains(off), "{said}");
+}
+
+/// How the program ends that hears these of a board's guard, the last one on and on, and what it
+/// complains about. `None` if it has to be stopped. There is no radio.
+fn guarded(name: &str, options: &[&str], said: &[&str]) -> (Option<i32>, String) {
+    let board = posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY).unwrap();
+    grantpt(&board).unwrap();
+    unlockpt(&board).unwrap();
+    let port = ptsname_r(&board).unwrap();
+    let text = format!(
+        "callsign = \"W1AW\"\n[radio]\nuri = \"sx1255:\"\nguard_port = \"{port}\"\n\
+         [transmit]\nenabled = true\n"
+    );
+    let mut program = Command::new(env!("CARGO_BIN_EXE_hotspot"))
+        .arg(config(name, &text))
+        .args(options)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut code = None;
+    for n in 0..20 {
+        let said = said.get(n).or(said.last()).unwrap();
+        let text = format!("G1 {said} used=0 clock=32000000");
+        let sum = text.bytes().fold(0, |x, b| x ^ b);
+        (&board)
+            .write_all(format!("{text}*{sum:02X}\r\n").as_bytes())
+            .unwrap();
+        sleep(Duration::from_millis(200));
+        code = program.try_wait().unwrap().and_then(|status| status.code());
+        if code.is_some() {
+            break;
+        }
+    }
+    let _ = program.kill();
+    let mut complaints = String::new();
+    let mut errors = program.stderr.take().unwrap();
+    errors.read_to_string(&mut complaints).unwrap();
+    program.wait().unwrap();
+    (code, complaints)
+}
+
+/// A start script has to know that the supply has to be switched off and on. With `--transmit` the
+/// program ends at its start without a radio, and that must not hide it.
+#[test]
+fn a_guard_that_has_cut_the_supply_gets_an_exit_code_of_its_own() {
+    if Path::new("/dev/spidev0.0").exists() {
+        eprintln!("not with a real radio");
+        return;
+    }
+    let cut = "state=reset why=supply supply=cut";
+    for (name, options) in [
+        ("cut-receive", &[][..]),
+        ("cut-transmit", &["--transmit"][..]),
+    ] {
+        let (code, complaints) = guarded(name, options, &[cut]);
+        assert_eq!(code, Some(75), "{name}: {complaints}");
+        let why = "error: the board's transmit guard has cut the radio's supply. ";
+        assert!(complaints.starts_with(why), "{complaints}");
+        assert!(complaints.contains("(exit code 75)"), "{complaints}");
+    }
+    let off = "state=reset why=supply supply=off";
+    assert_eq!(guarded("off-receive", &[], &[off]).0, None);
+    let (code, complaints) = guarded("off-transmit", &["--transmit"], &[off]);
+    assert_eq!(code, Some(1), "{complaints}");
+    assert!(complaints.trim_end().ends_with("(supply)"), "{complaints}");
 }
 
 /// A mistake in the service must not look like a watchdog that runs.

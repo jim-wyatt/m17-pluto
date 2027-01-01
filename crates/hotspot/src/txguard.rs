@@ -1,25 +1,32 @@
 //! What a board's own transmit guard says about itself: a line of text at least every second on
 //! a serial port, `radio.guard_port`. The hotspot only listens. The guard works without it.
-//! Lines may come as fast as the port can carry them. Nothing here counts lines, only time and
-//! what has changed, and nobody looks at `seq`.
+//! Lines may come as fast as the port can carry them. What follows from them goes by time and by
+//! what has changed, and never by their number, and nobody looks at `seq`. That the supply is cut
+//! takes more than one line, and the last has to come long enough after the first.
 //!
 //! ```text
-//! G1 seq=006 state=on why=none freq=BF78AB on=000 used=000 beat=alive helper=live cap=20 clock=32000000 build=00000000*34
+//! G1 seq=006 state=on why=none freq=BF78AB on=000 used=000 beat=alive helper=live supply=on cap=20 clock=32000000 build=00000000*3B
 //! ```
 //!
 //! After the `*` is the XOR of all characters before it. In the state `trip` it has switched the
 //! transmitter off, and `why` is the reason. Otherwise `why` is what would speak against
-//! transmitting now. `helper` is about the board's second sign of life. An older guard does not
-//! have that word. All this has never been tried with a board.
+//! transmitting now. `helper` is about the board's second sign of life. `supply` is about a guard
+//! that can cut the radio's supply: with `cut` it has done so, until the system has switched the
+//! supply off and on. An older guard does not have these two words. All this has never been tried
+//! with a board.
+//!
+//! A line tells of the moment when it began. It takes up to 12 ms on the wire, and the next one may
+//! have to wait for 50 ms.
 
 use crate::recheck::{RECHECK, RECHECK_MOST};
 use m17_radio::sx1255::CRYSTAL_HZ;
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    thread::sleep,
     time::{Duration, Instant},
 };
 
-/// Longer than any line. The one above has 119 characters.
+/// Longer than any line. They have up to 138 characters.
 const LONGEST: usize = 200;
 /// After this long without a line there is a warning.
 const LATE: Duration = Duration::from_secs(3);
@@ -28,6 +35,14 @@ const GONE: Duration = Duration::from_secs(10);
 /// After this long the guard has noticed a transmission, and a line about the time before has
 /// arrived: it sends at least one a second.
 const NOTICED: Duration = Duration::from_secs(2);
+/// A line that arrives so soon after the start of a transmission may tell of the time before the
+/// radio's registers were written: 62 ms on the guard's side, 25 ms until the port is read, and the
+/// rest for a busy computer. The next regular line comes long after that.
+const WRITTEN: Duration = Duration::from_millis(150);
+/// That the supply is cut is believed once a line says so this long after the first one, with none
+/// in between that says something else. Changes are told 50 ms apart, and a busy computer may read
+/// two lines at once, but the second regular line after the first one is always later than this.
+const APART: Duration = Duration::from_millis(500);
 /// So many transmissions in a row that it did not let out are too many.
 const KEPT: u32 = 2;
 /// So many of our own measurements in a row have to fit after the guard saw a wrong crystal. The
@@ -97,7 +112,7 @@ impl Why {
             Why::Spi => "it did not understand what was written to the radio (spi)",
             Why::Level => "the transmit level is above its limit, or it does not know it (level)",
             Why::Clock => "its own clock is not as it should be (clock)",
-            Why::Supply => "the radio's supply is not as it should be (supply)",
+            Why::Supply => "the radio's supply is off, or not as it should be (supply)",
             Why::Stuck => {
                 "the transmitter did not go off, so the radio has no supply until the board is \
                  started again (stuck)"
@@ -158,6 +173,39 @@ impl Helper {
     }
 }
 
+/// What the guard says about the radio's supply. Only `Cut` says more than `why`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Supply {
+    On,
+    /// Not switched on, not there yet, or at fault.
+    Off,
+    /// The guard has taken it away, and the system has to switch it off and on.
+    Cut,
+    /// A word that is not known here.
+    Other,
+}
+
+impl Supply {
+    fn from_word(word: &str) -> Self {
+        match word {
+            "on" => Supply::On,
+            "off" => Supply::Off,
+            "cut" => Supply::Cut,
+            _ => Supply::Other,
+        }
+    }
+
+    /// The guard's own word.
+    pub fn text(self) -> &'static str {
+        match self {
+            Supply::On => "on",
+            Supply::Off => "off",
+            Supply::Cut => "cut",
+            Supply::Other => "a word that this program does not know",
+        }
+    }
+}
+
 /// What is used of a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Line {
@@ -173,6 +221,8 @@ pub struct Line {
     pub used: Duration,
     /// `None` from a guard that does not have the word.
     pub helper: Option<Helper>,
+    /// The same.
+    pub supply: Option<Supply>,
     /// Of the crystal that it takes the radio to have.
     pub clock_hz: u32,
 }
@@ -190,7 +240,7 @@ impl Line {
             return None;
         }
         let (mut state, mut why, mut used, mut clock) = (None, None, None, None);
-        let mut helper = None;
+        let (mut helper, mut supply) = (None, None);
         for field in text.strip_prefix("G1 ")?.split(' ') {
             let (name, value) = field.split_once('=').unwrap_or((field, ""));
             let place = match name {
@@ -199,6 +249,7 @@ impl Line {
                 "used" => &mut used,
                 "clock" => &mut clock,
                 "helper" => &mut helper,
+                "supply" => &mut supply,
                 _ => continue,
             };
             // Nobody could tell which of two is right.
@@ -217,8 +268,15 @@ impl Line {
             why,
             used: Duration::from_secs(number(used?)?.into()),
             helper: helper.map(Helper::from_word),
+            supply: supply.map(Supply::from_word),
             clock_hz: number(clock?)?,
         })
+    }
+
+    /// The guard has taken the supply away, and switching that off and on helps. With `stuck` it
+    /// does not.
+    fn cut(self) -> bool {
+        self.supply == Some(Supply::Cut) && self.why != Why::Stuck
     }
 }
 
@@ -263,6 +321,8 @@ pub enum News {
     Silence,
     Trouble {
         tripped: bool,
+        /// The radio has no supply until that has been switched off and on.
+        cut: bool,
         why: Why,
         /// If it is not that of the radio.
         clock_hz: Option<u32>,
@@ -296,6 +356,8 @@ struct Heard {
     doubt: Option<Doubt>,
     /// How often a connection was open.
     opened: u32,
+    /// Since this line all have said that the supply is cut.
+    cut: Option<Instant>,
     kept: Option<Kept>,
 }
 
@@ -359,6 +421,9 @@ impl TxGuard {
         let mut heard = self.0.heard();
         let before = heard.last.replace((now, line));
         heard.fault = None;
+        let fresh = before.is_some_and(|(at, _)| now.saturating_duration_since(at) <= LATE);
+        let first = heard.cut.filter(|_| fresh).unwrap_or(now);
+        heard.cut = line.cut().then_some(first);
         let opened = |line: Line| line.tripped && line.why == Why::Open;
         if opened(line) && !before.is_some_and(|(_, before)| opened(before)) {
             heard.opened += 1;
@@ -408,9 +473,10 @@ impl TxGuard {
     }
 
     /// Whether writing the registers of the radio anew may help: the guard has not understood
-    /// one, or it waits after a trip until the transmitter is switched off by a write.
+    /// one, or it waits after a trip until the transmitter is switched off by a write. Not without
+    /// a supply.
     pub fn wants_a_write(&self) -> bool {
-        let line = self.line();
+        let line = self.line().filter(|line| !line.cut());
         line.is_some_and(|line| line.tripped || matches!(line.why, Why::Spi | Why::Level))
     }
 
@@ -418,6 +484,31 @@ impl TxGuard {
     /// guard has gone: whether the hotspot receives must not depend on it.
     pub fn stuck(&self, now: Instant) -> bool {
         self.why() == Why::Stuck && self.silent(now) < GONE
+    }
+
+    /// The guard has cut the radio's supply, and has said so again. That lasts until the system has
+    /// switched the supply off and on, so this program has nothing left to do. One line alone may
+    /// have been read wrongly.
+    pub fn has_cut(&self, now: Instant) -> bool {
+        let heard = self.0.heard();
+        let last = heard.last.map(|(at, _)| at);
+        last.zip(heard.cut).is_some_and(|(last, first)| {
+            now.saturating_duration_since(last) <= LATE && last >= first + APART
+        })
+    }
+
+    /// For a program that does not find the radio: what the guard says about that, if anything. It
+    /// waits for a line, and for another one if the supply is cut, but not for long.
+    pub fn explains(&self) -> Option<String> {
+        let start = Instant::now();
+        loop {
+            let now = Instant::now();
+            let other = self.line().is_some_and(|line| !line.cut());
+            if other || self.has_cut(now) || now > start + LATE {
+                return self.forbids(now);
+            }
+            sleep(Duration::from_millis(25));
+        }
     }
 
     /// When it last said how long the transmitter was on lately, and how long that was.
@@ -443,10 +534,24 @@ impl TxGuard {
 
     /// By the latest line, however old that is.
     fn trouble(&self, now: Instant) -> News {
+        self.trouble_after(now, None)
+    }
+
+    /// For a transmission that `began` then. It has written the registers of the radio, and a line
+    /// that has crossed that may name one of them. That alone is no trouble until the next line has
+    /// come, or should have. All else in such a line counts.
+    fn trouble_after(&self, now: Instant, began: Option<Instant>) -> News {
         let heard = self.0.heard();
-        let Some((_, line)) = heard.last else {
+        let Some((at, mut line)) = heard.last else {
             return News::Nothing;
         };
+        let ready = !(line.on || line.tripped || line.reset);
+        if ready
+            && matches!(line.why, Why::Spi | Why::Level)
+            && began.is_some_and(|began| at < began + WRITTEN && now < began + NOTICED)
+        {
+            line.why = Why::Nothing;
+        }
         let clock_hz = Some(line.clock_hz).filter(|hz| *hz != CRYSTAL_HZ);
         let why = if line.tripped && line.why == Why::Open && heard.opened > 1 {
             Why::OpenAgain
@@ -461,11 +566,13 @@ impl TxGuard {
         } else {
             Why::Nothing
         };
-        if !line.tripped && why == Why::Nothing && clock_hz.is_none() {
+        let cut = line.cut();
+        if !line.tripped && !cut && why == Why::Nothing && clock_hz.is_none() {
             return News::Nothing;
         }
         News::Trouble {
             tripped: line.tripped,
+            cut,
             why,
             clock_hz,
         }
@@ -473,7 +580,7 @@ impl TxGuard {
 
     /// In words. `None` if all is well.
     pub fn tell(&self, news: News) -> Option<String> {
-        let (tripped, why, clock_hz) = match news {
+        let (tripped, cut, why, clock_hz) = match news {
             News::Nothing => return None,
             News::Silence => {
                 let fault = self.0.heard().fault.clone();
@@ -485,9 +592,10 @@ impl TxGuard {
             }
             News::Trouble {
                 tripped,
+                cut,
                 why,
                 clock_hz,
-            } => (tripped, why, clock_hz),
+            } => (tripped, cut, why, clock_hz),
             News::Kept { why, rests: false } => return Some(kept(why)),
             News::Kept { why, rests: true } => {
                 return Some(format!(
@@ -497,9 +605,16 @@ impl TxGuard {
             }
         };
         let mut parts = Vec::new();
+        if cut {
+            parts.push(
+                "it has cut the radio's supply, as the radio was told to transmit although the \
+                 guard forbade it (supply=cut)"
+                    .into(),
+            );
+        }
         if tripped {
             parts.push(format!("it switched the transmitter off: {}", why.text()));
-        } else if why != Why::Nothing {
+        } else if why != Why::Nothing && !(cut && why == Why::Supply) {
             parts.push(why.text().into());
         }
         if let Some(hz) = clock_hz {
@@ -512,14 +627,23 @@ impl TxGuard {
         Some(parts.join("; "))
     }
 
-    /// Why a transmission has to end. When the lines stop it goes on, as the guard acts by
-    /// itself.
+    /// What speaks against transmitting, by the latest line.
     pub fn forbids(&self, now: Instant) -> Option<String> {
-        let text = self.tell(self.trouble(now))?;
+        self.named(self.trouble(now))
+    }
+
+    /// Why a transmission that began then has to end. When the lines stop it goes on, as the guard
+    /// acts by itself.
+    pub fn ends(&self, began: Instant, now: Instant) -> Option<String> {
+        self.named(self.trouble_after(now, Some(began)))
+    }
+
+    fn named(&self, news: News) -> Option<String> {
+        let text = self.tell(news)?;
         Some(format!("the board's transmit guard: {text}"))
     }
 
-    /// Why a transmission that began then has to end now although nothing `forbids` it: it is not
+    /// Why a transmission that began then has to end now although nothing else `ends` it: it is not
     /// let out. If the reason went away, the guard would let the rest out. Without a line since
     /// it goes on.
     pub fn keeps(&self, began: Instant, now: Instant) -> Option<String> {
@@ -560,8 +684,7 @@ impl TxGuard {
                 let heard = self.0.heard();
                 let why = heard.kept.as_ref().filter(|kept| now < kept.until)?.why;
                 drop(heard);
-                let text = self.tell(News::Kept { why, rests: true })?;
-                Some(format!("the board's transmit guard: {text}"))
+                self.named(News::Kept { why, rests: true })
             };
             return self.forbids(now).or_else(rests);
         }
@@ -589,8 +712,8 @@ mod port {
     use nix::{
         libc::{O_NOCTTY, O_NONBLOCK},
         sys::termios::{
-            BaudRate, ControlFlags, InputFlags, SetArg::TCSANOW, cfmakeraw, cfsetspeed, tcgetattr,
-            tcsetattr,
+            BaudRate, ControlFlags, FlushArg::TCIFLUSH, InputFlags, SetArg::TCSANOW, cfmakeraw,
+            cfsetspeed, tcflush, tcgetattr, tcsetattr,
         },
     };
     use std::{
@@ -645,7 +768,7 @@ mod port {
         }
     }
 
-    /// Does not wait for a partner, and leaves nothing on that would answer: neither an echo
+    /// Only what comes from now on. Does not wait for a partner, and leaves nothing on that would answer: neither an echo
     /// nor flow control.
     pub fn open(port: &str) -> io::Result<File> {
         let file = OpenOptions::new()
@@ -660,6 +783,8 @@ mod port {
         (settings.control_flags).insert(ControlFlags::CLOCAL | ControlFlags::CREAD);
         cfsetspeed(&mut settings, BaudRate::B115200)?;
         tcsetattr(&file, TCSANOW, &settings)?;
+        // What has waited there for a reader is old.
+        tcflush(&file, TCIFLUSH)?;
         Ok(file)
     }
 }
@@ -696,8 +821,10 @@ mod tests {
     fn a_line_says_what_the_guard_does() {
         // Its sum was made with another program.
         let example = "G1 seq=006 state=on why=none freq=BF78AB on=000 used=000 beat=alive \
-                       helper=live cap=20 clock=32000000 build=00000000*34";
-        // From one that is older.
+                       helper=live supply=on cap=20 clock=32000000 build=00000000*3B";
+        // From those that are older.
+        let old = "G1 seq=006 state=on why=none freq=BF78AB on=000 used=000 beat=alive \
+                   helper=live cap=20 clock=32000000 build=00000000*34";
         let older = "G1 seq=006 state=on why=none freq=BF78AB on=000 used=000 beat=alive \
                      cap=20 clock=32000000 build=00000000*39";
         let well = Line {
@@ -707,10 +834,16 @@ mod tests {
             why: Why::Nothing,
             used: Duration::ZERO,
             helper: Some(Helper::Live),
+            supply: Some(Supply::On),
             clock_hz: HZ,
         };
         assert_eq!(parse(example), Some(well));
         assert_eq!(parse(&format!("{example}\r")), Some(well));
+        let well = Line {
+            supply: None,
+            ..well
+        };
+        assert_eq!(parse(old), Some(well));
         let well = Line {
             helper: None,
             ..well
@@ -723,6 +856,7 @@ mod tests {
             why: Why::Heartbeat,
             used: 719 * S,
             helper: None,
+            supply: None,
             clock_hz: 36_864_000,
         };
         assert_eq!(
@@ -776,6 +910,219 @@ mod tests {
         assert_eq!(guard.forbids(now).unwrap(), text);
     }
 
+    /// With a word for the supply, or without for an empty one.
+    fn supplied(state: &str, why: &str, supply: &str) -> Line {
+        let text = line(state, why, "0", "32000000");
+        let (text, _) = text.split_once('*').unwrap();
+        let new = format!("beat=alive supply={supply} ");
+        let line = match supply {
+            "" => whole(text),
+            _ => whole(&text.replace("beat=alive ", &new)),
+        };
+        parse(&line).unwrap()
+    }
+
+    /// Only `cut` says more than the reason. With `off` the guard names the supply itself.
+    #[test]
+    fn of_the_supply_only_a_cut_refuses_by_itself() {
+        let now = Instant::now();
+        for (word, supply) in [
+            ("on", Some(Supply::On)),
+            ("off", Some(Supply::Off)),
+            ("cut", Some(Supply::Cut)),
+            ("cutt", Some(Supply::Other)),
+            ("CUT", Some(Supply::Other)),
+            ("", None),
+        ] {
+            for (state, why) in [
+                ("ready", "none"),
+                ("on", "none"),
+                ("reset", "supply"),
+                ("trip", "supply"),
+                ("trip", "time"),
+                ("trip", "stuck"),
+            ] {
+                let said = supplied(state, why, word);
+                assert_eq!(said.supply, supply);
+                if let Some(supply) = supply {
+                    assert_eq!(supply.text() == word, supply != Supply::Other);
+                }
+                let guard = TxGuard::new("/dev/ttyS9", now);
+                guard.hear(now, said);
+                let cut = word == "cut" && why != "stuck";
+                let refuses = cut || why != "none";
+                assert_eq!(guard.refusal(now).is_some(), refuses, "{word} {why}");
+                assert_eq!(guard.ends(now, now), guard.refusal(now));
+                assert_eq!(guard.stuck(now), why == "stuck");
+                assert_eq!(guard.wants_a_write(), state == "trip" && !cut);
+                let told = guard.tell(guard.news(now)).unwrap_or_default();
+                assert_eq!(told.contains("(supply=cut)"), cut, "{told}");
+                // A trip that stands is told, too, but not the same twice.
+                let tripped = "it switched the transmitter off: ";
+                assert_eq!(told.contains(tripped), state == "trip");
+                if why != "none" && state == "trip" {
+                    assert!(told.ends_with(&format!("({why})")), "{told}");
+                }
+                // One alone is never enough, and only a cut is.
+                assert!(!guard.has_cut(now));
+                guard.hear(now + S, said);
+                assert_eq!(guard.has_cut(now + S), cut, "{word} {why}");
+            }
+        }
+        let guard = TxGuard::new("/dev/ttyS9", now);
+        guard.hear(now, supplied("reset", "supply", "cut"));
+        let text = "it has cut the radio's supply, as the radio was told to transmit although the \
+                    guard forbade it (supply=cut)";
+        assert_eq!(guard.tell(guard.news(now)).unwrap(), text);
+        guard.hear(now, supplied("reset", "supply", "off"));
+        let text = "the radio's supply is off, or not as it should be (supply)";
+        assert_eq!(guard.tell(guard.news(now)).unwrap(), text);
+    }
+
+    /// One line may have been read wrongly, and an old one is over.
+    #[test]
+    fn a_guard_that_has_cut_is_believed_when_it_still_says_so_later() {
+        let start = Instant::now();
+        let guard = TxGuard::new("/dev/ttyS9", start);
+        let (cut, other) = (
+            supplied("reset", "supply", "cut"),
+            ["on", "off", "moon", ""].map(|word| supplied("reset", "supply", word)),
+        );
+        let mut now = start;
+        for other in other {
+            for _ in 0..3 {
+                guard.hear(now, cut);
+                assert!(!guard.has_cut(now));
+                assert!(guard.ends(start, now).is_some() && guard.refusal(now).is_some());
+                guard.hear(now + S, other);
+                now += 2 * S;
+            }
+        }
+        // Too long after the one before.
+        guard.hear(now, cut);
+        now += 3 * S + S / 10;
+        guard.hear(now, cut);
+        assert!(!guard.has_cut(now));
+        // Changes, and lines that are read at once. However many there are, they are one.
+        let first = now;
+        for ms in [0, 50, 100, 499] {
+            now = first + Duration::from_millis(ms);
+            guard.hear(now, cut);
+            assert!(!guard.has_cut(now) && !guard.has_cut(now + S), "{ms}");
+        }
+        // The regular ones follow every second, the first at any time.
+        now = first + S / 2;
+        guard.hear(now, cut);
+        assert!(guard.has_cut(now) && guard.has_cut(now + 3 * S));
+        assert!(!guard.has_cut(now + 3 * S + S / 10));
+        guard.hear(now + S, other[0]);
+        assert!(!guard.has_cut(now + S));
+        // The second regular one is enough, whatever came before it.
+        for ms in [[0, 1, 1001], [0, 400, 1400], [0, 499, 1499], [0, 50, 1000]] {
+            now += 10 * S;
+            let [first, second, third] = ms.map(|ms| now + Duration::from_millis(ms));
+            guard.hear(first, cut);
+            guard.hear(second, cut);
+            assert!(!guard.has_cut(second));
+            guard.hear(third, cut);
+            assert!(guard.has_cut(third), "{ms:?}");
+        }
+    }
+
+    /// It was written before the registers were, and arrives after that.
+    #[test]
+    fn an_outdated_line_does_not_end_a_transmission_that_has_just_begun() {
+        let ms = S / 1000;
+        let began = Instant::now() + S;
+        let heard = |at, line: Line| {
+            let guard = TxGuard::new("/dev/ttyS9", began - S);
+            guard.hear(at, line);
+            guard
+        };
+        for why in ["level", "spi"] {
+            let line = supplied("ready", why, "on");
+            // While the transmitter was switched on, and up to 62 + 25 ms later and more.
+            for at in [began - 20 * ms, began, began + 8 * ms, began + 149 * ms] {
+                let guard = heard(at, line);
+                assert_eq!(guard.ends(began, at.max(began)), None);
+                // For everybody else it is a reason.
+                assert!(guard.refusal(at).is_some() && guard.forbids(at).is_some());
+                // The next line follows within a second. If not, this one counts.
+                assert_eq!(guard.ends(began, began + 1999 * ms), None);
+                assert!(guard.ends(began, began + 2 * S).is_some());
+                // That one says what is so now, however soon.
+                guard.hear(began + 200 * ms, line);
+                let end = guard.ends(began, began + 200 * ms).unwrap();
+                assert!(end.ends_with(&format!("({why})")), "{end}");
+            }
+            let late = began + 150 * ms;
+            assert!(heard(late, line).ends(began, late).is_some());
+            // Nothing else is let through, and a trip least of all.
+            for (state, supply) in [
+                ("trip", "on"),
+                ("reset", "on"),
+                ("on", "on"),
+                ("moon", "on"),
+                ("ready", "cut"),
+            ] {
+                let end = heard(began, supplied(state, why, supply)).ends(began, began);
+                assert!(end.is_some(), "{state} {why} {supply}");
+                // It is told with its reason.
+                let named = end.unwrap().contains(&format!("({why})"));
+                assert_eq!(
+                    named,
+                    ["trip", "on", "reset"].contains(&state),
+                    "{state} {why}"
+                );
+            }
+            let other = Line {
+                clock_hz: 36_864_000,
+                ..line
+            };
+            assert!(heard(began, other).ends(began, began).is_some());
+            // What was so before is not forgotten for it.
+            let guard = heard(began - S, supplied("on", "crystal", "on"));
+            guard.hear(began, line);
+            assert!(guard.ends(began, began).unwrap().ends_with("(crystal)"));
+        }
+        for why in ["switch", "inhibit", "supply", "clock", "budget", "helper"] {
+            let guard = heard(began, supplied("ready", why, "on"));
+            assert!(guard.ends(began, began).is_some(), "{why}");
+        }
+    }
+
+    /// A program that finds no radio waits for what the guard says, but not for ever.
+    #[test]
+    fn a_guard_explains_why_there_is_no_radio() {
+        let say = |lines: &[(u64, Line)]| {
+            let guard = TxGuard::new("/dev/ttyS9", Instant::now());
+            let (to, lines) = (guard.clone(), lines.to_vec());
+            std::thread::spawn(move || {
+                for (ms, line) in lines {
+                    sleep(Duration::from_millis(ms));
+                    to.hear(Instant::now(), line);
+                }
+            });
+            let start = Instant::now();
+            let said = guard.explains();
+            (said, guard.has_cut(Instant::now()), start.elapsed())
+        };
+        let [cut, off, on] = [
+            ("reset", "supply", "cut"),
+            ("reset", "supply", "off"),
+            ("ready", "none", "on"),
+        ]
+        .map(|(state, why, supply)| supplied(state, why, supply));
+        let (said, has_cut, _) = say(&[(100, cut), (50, cut), (700, cut)]);
+        assert!(said.unwrap().ends_with("(supply=cut)") && has_cut);
+        let (said, has_cut, after) = say(&[(100, off)]);
+        assert!(said.unwrap().ends_with("(supply)") && !has_cut && after < 2 * S);
+        let (said, has_cut, after) = say(&[(0, cut), (100, on)]);
+        assert!(said.is_none() && !has_cut && after < 2 * S);
+        let (said, has_cut, after) = say(&[]);
+        assert!(said.is_none() && !has_cut && after < 5 * S);
+    }
+
     #[test]
     fn what_does_not_fit_is_no_line() {
         let good = line("ready", "none", "5", "32000000");
@@ -818,6 +1165,8 @@ mod tests {
             whole(&format!("{text} state=ready")),
             whole(&format!("{text} used=0")),
             whole(&format!("{text} helper=live helper=live")),
+            whole(&format!("{text} supply=on supply=cut")),
+            whole(&format!("{text} supply=cut supply=cut")),
         ] {
             assert_eq!(parse(&bad), None, "{bad:?}");
         }
@@ -1304,6 +1653,22 @@ mod tests {
             // Its end goes away.
             drop(board);
             wait(|| guard.0.heard().fault.is_some());
+        }
+
+        /// Perhaps from before the supply was switched off and on.
+        #[test]
+        fn what_a_guard_said_before_anybody_listened_is_not_read() {
+            let (mut board, name) = pair();
+            // Something has it open, so that nothing is lost for that reason.
+            let _other = open_port(&name).unwrap();
+            let text = format!("{}\r\n", line("trip", "open", "1", "32000000"));
+            board.write_all(text.repeat(3).as_bytes()).unwrap();
+            sleep(S / 5);
+            let guard = TxGuard::open(&name);
+            sleep(S / 2);
+            assert_eq!(guard.line(), None);
+            board.write_all(text.as_bytes()).unwrap();
+            wait(|| guard.line().is_some());
         }
 
         /// That is about all that the port can carry.

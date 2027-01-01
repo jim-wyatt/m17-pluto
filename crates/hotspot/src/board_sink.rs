@@ -4,6 +4,7 @@ use crate::{
     config::Config,
     source::board::{RATE, Shared},
     transmitter::{Permit, Sink},
+    txguard::TxGuard,
 };
 use m17_phy::{Complex32, IqRate};
 use m17_radio::{
@@ -194,14 +195,18 @@ impl<B: Bus + Send> BoardSink<B> {
 
     fn send(&mut self, iq: &[Complex32]) -> io::Result<()> {
         let playback = self.running.as_mut().ok_or_else(failed)?;
-        playback.write(iq, &mut || tend(&mut self.beat))?;
-        // It keeps the transmitter off for as long as ours is on.
-        if let Some(guard) = &self.shared.guard {
-            let now = Instant::now();
-            let kept = || self.began.and_then(|began| guard.keeps(began, now));
-            if let Some(why) = guard.forbids(now).or_else(kept) {
-                return Err(io::Error::other(why));
-            }
+        let (guard, began) = (self.shared.guard.as_ref(), self.began);
+        // Without a supply the radio takes no more samples, so the guard is also heard while this
+        // waits.
+        playback.write(iq, &mut || {
+            tend(&mut self.beat)?;
+            obey(guard, began)
+        })?;
+        obey(guard, began)?;
+        if let (Some(guard), Some(began)) = (guard, began)
+            && let Some(why) = guard.keeps(began, Instant::now())
+        {
+            return Err(io::Error::other(why));
         }
         // The source may have started it anew, or the watchdog has switched it off.
         self.shared.chip().as_mut().ok_or_else(away)?.on_air()
@@ -255,6 +260,14 @@ fn tend(beat: &mut Option<Beat>) -> io::Result<()> {
     beat.as_mut().map_or(Ok(()), Beat::tend)
 }
 
+/// An error if the board's guard ends the transmission that `began` then. After a trip it keeps the
+/// transmitter off for as long as ours is on.
+fn obey(guard: Option<&TxGuard>, began: Option<Instant>) -> io::Result<()> {
+    let why = guard.zip(began);
+    let why = why.and_then(|(guard, began)| guard.ends(began, Instant::now()));
+    why.map_or(Ok(()), |why| Err(io::Error::other(why)))
+}
+
 impl<B: Bus + Send> Sink for BoardSink<B> {
     fn rate(&self) -> IqRate {
         RATE
@@ -277,11 +290,13 @@ impl<B: Bus + Send> Sink for BoardSink<B> {
 
     fn tend(&mut self) -> io::Result<()> {
         let tended = tend(&mut self.beat);
+        let guard = self.shared.guard.as_ref();
+        let tended = tended.and_then(|()| obey(guard, self.began));
         self.or_off(tended)
     }
 
     fn stop(&mut self) -> io::Result<()> {
-        let Some(began) = self.began.take() else {
+        let Some(began) = self.began else {
             // What failed to start is off. If that used the proof up, there is a check.
             return Ok(());
         };
@@ -292,7 +307,7 @@ impl<B: Bus + Send> Sink for BoardSink<B> {
         if let (Ok(()), Some(guard)) = (&finished, &self.shared.guard) {
             guard.ended(began);
         }
-        (self.running, self.fault) = (None, None);
+        (self.began, self.running, self.fault) = (None, None, None);
         let low = self.off();
         self.renew();
         if let Err(why) = &self.proof {
@@ -397,7 +412,7 @@ mod tests {
         fake_sx1255::{Wires as Fake, counter, player, recorder},
         source::{Heard, Source, board::listen},
         transmitter::Transmitter,
-        txguard::{Line, TxGuard},
+        txguard::Line,
     };
     use m17_phy::{
         resample::Resampler,
@@ -1396,6 +1411,92 @@ mod tests {
         bench.assert_off();
         bench.assert_low();
         rested
+    }
+
+    /// The chip makes the clock of the sound card, so that nothing is played any more, either.
+    #[test]
+    fn a_guard_that_cuts_the_supply_ends_the_transmission_of_an_sx1255_at_once() {
+        for waits_for_samples in [false, true] {
+            let (bench, guard) = guarded();
+            // The player stops after 0.3 s, when its buffer is long full.
+            let mut sink = bench.alive(0.3);
+            say(&guard, Instant::now(), "state=ready why=none supply=on");
+            sink.start().unwrap();
+            say(&guard, Instant::now(), "state=on why=none supply=on");
+            thread::scope(|scope| {
+                let cut = scope.spawn(|| {
+                    sleep(600 * MS);
+                    say(&guard, Instant::now(), "state=reset why=supply supply=cut");
+                    Instant::now()
+                });
+                let error = loop {
+                    let sent = match waits_for_samples {
+                        true => {
+                            sleep(MS);
+                            sink.tend()
+                        }
+                        false => sink.write(&carrier(&sink)),
+                    };
+                    if let Err(e) = sent {
+                        break e.to_string();
+                    }
+                };
+                let after = Instant::now();
+                assert!(error.ends_with("(supply=cut)"), "{error}");
+                let after = after.saturating_duration_since(cut.join().unwrap());
+                assert!(after < 300 * MS, "{after:?}");
+                bench.assert_off();
+                bench.assert_low();
+                assert_eq!(sink.stop().unwrap_err().to_string(), error);
+            });
+            let error = sink.start().unwrap_err().to_string();
+            assert!(error.ends_with("(supply=cut)"), "{error}");
+            assert!(sink.stop().is_ok());
+            bench.assert_off();
+        }
+    }
+
+    /// A line on the wire while the registers are written tells of the time before. Only a later
+    /// one ends the transmission, and a trip at once.
+    #[test]
+    fn an_outdated_line_of_a_guard_does_not_end_the_transmission_of_an_sx1255() {
+        let (bench, guard) = guarded();
+        let mut sink = bench.alive(1e9);
+        for why in ["level", "spi"] {
+            let old = format!("state=ready why={why}");
+            let mut send = |last: &[(u64, &str)]| {
+                say(&guard, Instant::now(), "state=ready why=freq");
+                sink.start().unwrap();
+                let began = sink.began.unwrap();
+                say(&guard, began + 8 * MS, &old);
+                sink.write(&carrier(&sink)).unwrap();
+                sink.tend().unwrap();
+                for (ms, what) in last {
+                    say(&guard, began + Duration::from_millis(*ms), what);
+                }
+                let sent = sink.write(&carrier(&sink));
+                let end = sink.stop();
+                (sent.map_err(|e| e.to_string()), end.is_ok())
+            };
+            // A short one ends before the next line comes, and is whole.
+            assert_eq!(send(&[]), (Ok(()), true));
+            assert_eq!(send(&[(900, "state=on why=none")]), (Ok(()), true));
+            let (sent, _) = send(&[(900, &old)]);
+            assert!(sent.unwrap_err().ends_with(&format!("({why})")));
+            let (sent, _) = send(&[(9, &format!("state=trip why={why}"))]);
+            assert!(sent.unwrap_err().contains("switched the transmitter off"));
+            // Also with the last samples.
+            say(&guard, Instant::now(), "state=ready why=none");
+            sink.start().unwrap();
+            say(&guard, sink.began.unwrap(), "state=trip why=time");
+            let error = sink.stop().unwrap_err().to_string();
+            assert!(error.ends_with("(time)"), "{error}");
+            bench.assert_off();
+            bench.assert_low();
+            // Before a start it is a reason as ever.
+            say(&guard, Instant::now(), &old);
+            assert!(sink.start().is_err() && sink.stop().is_ok());
+        }
     }
 
     /// If the reason went away, the guard would connect the antenna at once.

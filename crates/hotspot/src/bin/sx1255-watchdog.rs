@@ -29,7 +29,7 @@ fn fail(why: std::fmt::Arguments) -> ExitCode {
 fn watch() -> ! {
     use m17_radio::{
         hat::{SOUND_OUT_STATUS, Wires},
-        watchdog::{Act, Alive, PAUSE, Watchdog, given},
+        watchdog::{Alive, PAUSE, Told, Watchdog, given},
     };
     use std::{
         fs::read_to_string,
@@ -55,28 +55,14 @@ fn watch() -> ! {
         alive.tell();
         sleep(PAUSE);
     };
-    let mut watchdog = Watchdog::default();
+    let (mut watchdog, mut told) = (Watchdog::default(), Told::default());
     loop {
         // While nobody plays anything, there may be nothing to read.
         let status = read_to_string(SOUND_OUT_STATUS).unwrap_or_default();
         let given = given(&status, Path::new("/proc"));
-        match watchdog.round(&mut wires, start.elapsed(), given, &alive) {
-            Some(Act::Off(why)) => {
-                failure.clear();
-                print_line(
-                    io::stdout(),
-                    format_args!("transmitter switched off: {why}"),
-                );
-            }
-            // It goes on trying, but says so once.
-            Some(Act::Failed(why)) if why != failure => {
-                print_line(
-                    io::stdout(),
-                    format_args!("cannot switch the transmitter off: {why}"),
-                );
-                failure = why;
-            }
-            _ => {}
+        let act = watchdog.round(&mut wires, start.elapsed(), given, &alive);
+        if let Some(line) = act.and_then(|act| told.line(act, start.elapsed())) {
+            print_line(io::stdout(), line);
         }
         sleep(PAUSE);
     }

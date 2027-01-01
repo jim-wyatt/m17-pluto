@@ -194,6 +194,20 @@ air, and so any 15 minutes still have at most 10 on the air in them, however oft
 **That does not hold if you start it yourself**, with `start` or `restart`, or if the computer
 restarts: then it counts from zero at once. If it has sent a lot, leave it off for 5 minutes.
 
+**If you write a start script of your own**, the hotspot's exit code says what the next start needs:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | A normal end: it was told to stop, or a recording is over |
+| 75 | [The board's guard has cut the radio's supply](#when-the-guard-cuts-the-supply). Switch the supply off and on before the next start, or the hotspot ends in the same way again |
+| any other | An error. What the program says last tells which |
+
+After every one of them, 75 too, wait 5 minutes if the hotspot may transmit. The scripts above do not
+look at the code. They start the hotspot again after their pause, and do nothing about a supply. To
+switch that off and on before every start, add it to `launch` in `S90hotspot`, where a comment shows
+the place. With systemd the place is `ExecStartPre=` of your own service for the hotspot. Give up
+after a few tries in a row that ended with 75, such as three, until a person has looked at the board.
+
 [Steps 4.2 and 4.6a](bench-tests.md#the-sx1255-board) show how to read what the driver grants.
 
 #### Transmit with the SX1255 board
@@ -278,13 +292,37 @@ complains about. No transmission begins
 - after a connection was open for the second time since the hotspot started, until it is started
   again.
 
-A report of that kind also ends a transmission that is on. So does one that comes 2 s after the
+A report of that kind also ends a transmission that is on. There is one exception: a report
+that arrives in the first 0.15 s and only says that the guard does not know a register or the level
+may have been on its way while the hotspot wrote them. Then the next one decides, and if none
+comes within about 2 s, the transmission ends. That the guard has switched the transmitter off ends
+it at once, in that time, too. So does a report that comes 2 s after the
 start or later and does not say that the guard lets it out. The next transmission is tried all
 the same. After two in a row that did not get out there is a pause of 5 minutes before the next
 try, then of 10, 20 and 40, and then of an hour, until the guard has let one out to its end.
 What comes from the reflector in that time is not sent later. If the reports only stop, a
 transmission goes on, as the guard works without them. If the guard has counted more time on the
 air than the hotspot, its count holds for the 10 minutes in any 15.
+
+##### When the guard cuts the supply
+
+Some guards can cut the radio's supply, and say so with `supply=cut` in their reports. Such a guard
+does it when the radio was told to transmit, the guard had forbidden that, and this went on for 5 s.
+The supply then stays away until the system has switched it off and on, so the radio is gone for the
+receiver, too. The hotspot does not switch any supply. At the first such report it ends a
+transmission that is on. If the guard still says so half a second later or more, and nothing
+else in between, the whole program ends, also if it only receives, **with exit code 75**. A guard
+sends a report every second, so that is within about 2 s. It waits up to 8 s for the radio's
+programs to end, and not longer.
+
+With `--transmit` a hotspot that finds no radio at its start ends, too. It then first waits up to
+3 s for what the guard says: if the supply is cut, the exit code is 75, and otherwise 1.
+
+With `supply=off` the supply is not switched on, not there yet, or at fault. Then nothing is
+transmitted, and the hotspot goes on: it tries to start the radio every 5 s.
+
+Why the radio was on against the guard's will is worth finding out, before you let a script start
+everything again: see [what the log says](troubleshooting.md#guard--or-tx--has-to-wait-).
 
 ## Command line
 
@@ -295,12 +333,15 @@ hotspot CONFIG [--check] [--iq FILE cs16|cf32 RATE OFFSET_HZ] [--transmit [--tx-
 | Argument | Meaning |
 |---|---|
 | `CONFIG` | The configuration file, always first |
-| `--check` | Check the configuration, say what it means, and stop. No radio is used. The exit status is 0 if it is fine, and 1 if it is refused |
+| `--check` | Check the configuration, say what it means, and stop. No radio is used. The exit code is 0 if it is fine, and 1 if it is refused |
 | `--iq FILE cs16\|cf32 RATE OFFSET_HZ` | Play an IQ recording in place of the radio: its format, sample rate (10000 or more) and the signal's offset in Hz. Stops after it |
 | `--transmit` | Switch the transmitter on when there is something to send; `transmit.enabled` must be set too |
 | `--tx-iq FILE` | With `--transmit`: write to a file (cs16, 384,000 samples per second), not to the radio |
 | `-h`, `--help` | List the options |
 | `--version` | Show the version |
+
+The exit code is 0 after a normal end, 1 after an error, and 75 if
+[the board's guard has cut the radio's supply](#when-the-guard-cuts-the-supply).
 
 If a `[reflector]` section is present, the hotspot links to the reflector also
 when you play a recording.

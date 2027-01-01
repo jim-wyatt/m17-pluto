@@ -24,6 +24,11 @@ All notable changes to this project are written here. The layout follows
   [transmit guard of its own](docs/configuration.md#a-board-with-a-transmit-guard):
   it gives that guard a sign of life, and shows what it reports. One reason not to
   transmit can be that the board's second sign of life is missing.
+- It works with a guard that can cut the radio's supply. Then the hotspot ends with
+  [exit code 75](docs/configuration.md#when-the-guard-cuts-the-supply), so that a start script can
+  switch the supply off and on.
+- A report of the guard that was on its way while a transmission began does not end that one.
+- The log of `sx1255-watchdog` does not fill up while the board has no supply.
 - The armv7 programs work with an SX1255, too, for a 32-bit system on a Raspberry Pi. That
   makes the Pluto's program 18 % larger, and changes nothing that a Pluto does.
 - [Start scripts](docs/configuration.md#an-image-of-your-own) for a system without systemd.

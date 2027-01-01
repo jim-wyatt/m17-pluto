@@ -109,13 +109,20 @@ pub struct Board {
 
 fn open(permit: &Permit, config: &Config) -> Result<Board, String> {
     let shared = hotspot::source::board::Shared::new(&config.radio);
-    let sink = hotspot::board_sink::BoardSink::new(permit, config, shared.clone())?;
     let guard = shared.guard.clone();
+    let sink = hotspot::board_sink::BoardSink::new(permit, config, shared.clone());
+    let sink = sink.map_err(|e| e + &explained(guard.as_ref()))?;
     Ok(Board {
         sink: Box::new(sink),
         source: Source::board(config.radio.clone(), shared),
         guard,
     })
+}
+
+/// Without its supply the radio does not answer. A guard that can cut it says so.
+fn explained(guard: Option<&TxGuard>) -> String {
+    let said = guard.and_then(TxGuard::explains);
+    said.map_or(String::new(), |said| format!("; {said}"))
 }
 
 /// Waits until the sample rate is known, and then has the watchdog checked. Returns when both
@@ -130,12 +137,9 @@ fn prove(
     let start = Instant::now();
     while !stop.asked() {
         // Without its supply the chip never answers.
-        if let Some(guard) = board
-            .guard
-            .as_ref()
-            .filter(|guard| guard.stuck(Instant::now()))
-        {
-            return Err(guard.forbids(Instant::now()).unwrap_or_default());
+        let (guard, now) = (board.guard.as_ref(), Instant::now());
+        if let Some(guard) = guard.filter(|guard| guard.stuck(now) || guard.has_cut(now)) {
+            return Err(guard.forbids(now).unwrap_or_default());
         }
         match board.source.events.recv_timeout(Duration::from_millis(50)) {
             Ok(Heard::Judged) => {
@@ -151,7 +155,8 @@ fn prove(
             )),
             Ok(Heard::Failed(why)) => {
                 let advice = asked.config.radio.advice();
-                return Err(format!("the radio failed: {why}; {advice}"));
+                let said = explained(guard);
+                return Err(format!("the radio failed: {why}; {advice}{said}"));
             }
             Err(RecvTimeoutError::Disconnected) => return Err("the receiver crashed".into()),
             // What a `Note` says about the rate is in the refusal, too.

@@ -9,7 +9,7 @@ use m17_radio::{
     file::{self, Format},
     pluto::CHANNELS_HZ,
     sx1255::{Bus, Gain, SAMPLE_RATE, Settings, Sx1255, TxSettings, WatchdogProof, unpack},
-    watchdog::{Act, Alive, HOTSPOT, PAUSE, Watchdog, given, introduce, leave_in_reset},
+    watchdog::{Act, Alive, HOTSPOT, PAUSE, Told, Watchdog, given, introduce, leave_in_reset},
 };
 use std::{
     fs,
@@ -791,6 +791,75 @@ fn the_watchdog_resets_a_chip_that_does_not_listen() {
         // The next hotspot finds a chip that works.
         assert!(!wires.chip().in_reset);
         expect_no_transmitter(&wires);
+    }
+}
+
+/// Without a supply every bit may look set, and nothing changes that. The watchdog goes on, as it
+/// cannot know whether something transmits, but the log must not fill up for hours.
+#[test]
+fn a_chip_without_a_supply_is_in_the_watchdogs_log_now_and_then() {
+    let wires = Wires::new(|c| c.absent = Some(0xFF));
+    let (mut watchdog, mut beside) = (Watchdog::default(), wires.beside());
+    let (mut told, mut acts, mut lines) = (Told::default(), 0, Vec::new());
+    // An hour.
+    for n in 0..18_000 {
+        if let Some(act) = watchdog.look(&mut beside, PAUSE * n, None) {
+            acts += 1;
+            lines.extend(told.line(act, PAUSE * n));
+        }
+        beside.sleep(PAUSE);
+    }
+    assert!(acts > 3600, "it has given up after {acts}");
+    assert!((11..=13).contains(&lines.len()), "{lines:?}");
+    assert!(lines[0].starts_with("transmitter switched off: no samples, with a reset"));
+}
+
+#[test]
+fn what_the_watchdog_does_again_later_is_told_again() {
+    let second = Duration::from_secs(1);
+    let mut told = Told::default();
+    let mut line = |act, at| told.line(act, at * second);
+    let off = |why: &str| Act::Off(why.into());
+    let failed = |why: &str| Act::Failed(why.into());
+    let text = Some("transmitter switched off: no samples".to_string());
+    assert_eq!(line(off("no samples"), 1), text);
+    // Each of them starts the time anew. None is lost.
+    assert_eq!(line(off("no samples"), 5), None);
+    assert_eq!(line(off("no samples"), 9), None);
+    let three = text
+        .clone()
+        .map(|text| text + "; 3 times since the last line");
+    assert_eq!(line(off("no samples"), 14), three);
+    assert_eq!(
+        line(off("on for too long"), 15).unwrap(),
+        "transmitter switched off: on for too long"
+    );
+    assert_eq!(line(off("no samples"), 16), text);
+    // What fails is said once, until something works or fails in another way.
+    let text = Some("cannot switch the transmitter off: a".to_string());
+    assert_eq!(line(failed("a"), 20), text);
+    assert_eq!(line(failed("a"), 99), None);
+    assert!(line(failed("b"), 100).is_some());
+    assert_eq!(line(failed("a"), 101), text);
+    assert!(line(off("no samples"), 102).is_some());
+    assert_eq!(line(failed("a"), 103), text);
+}
+
+/// A transmitter that is switched on again every 2 s must not vanish from the log.
+#[test]
+fn what_the_watchdog_does_all_the_time_is_told_every_5_minutes() {
+    let (mut told, mut lines) = (Told::default(), Vec::new());
+    for second in (0..7200).step_by(2) {
+        let act = Act::Off("no samples".into());
+        let line = told.line(act, Duration::from_secs(second));
+        lines.extend(line.map(|line| (second, line)));
+    }
+    let text = "transmitter switched off: no samples";
+    assert_eq!(lines[0], (0, text.to_string()));
+    assert_eq!(lines.len(), 24);
+    for (n, (second, line)) in (0..).zip(&lines).skip(1) {
+        assert_eq!(*second, n * 300);
+        assert_eq!(*line, format!("{text}; 150 times since the last line"));
     }
 }
 
