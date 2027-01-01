@@ -161,7 +161,7 @@ thread_local! {
 
 /// The same, but the signal begins only when the hotspot of this thread is linked: what it
 /// hears before, it cannot pass on. That takes long on a busy computer. Without a link the
-/// signal never comes.
+/// recording ends empty after 30 s.
 fn once_linked(recording: &'static str) -> Source {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let id = (std::process::id(), COUNT.fetch_add(1, Relaxed));
@@ -180,7 +180,7 @@ fn once_linked(recording: &'static str) -> Source {
     let (linked, wait) = mpsc::channel();
     LINKED.set(Some(linked));
     thread::spawn(move || {
-        if wait.recv().is_ok() {
+        if wait.recv_timeout(Duration::from_secs(30)).is_ok() {
             let _ = pipe.write_all(&std::fs::read(recording).unwrap());
         }
     });

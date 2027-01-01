@@ -13,7 +13,8 @@ All notable changes to this project are written here. The layout follows
   above the limit of -20 dB and whatever the attenuation was. An independent receiver on the
   cable found it on 1 January 2027. `v0.1.0-alpha.1` and everything before it does this.
   Now every program here switches that calibration off before it sets anything, and the same
-  receiver saw nothing in three starts. The signal measured as before.
+  receiver saw nothing in three starts. The signal measured as before, but not yet after a
+  fresh power-up, when the chip has no calibration for our frequency.
   The Pluto still transmits for some seconds at every power-up, before any program of ours runs.
   The setting stays until the Pluto restarts, so another program, such as SDRangel, then
   transmits without this calibration, too.
