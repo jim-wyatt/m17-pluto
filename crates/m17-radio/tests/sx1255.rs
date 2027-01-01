@@ -8,7 +8,9 @@ use m17_phy::{Complex32, IQ_RATE, mixer::Mixer, resample::Resampler, rx::Event, 
 use m17_radio::{
     file::{self, Format},
     pluto::CHANNELS_HZ,
-    sx1255::{Bus, Gain, SAMPLE_RATE, Settings, Sx1255, TxSettings, WatchdogProof, unpack},
+    sx1255::{
+        Bus, Gain, SAMPLE_RATE, Settings, Sx1255, TxSettings, WatchdogProof, frequency_word, unpack,
+    },
     watchdog::{Act, Alive, HOTSPOT, PAUSE, Told, Watchdog, given, introduce, leave_in_reset},
 };
 use std::{
@@ -622,6 +624,23 @@ fn a_chip_that_resets_itself_before_the_check_does_not_run_elsewhere() {
         elsewhere += u32::from(!wires.chip().mistakes.is_empty());
     }
     assert_eq!(elsewhere, 1);
+}
+
+/// Not only if it is another one. A board's guard may know it only from that write, and it is what
+/// helps if the chip has reset itself unseen.
+#[test]
+fn every_transmission_writes_the_frequency_even_if_it_is_there_already() {
+    let (wires, mut chip) = receiving();
+    for _ in 0..3 {
+        let proof = proof(&wires, &mut chip);
+        // What the watchdog has left there is another one.
+        let [_, high, middle, low] = frequency_word(TX.channel_hz.into()).to_be_bytes();
+        wires.chip().registers[0x04..=0x06].copy_from_slice(&[high, middle, low]);
+        chip.transmit(&TX, proof).unwrap();
+        chip.on_air().unwrap();
+        chip.silence().unwrap();
+        assert_eq!(wires.chip().mistakes, [] as [String; 0]);
+    }
 }
 
 #[test]

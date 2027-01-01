@@ -133,7 +133,9 @@ gain_db = 24.0
 The hotspot asks for 0.5 s to receive and 0.13 s to transmit. A Raspberry Pi's driver grants
 that. Others grant less, and some no more than 4096 samples, or 0.03 s. Then the hotspot works
 all the same, but a computer that is busy loses samples sooner. `overrun` and `samples came too
-late` in the log say so.
+late` in the log say so. To transmit, a driver must not grant more than 24576 samples, or 0.2 s:
+with more, the transmitter would be on for too long before anything is played, so the hotspot
+refuses.
 
 So the hotspot asks Linux to run these two programs, and its own threads for the samples, ahead
 of all others. That needs a right, which you give your user with
@@ -312,8 +314,8 @@ The supply then stays away until the system has switched it off and on, so the r
 receiver, too. The hotspot does not switch any supply. At the first such report it ends a
 transmission that is on. If the guard still says so half a second later or more, and nothing
 else in between, the whole program ends, also if it only receives, **with exit code 75**. A guard
-sends a report every second, so that is within about 2 s. It waits up to 8 s for the radio's
-programs to end, and not longer.
+sends a report every second, so that is decided within about 2 s. Then the hotspot waits up to 8 s
+for the radio's programs to end, and not longer.
 
 With `--transmit` a hotspot that finds no radio at its start ends, too. It then first waits up to
 3 s for what the guard says: if the supply is cut, the exit code is 75, and otherwise 1.

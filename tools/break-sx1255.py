@@ -542,6 +542,7 @@ M=[(R,'self.lost.swap(false, Relaxed)','self.lost.load(Relaxed)'),
 (G,'self.named(self.trouble_after(now, Some(began)))','self.forbids(now)'),
 (G,'        self.named(self.trouble(now))','        self.named(self.trouble_after(now, Some(now)))'),
 (K,'let Some(began) = self.began else {','let Some(began) = self.began.take() else {'),
+(X,'        self.bus.write(TX_FREQUENCY, &bytes[1..])?;\n','        if self.verify_frequency(word).is_err() {\n            self.bus.write(TX_FREQUENCY, &bytes[1..])?;\n        }\n'),
 ]
 bad=[(i,a) for i,(f,a,b) in enumerate(M) if open(f'{W}/{f}').read().count(a)!=1]
 if bad: sys.exit(f'not there once: {bad}')
