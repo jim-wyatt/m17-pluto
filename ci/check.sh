@@ -31,8 +31,17 @@ test)
     # tests mostly wait. Only half as many as there are processors: others look at the
     # clock, and fail if they get no time. `cargo test` runs the same, one after another.
     cargo test --locked --no-run
+    # In memory, as the files are that Linux tells about a sound card in. Some tests look at
+    # the clock, and GitHub's disk may be slow.
+    # In a container, no program may be started there, and some tests do.
+    if [ -w /dev/shm ] && ! grep -q ' /dev/shm .*noexec' /proc/mounts; then
+        export TMPDIR=/dev/shm
+    fi
     logs=$(mktemp -d)
-    export logs
+    trap 'rm -r "$logs"' EXIT
+    TMPDIR=$logs/tmp
+    mkdir "$TMPDIR"
+    export logs TMPDIR
     at_once=$(($(nproc) / 2))
     bad=0
     {
@@ -48,7 +57,6 @@ test)
         shift
         cargo test --locked "$@" >"$logs/$name.log" 2>&1' sh <"$logs/all" || bad=1
     cat "$logs"/*.log
-    rm -r "$logs"
     python3 device/r1/test_make_card.py || bad=1
     python3 ci/test_release.py || bad=1
     exit $bad
