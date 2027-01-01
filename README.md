@@ -521,6 +521,16 @@ transmitter cabled to its own receiver at -40 dB:
   PC, went out whole once in three tries. The two others had a gap. During one the PC went
   into standby, and during the other another program was started on it, but the cause has
   not been proven. Each time the transmitter was switched off properly.
+- On 1 January 2027 these tests passed again, with the development version after that preview.
+  The transmitter was off 2.5 s after the sender vanished, 1.1 s after the hotspot was killed,
+  and 0.7 to 0.9 s after the PC lost the USB link, three times of three. The bit error rate
+  test went out whole at the first try, with nothing else running on the PC. After three more
+  power cuts the transmitter was off each time.
+- On the same day the hotspot on the Pluto transmitted while the USB cable, its way to the
+  reflector, was pulled out. Its signal ended after about 1.5 s, and the transmitter was off
+  after 2.5 s. This was done once.
+- In all of these tests the transmitter stopped by itself. Steps 1.1 to 1.4 of the
+  [bench tests](docs/bench-tests.md), which are there to show that, have all been passed.
 
 Decoding signals made by other M17 programs (jancona/m17, OpenRTX and SDRangel) is
 tested in software. The other way round, OpenRTX's receiver has
