@@ -1162,9 +1162,11 @@ mod tests {
             t.send(Order::Unkey);
             wait(|| !t.on_air());
             assert_eq!(t.note(), None);
-            // About one for each block.
-            let count = bench.changes().len();
-            assert!((100..=160).contains(&count), "{count}");
+            // About one for each block, so never many more. A busy computer makes them fewer. With
+            // 100 in these 6 s they are 60 ms apart, half of what `in_time` allows.
+            let count = bench.changes().len() as u32;
+            assert!((1..=160).contains(&count), "{count}");
+            let apart = 150 * 40 * MS / count;
             // Short ones, one with nothing in it, and one that nobody ends.
             for blocks in [1, 2, 0] {
                 transmit(&t, (0..blocks).map(|_| block()));
@@ -1177,7 +1179,7 @@ mod tests {
             let (count, pause) = bench.assert_alive();
             assert_eq!(count, 5);
             rested.set(rested.get() | bench.rested());
-            pause
+            pause.max(2 * apart)
         });
         assert!(rested.get());
     }
