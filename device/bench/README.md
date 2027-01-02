@@ -75,10 +75,14 @@ three. The Pluto measures that itself, because nobody can ask it meanwhile.
 ## A bit error rate test
 
 **`bert_tx` transmits too,** for as long as you say, up to 179 s. It sends M17's bit error
-rate test, for a receiver that counts wrong bits. The test has no callsign in it, so only a
-dummy load may be on the transmit port, not even the cable. Afterwards it waits, to keep to
-10 minutes on the air in any 15. It has been sent into a dummy load with one Pluto, but no
-receiver has counted it. How to run it, and how to write a file with it instead, is in
+rate test, for a receiver that counts wrong bits. You need an amateur radio licence for it. The test
+has no callsign in it, so it must never reach an antenna. On the transmit port may be a dummy
+load, or 60 dB of attenuators and then another receiver,
+[connected like this](../../docs/bench-tests.md#a-loop-into-another-receiver): they are a load,
+too. Nothing else, and not the plain cable of the scripts above. In both cases say `dummy-load`.
+Afterwards it waits, to keep to
+10 minutes on the air in any 15. With one Pluto it has been sent into a dummy load, and
+through attenuators into another receiver, where m17-demod counted no wrong bit. How to run it, and how to write a file with it instead, is in
 [bench tests](../../docs/bench-tests.md#send-one-into-a-load).
 
 ## Without a licence
@@ -184,9 +188,13 @@ counts as failed.
 `independent_decoders`, `carrier_offset`, `deviation`, `symbol_rate`,
 `modulation_error`, `residual_carrier`
 
+It may have one more, `image`: a mirror copy of the signal on the other side of the
+channel's centre is weak enough. The receiver sets the limit, -30 dB. Without this check the
+checker says `not judged: image`.
+
 A `null` is shown as `not judged`, and an entry of `not_seen` has to give the reason: the
-check's name, a colon, a space and some text. `receiver_branches_equal` may always be
-`null`. The others may not:
+check's name, a colon, a space and some text. `receiver_branches_equal` and `image` may
+always be `null`. The others may not:
 
 | Checks | `null` counts as failed |
 |---|---|
@@ -199,9 +207,9 @@ check's name, a colon, a space and some text. `receiver_branches_equal` may alwa
 
 One exception: if `must_fail` names `number_of_transmissions` and it is `false`, nobody
 knows which transmission is which. Then `times_as_planned`, `length_of_each`,
-`contents_whole`, `sender_right`, `end_marker`, `independent_decoders`, `carrier_offset`
-and the four signal checks may be `null`. They still need a reason, and `must_fail` cannot
-name a `null`. Each planned transmission that was not found has `pass` false, `failed`
+`contents_whole`, `sender_right`, `end_marker`, `independent_decoders`, `carrier_offset`,
+`image` and the four signal checks may be `null`. They still need a reason, and `must_fail`
+cannot name a `null`. Each planned transmission that was not found has `pass` false, `failed`
 `["number_of_transmissions"]`, `null` times, and may have `null` for
 `independent_decoders`. Nowhere else may that be `null`.
 

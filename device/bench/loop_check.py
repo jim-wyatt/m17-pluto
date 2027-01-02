@@ -51,6 +51,8 @@ NAMES = ("recording_complete", "recording_covers_plan", "receiver_not_overloaded
          "times_as_planned", "length_of_each", "contents_whole", "sender_right", "end_marker",
          "independent_decoders", "carrier_offset", "deviation", "symbol_rate",
          "modulation_error", "residual_carrier")
+# The checks that a report may have. They may always be "not judged", but need a reason.
+MORE_NAMES = ("image",)
 # For these, "not judged" is a failure: always, or whenever a transmission is planned.
 ALWAYS_JUDGED = ("nothing_unplanned", "recording_complete", "recording_covers_plan",
                  "receiver_not_overloaded")
@@ -62,7 +64,7 @@ SIGNAL_CHECKS = ("deviation", "symbol_rate", "modulation_error", "residual_carri
 JUDGED_IF_KIND = {"sender_right": ("voice", "text"), "end_marker": ("voice",)}
 # These need to know which transmission is which. With the wrong number, nobody does.
 NEEDS_EACH = ("times_as_planned", "length_of_each", "contents_whole", "sender_right",
-              "end_marker", "independent_decoders", "carrier_offset", *SIGNAL_CHECKS)
+              "end_marker", "independent_decoders", "carrier_offset", *SIGNAL_CHECKS, "image")
 # Nobody knows these without a decoder.
 DECODED = ("contents_whole", "sender_right", "end_marker", "independent_decoders")
 # A carrier this weak may be below the receiver's noise, so it need not be seen.
@@ -538,7 +540,7 @@ def compare(plan_data, plan, report):
     for name, passed, detail in found["checks"]:
         if passed is None:
             unjudged.append(name)
-            if name in needed or name not in NAMES:
+            if name in needed or name not in (*NAMES, *MORE_NAMES):
                 failed.add(name)
             if name in must_fail:
                 say(name, "not judged, but the plan says it must fail")
@@ -580,7 +582,8 @@ def compare(plan_data, plan, report):
         wrong.append("number_of_transmissions is false, but each planned one is there")
     if any(one["lost"] and one["decoders"] for one in found["transmissions"]):
         wrong.append("a transmission was not found, but decoded")
-    if lost and any(passes.get(name) is True for name in NEEDS_EACH):
+    absent = miscounted and set(sent) - {one["id"] for one in found["transmissions"]}
+    if (lost or absent) and any(passes.get(name) is True for name in NEEDS_EACH):
         wrong.append("a transmission was not found, but what depends on it passes")
     for name in ("contents_whole", "sender_right", "end_marker"):
         if (passes.get(name) is False and passes.get("number_of_transmissions") is not False
@@ -633,6 +636,7 @@ def compare(plan_data, plan, report):
 
     if "plan_sha256" not in found:
         unjudged.append("same plan")
+    unjudged += [name for name in MORE_NAMES if name not in names]
     lines += [f"not judged: {clean(name)}" for name in unjudged]
     lines += [f"not judged: {clean(entry)}" for entry in found["not_seen"]]
     if bad:

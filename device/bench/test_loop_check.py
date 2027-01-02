@@ -215,6 +215,39 @@ class Runs(unittest.TestCase):
         report["pass"] = False
         self.assertVerdict(plan, report, 1, "new_one")
 
+    def test_the_image_may_be_missing_or_not_judged(self):
+        def run(passed):
+            plan, report = good()
+            report["checks"].append({"name": "image", "pass": passed, "detail": "-35.2 dB"})
+            report["pass"] = passed is not False
+            return plan, report
+
+        self.assertIn("ok      image", self.assertVerdict(*run(True), 0))
+        self.assertVerdict(*run(False), 1, "image")
+        plan, report = run(None)
+        self.assertVerdict(plan, report, 1, "report agrees with itself")
+        report["not_seen"].append("image: the noise is above the limit")
+        self.assertIn("not judged: image", self.assertVerdict(plan, report, 0))
+        # A plan may expect it to fail. Then neither null nor a missing one does.
+        plan, report = run(False)
+        plan["must_fail"] = report["must_fail"] = ["image"]
+        report["must_fail_met"] = True
+        self.assertVerdict(plan, report, 0)
+        report["checks"][-1]["pass"] = None
+        report["not_seen"].append("image: a reason")
+        report.update({"pass": True, "must_fail_met": False})
+        self.assertVerdict(plan, report, 1, "image")
+        del report["checks"][-1]
+        self.assertVerdict(plan, report, 1, "must_fail")
+        # Nobody knows it of a transmission that was not found.
+        plan, report = self.miscounted()
+        report["checks"].append({"name": "image", "pass": True, "detail": ""})
+        self.assertVerdict(plan, report, 1, "report agrees with itself")
+        report["transmissions"] = []
+        self.assertVerdict(plan, report, 1, "report agrees with itself")
+        # That it is missing is said.
+        self.assertIn("not judged: image", self.assertVerdict(*good(), 0))
+
     def test_the_signal_is_judged_from_three_seconds(self):
         for frames, needed in [(71, False), (72, True)]:
             plan, report = good()

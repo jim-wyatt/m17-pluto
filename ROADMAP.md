@@ -26,7 +26,7 @@ may start before the stages it waits for are done, but it cannot be called done.
 | 7. Conformance vectors | ✓ Done | Check coding, framing and baseband against the M17 Project's [test vectors](https://github.com/M17-Project/m17-conformance) | Every vector for what the hotspot supports passes in CI, but for four with a clock error 20 times what the specification allows, and each one skipped is [listed with its reason](docs/conformance.md) | 5 |
 | 8. Limits on a real Pluto | ✓ Done | Show the transmit limits on hardware, into a dummy load | `device/bench/limits.sh` passes into a load; with the data cable pulled during a transmission, the transmitter is off within 3 s, three times out of three; the watchdog leaves a mark that no other program makes, so that nothing else passes for it | 6, a dummy load |
 | 8a. Preview release | ✓ Done | Programs to download for tests with a cable or a dummy load, before a real radio has been heard | The files of the draft pass [`ci/try-release.sh`](ci/try-release.sh); the hotspot was installed on the Pluto from the armv7 archive; it is published as a pre-release, `v0.1.0-alpha.1`, with its limits stated | 8 |
-| 9. Measurements | ◇ Planned | Know the level, frequency and harmonics of what is sent | Output follows the gain setting; the frequency error is measured against a reference and corrected; harmonics are measured with an instrument that is not the Pluto | 8, attenuators, a frequency reference, a spectrum analyser |
+| 9. Measurements | ◐ Started | Know the level, frequency and harmonics of what is sent | Output follows the gain setting; the frequency error is measured against a reference and corrected; harmonics are measured with an instrument that is not the Pluto | 8, attenuators, a frequency reference, a spectrum analyser |
 | 10. Receive a handheld | ◇ Planned | Hear a real M17 radio | Ten transmissions of 10 s: ten right callsigns, ten clean ends, no frame lost; sensitivity is measured; every fault has a recording and a test | 6, a handheld with M17, attenuators |
 | 11. Heard by a radio | ◇ Planned | A real radio and a real reflector both ways | The handheld plays back its own ECHO; a reflector's parrot comes back on the air; an hour of live reflector traffic plays without a fault | 9, 10 |
 | 12. First release | ◇ Planned | `v0.1.0`: programs to download for x86_64 and the Pluto that work with a real radio | Stages 6 to 11 are done; the release's files pass the checks in SECURITY.md | 11 |
@@ -52,8 +52,9 @@ the most useful thing you can send: see
 At the end of this stage the hotspot runs on the R1, on its own network socket. The
 ADALM-Pluto becomes the test radio: it runs
 [SDRangel](https://github.com/f4exb/sdrangel), whose M17 transmitter and receiver
-are not ours. Until now the Pluto has mostly heard itself, and a transmitter and a
-receiver by the same authors can share a mistake.
+are not ours. Until now the Pluto's receiver has mostly heard the Pluto itself, and a
+transmitter and a receiver by the same authors can share a mistake. Its transmitter has
+been read by programs that are not ours, through a cable and attenuators.
 
 The steps are in order, and one that fails stops the ones after it. Each is passed
 when all of it holds:
@@ -134,7 +135,8 @@ Done when all of these hold:
   the text of a text message, with everything from the air escaped and cut to
   length.
 - **Bit error rate test.** A bench tool counts the errors of one (done in software), and
-  another sends one into a load (done in software, not tried with a radio). The hotspot
+  another sends one into a load (done with one Pluto, and read through attenuators by
+  [programs that are not ours](docs/bench-tests.md#a-loop-into-another-receiver)). The hotspot
   does neither.
 - **Reflector.** A packet sent to a reflector's parrot comes back with the same type
   and contents. This works with a simulated reflector, which treats packets as a

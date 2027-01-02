@@ -171,9 +171,9 @@ far; the count begins anew after an end marker. `--file` counts in a recording m
 #### Send one, into a load
 
 **`bert_tx` TRANSMITS with a Pluto.** With an SX1255, [`signal_tx`](#plain-signals-for-an-analyser)
-sends the same. The test carries no callsign, so it is for a dummy
-load and never for an antenna. It takes the
-hotspot's configuration, with `enabled = true` under `[transmit]`, and a time of 1 to 179
+sends the same. The test carries no callsign, so it is for a dummy load, or for
+[60 dB of attenuators into another receiver](#a-loop-into-another-receiver), and never for an
+antenna. It takes the hotspot's configuration, with `enabled = true` under `[transmit]`, and a time of 1 to 179
 seconds. `dummy-load` says that there is a load on the transmit port:
 
 ```bash
@@ -463,6 +463,68 @@ place of the load. Do steps 4.1 to 4.7 first.
 | 4.20 **TRANSMITS**: leakage and image | `tone` for 30 s, at `gain_db` -39, -30 and -20, with a resolution of 300 Hz or less | Written down for each, in dB below the line: what is on the channel, what is 1.6 kHz below it, and any other line within 12.5 kHz. The leakage should be about what step 4.9 found |
 | 4.21 **TRANSMITS**: it ends when it has to | `carrier` for 60 s, Ctrl-C after 5 s. Then the same with `systemctl stop sx1255-watchdog` before it | The first: off at once, and it says so. The second: `error: transmitting is refused: the transmit watchdog is not running`, and nothing on the analyser |
 | 4.22 **TRANSMITS**: bits | `m17` for 60 s, received by another radio with [`bert`](#bit-error-rate) | Written down: the errors, and the level at which they begin |
+
+## A loop into another receiver
+
+A second receiver shows what the Pluto really sends, without an antenna. Any software radio
+receiver that tunes the channel and records to a file will do.
+
+**This TRANSMITS.** It needs an amateur radio licence, like the other steps that do, and the
+[transmit watchdog](../device/README.md#transmit-watchdog).
+
+- **Connect everything while the Pluto has no power**, with both of its USB cables out. It
+  transmits by itself for some seconds at every power-up, also if you only want to receive.
+- Screw two 30 dB attenuators to the Pluto's transmit port, then a cable, then the receiver.
+  **The 60 dB must be there before the Pluto gets power, and stay until it has none.** Without
+  them the Pluto can overload or damage the receiver. They are also the load for the transmit
+  port.
+- Use 50 ohm attenuators made for 441 MHz and for 2.45 GHz, where the Pluto transmits at
+  power-up. This is for a Pluto alone, which is weak, and not for a handheld or a board with a
+  transmit amplifier.
+- If the receiver can feed an antenna amplifier through its socket (a "bias tee"), switch that
+  off.
+- **Never connect an antenna anywhere in this loop.** Leave the Pluto's receive port empty, or
+  put a 50 ohm terminator on it.
+
+Put the receiver's centre beside the channel, not on it. Record the transmissions, for example
+[from a simulated reflector](#feeding-the-hotspot-from-a-simulated-reflector), and let programs
+that are not ours read the file, such as SDRangel or dsd-neo.
+[`loop_check.py`](../device/bench/README.md#judging-a-test-loop) can then compare a list of what
+was sent with a report of what was received.
+
+Done on 1 January 2027 with one ADALM-Pluto and a USB receiver, which recorded at 960 kS/s
+around 440.950 MHz. The channel was 441.150 MHz, and the level setting -40 dB unless said
+otherwise. The readers were SDRangel 8.4.0, dsd-neo and m17-demod. m17-demod has the same
+M17 code as SDRangel, so the two count as one.
+
+| Sent | Result |
+|---|---|
+| Blind test: 3 voice transmissions and 2 text messages, random contents, random order, not told to the receiving side before its report | All right. Every voice frame was right in m17-demod; dsd-neo damaged or lost 3 of 674. Only SDRangel read the texts: dsd-neo does not take the metadata that the hotspot puts into a packet's link setup, which the specification allows |
+| 170 s of voice, and 20 transmissions of 1 s | 4750 of 4750 frames read right by at least one of the programs |
+| Bit error rate test of 60 s | m17-demod: 295,500 bits, 0 wrong. dsd-neo counted 667 wrong bits in the same recording: 558 by a known fault of its own, the rest in 6 frames that m17-demod read without an error |
+| Bit error rate test of 10 s at each of -40, -35, -30, -25 and -20 dB | m17-demod: 246,250 bits, 0 wrong. dsd-neo counted 420 wrong bits, 84 at each setting, in the pattern of its known fault. The steps measured 4.95 to 5.08 dB. Deviation 2394 to 2395 Hz |
+| 181 s of voice | Ended by itself after 179.96 s with an end marker, 4496 of 4496 voice frames right, nothing of the rest. One try |
+| A reflector stream that stops without an end, after 125 frames | 25 frames of silence and an end marker. One try |
+| The hotspot killed with `kill -9` while it transmits | The signal stopped about 0.3 s later, at the end of a frame. A bare carrier 29 dB below it stayed for 0.7 s, until the watchdog had switched it off. One try |
+| A power cut, after which the hotspot started by itself | Nothing on the channel or near it. A burst would be at least 51 dB weaker than [the one fixed](../CHANGELOG.md). One power cut |
+| The first voice after that power cut | 250 of 250 frames right, deviation 2395 Hz. The image was 35 dB below the signal |
+
+Quality of the signal:
+
+- Modulation error 1.1 % at -20 dB. That includes the receiver's own noise, so the
+  transmitter's own is not more.
+- Carrier left over in the signal: 29 dB below it at -40 dB, 39 to 40 dB below it at -25 and
+  -20 dB.
+- Image: 47 to 54 dB below the signal at the settings where it could be seen. Before the
+  power cut it was more than 41 dB below at the setting of the first voice after it; after it,
+  35 dB. The probable reason is that the chip then has only a calibration made for 2.45 GHz.
+  That is concluded from the driver's source, not measured. No frame was lost by it, and the
+  image lies inside the channel.
+
+Not measured: output power in dBm, harmonics, frequency accuracy (the receiver itself may be
+220 Hz off), a real M17 radio, anything into an antenna, and the receiving direction. What
+the Pluto sends by itself at 2.45 GHz while it starts was not seen: the receiver cannot tune
+there.
 
 ## SDRangel
 

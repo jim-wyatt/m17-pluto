@@ -52,7 +52,7 @@ Transmit channels, in MHz: 440.925, 440.950, 440.975, 441.025, 441.050, 441.075,
 ### Packets from the reflector
 
 With `packets = true` under `[transmit]`, the hotspot transmits packets that come from the
-reflector, such as text messages. **No radio has received one from it yet.** Without
+reflector, such as text messages. **No M17 radio has received one from it yet.** Without
 the setting they are only shown.
 
 Anybody who can reach the reflector can send packets, and they go out under your
