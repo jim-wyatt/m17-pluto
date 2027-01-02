@@ -6,6 +6,14 @@ All notable changes to this project are written here. The layout follows
 
 ## [Unreleased]
 
+### The status page
+
+- It says what to try when something is wrong, with a link to the troubleshooting guide, and
+  explains its words. Older entries have a date, errors in the log are marked, and a button
+  copies the log for a bug report.
+- Long messages, such as a refusal to transmit, keep their end: up to 320 characters instead of
+  200.
+
 ### With a Pluto
 
 - **Fixed: a burst at every start, also to receive only.** When the hotspot set the sample

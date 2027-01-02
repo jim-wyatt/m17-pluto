@@ -615,6 +615,29 @@ fn passwords() {
     }
 }
 
+#[test]
+fn too_many_guesses_say_what_to_do() {
+    let now = Instant::now();
+    let local = "192.168.2.1:8017";
+    let mut guard = Guard::new(&settings(local, &format!("password = \"{PASSWORD}\"")), now);
+    let request = get("/", local, &login("wrong"));
+    let mut answers: Vec<Response> = (0..6)
+        .map(|_| ask(&mut guard, now, local, &request))
+        .collect();
+    let last = answers.pop().unwrap();
+    assert!(answers.iter().all(|r| r.code == 401));
+    assert_eq!(last.code, 429);
+    let text = String::from_utf8(last.body).unwrap();
+    for words in [
+        "User name: m17",
+        "hotspot.toml",
+        "Wait a few seconds",
+        "ssh",
+    ] {
+        assert!(text.contains(words), "{text}");
+    }
+}
+
 /// Whoever guesses keeps out themself, and not somebody with the password.
 #[test]
 fn guessing_locks_out_only_the_one_who_guesses() {
@@ -703,4 +726,216 @@ fn load_from_proc() {
     assert!(second.system_percent.is_some_and(|p| share.contains(&p)));
     // Nobody looked for a while.
     assert!(meter.read(start + 60 * SECOND).cpu_percent.is_none());
+}
+
+const APP: &str = include_str!("../web/app.js");
+const PAGE: &str = include_str!("../web/index.html");
+
+/// The anchors that GitHub makes for the headings of a Markdown file.
+fn anchors(text: &str) -> Vec<String> {
+    let headings = text.lines().filter(|line| line.starts_with('#'));
+    let anchor = |line: &str| {
+        let title = line.trim_start_matches('#').trim().to_lowercase();
+        let kept = title
+            .chars()
+            .filter(|c| c.is_alphanumeric() || " -_".contains(*c));
+        kept.collect::<String>().replace(' ', "-")
+    };
+    headings.map(anchor).collect()
+}
+
+#[test]
+fn every_warning_says_what_to_try() {
+    let guide = anchors(include_str!("../../../docs/troubleshooting.md"));
+    let table = APP.split_once("const TRY = {\n").unwrap().1;
+    let table = table.split_once("\n};").unwrap().0;
+    let mut states = Vec::new();
+    for line in table.lines() {
+        let (name, rest) = line.trim().split_once(": ['").unwrap();
+        let anchor = rest.split_once('\'').unwrap().0;
+        assert!(guide.iter().any(|a| a == anchor), "{name}: #{anchor}");
+        states.push(name);
+    }
+    for state in [
+        "radio",
+        "unanswered",
+        "lost",
+        "rejected",
+        "refused",
+        "guard",
+        "resting",
+        "contact",
+        "stalled",
+        "password",
+        "answer",
+        "tries",
+    ] {
+        assert!(states.contains(&state), "no advice for {state}");
+        // The states of the link are looked up by their names in the JSON.
+        let used = [format!("tip('{state}')"), format!("hint = '{state}'")]
+            .iter()
+            .any(|use_| APP.contains(use_))
+            || APP.contains("tip(l.state)") && APP.contains(&format!("\n  {state}: '"));
+        assert!(used, "advice for {state} is not shown");
+    }
+    assert!(APP.contains("'README.md#transmitting'"));
+    assert!(anchors(include_str!("../../../README.md")).contains(&"transmitting".into()));
+}
+
+#[test]
+fn explains_its_words() {
+    let run = include_str!("../src/run.rs");
+    // Where each word is used: by the page, or in what the hotspot reports.
+    let used = [
+        ("Reflector", PAGE, "<h2>Reflector</h2>"),
+        ("Module", APP, "', module '"),
+        ("Listen only", APP, "', listen only'"),
+        ("m17-tunnel", APP, "m17-tunnel runs"),
+        ("Relayed", run, "\", not relayed"),
+        ("Echo", run, "\", no echo"),
+        ("@ALL", include_str!("data/status.json"), "\"@ALL\""),
+        ("CAN", APP, "'CAN ' + x.can"),
+        ("Packet", APP, "'Packet'"),
+        ("Frame", APP, "'frame'"),
+        ("Carrier offset", APP, "'Carrier offset'"),
+        ("Deviation", APP, "'Deviation'"),
+        ("Overrun", APP, "'receive overrun'"),
+        ("Dropped", APP, "`Dropped: "),
+        ("Resting", APP, "'Transmitter resting'"),
+        (
+            "Transmit watchdog",
+            include_str!("../src/transmitter.rs"),
+            "the transmit watchdog",
+        ),
+        ("Transmit guard", APP, "transmit guard: "),
+        ("Reports missed", APP, "reports missed"),
+        ("Load average", APP, "load average"),
+    ];
+    let explained: Vec<&str> = PAGE
+        .split("<dt>")
+        .skip(1)
+        .map(|rest| rest.split_once("</dt><dd>").unwrap().0)
+        .collect();
+    for term in &explained {
+        assert!(
+            used.iter().any(|(t, ..)| t == term),
+            "where is {term} used?"
+        );
+    }
+    for (term, text, snippet) in used {
+        assert!(explained.contains(&term), "{term} is not explained");
+        assert!(text.contains(snippet), "{term} is not used");
+    }
+    // Closed until asked for.
+    assert!(!PAGE.contains("<details open"));
+}
+
+/// The page marks lines of the log by how they start, so that has to stay so.
+#[test]
+fn marked_log_lines_are_still_written() {
+    let run = include_str!("../src/run.rs");
+    let transmitter = include_str!("../src/transmitter.rs");
+    let web = include_str!("../src/web/mod.rs");
+    let main = include_str!("../src/main.rs");
+    let air = include_str!("../src/air.rs");
+    for (source, written, mark) in [
+        (run, "\"radio: {error}; trying again\"", "'radio: '"),
+        (run, "no answer from {target}", "'reflector: no answer'"),
+        (run, "link lost (", "'reflector: link lost'"),
+        (run, "refused the link: ", "' refused the link: '"),
+        (web, "\"web: no page: {e}\"", "'web: '"),
+        (run, "\"guard: {said}{end}\"", "'guard: '"),
+        (run, "\"hotspot: {why}", "'hotspot: '"),
+        (run, "\"recording: finished, no M17", "'recording: '"),
+        // What follows "TX: " in a fault.
+        (transmitter, "\"TX: transmitting is refused", "/^TX: ([a-z]"),
+        (transmitter, "\"TX: stopped: {e}\"", "/^TX: ([a-z]"),
+        (transmitter, "\"TX: crashed", "/^TX: ([a-z]"),
+        (
+            include_str!("../src/pluto_sink.rs"),
+            "\"samples came too late",
+            "/^TX: ([a-z]",
+        ),
+        (
+            include_str!("../../m17-radio/src/pluto.rs"),
+            "\"TX gain\"",
+            "TX (gain|LO (is|powerdown)) ",
+        ),
+    ] {
+        assert!(source.contains(written), "{written}");
+        assert!(APP.contains(mark), "{mark}");
+    }
+    // Good news, which would look like a fault if its text changed.
+    let good = [
+        (run, "\"radio: ready, ", "radio: ready"),
+        (include_str!("../src/config.rs"), "\"try `", "radio: try "),
+        (
+            include_str!("../src/source/board.rs"),
+            "\"radio: the hotspot may not",
+            "radio: the hotspot may not",
+        ),
+        (web, "\"web: page on ", "web: page on"),
+        (run, "\"all is well again\"", "guard: all is well"),
+        (main, "\"recording: playing ", "recording: playing"),
+        (air, "\"TX: end, ", "TX: end, "),
+        (air, "\"TX: rested", "TX: rested"),
+        (air, "\"TX: on the air for", "TX: on the air for"),
+        (main, "\"TX: the radio transmits", "TX: the radio transmits"),
+        (main, "\"TX: writing to", "TX: writing to"),
+        (
+            transmitter,
+            "\"TX: the transmit watchdog works",
+            "TX: the transmit watchdog works",
+        ),
+        (run, "\"TX: the packet from", "TX: the packet from"),
+    ];
+    let list = APP.split_once("const NO_FAULTS = [").unwrap().1;
+    let list = list.split_once("];").unwrap().0;
+    // Every other part between the quotes is an entry.
+    let entries: Vec<&str> = list.split('\'').skip(1).step_by(2).collect();
+    assert_eq!(entries.len(), good.len());
+    for (source, written, mark) in good {
+        assert!(source.contains(written), "{written}");
+        assert!(entries.contains(&mark), "{mark}");
+    }
+    for (source, written, mark) in [
+        (run, "\"radio: {radio}, listening on ", "', listening on '"),
+        (run, "\"recording: finished\"", "'recording: finished'"),
+        // Without this the page would not know the first moments.
+        (
+            include_str!("../src/status.rs"),
+            "\"not connected yet\"",
+            "'not connected yet'",
+        ),
+    ] {
+        assert!(source.contains(written), "{written}");
+        assert!(APP.contains(mark), "{mark}");
+    }
+}
+
+/// The files are in the program, and so in the flash of a Pluto, which is small.
+#[test]
+fn the_page_stays_small() {
+    let size = APP.len() + PAGE.len() + include_str!("../web/style.css").len();
+    assert!(
+        size <= 34_000,
+        "the page has {size} bytes, more than the 34000 that the Pluto's flash is to spare for it"
+    );
+}
+
+#[test]
+fn only_get_and_head() {
+    let now = Instant::now();
+    let local = "127.0.0.1:8017";
+    let mut guard = Guard::new(&settings(local, ""), now);
+    for method in [
+        "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "CONNECT", "get",
+    ] {
+        for target in ["/", "/app.js", "/api/status", "/nothing"] {
+            let request = format!("{method} {target} HTTP/1.1\r\nHost: {local}\r\n\r\n");
+            let response = ask(&mut guard, now, local, request.as_bytes());
+            assert_eq!(response.code, 405, "{method} {target}");
+            assert_eq!(response.header("Allow"), Some("GET, HEAD"));
+        }
+    }
 }

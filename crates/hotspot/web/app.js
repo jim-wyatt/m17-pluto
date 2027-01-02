@@ -2,10 +2,48 @@
 // Read only: asks for the status once a second and shows it.
 const $ = id => document.getElementById(id);
 
-let timer, busy, data;
-let since = 0, lastOk = 0, failed = '', stalled = false, restarted = 0, boot = 0, seen = 0;
+let timer, busy, data, day;
+let since = 0, lastOk = 0, failed = '', advice = '', stalled = false, restarted = 0, boot = 0, seen = 0;
 const started = Date.now();
 const shown = {};
+const DOCS = 'https://github.com/jim-wyatt/m17-pluto/blob/main/';
+
+// What to try first: heading of docs/troubleshooting.md, name of the link, one sentence.
+const TRY = {
+  radio: ['the-radio', 'Radio help', 'First close other programs that use the radio, then check the Pluto’s cable or the SX1255 board’s 40 pins.'],
+  unanswered: ['reflector-no-answer-from--still-trying-', 'Reflector help', 'Check your network and the reflector’s address. If the hotspot runs on a Pluto, first check that m17-tunnel runs on the computer it is plugged into.'],
+  lost: ['reflector-link-lost--trying-again', 'Reflector help', 'It tries again by itself; if this stays, first check your network, and m17-tunnel if the hotspot runs on the Pluto.'],
+  rejected: ['reflector--refused-the-link-check-the-module-', 'Reflector help', 'Check the module, and whether your callsign is allowed there.'],
+  refused: ['tx-transmitting-is-refused-until-the-transmit-watchdog-passes-a-check-', 'Transmitter help', 'Find “transmitting is refused” in the log. That line says why, and whether a new start is needed.'],
+  guard: ['guard--or-tx--has-to-wait-', 'Guard help', 'The sentence above says why. The help explains a word in brackets.'],
+  resting: ['tx-end--cut-off-after-10-minutes-on-the-air-in-15', 'Resting help', 'Just wait; if this happens often, the reflector module may be too busy.'],
+  contact: ['no-contact-with-the-hotspot', 'Help', 'Check that the hotspot still runs, then the cable, network or ssh connection to it.'],
+  stalled: ['the-hotspot-is-not-responding', 'Help', 'If this stays, restart the hotspot.'],
+  password: ['the-hotspot-wants-the-password-reload-this-page', 'Help', 'The user name is m17, and the password is in hotspot.toml.'],
+  answer: ['the-hotspot-sent-an-answer-this-page-does-not-understand', 'Help', 'Reload this page. If this stays, please report it.'],
+  tries: ['the-hotspot-wants-the-password-reload-this-page', 'Help', 'Wait a few seconds, then reload this page.'],
+};
+// Starts of log lines that tell of a fault, and what is none although it starts so.
+// What a stranger sends follows "RF:", "NET:" or "TX: CALLSIGN", so it cannot pose as one.
+const FAULTS = ['radio: ', 'reflector: no answer', 'reflector: link lost', 'web: ', 'guard: ', 'hotspot: ', 'recording: '];
+const NO_FAULTS = ['radio: ready', 'radio: try ', 'radio: the hotspot may not', 'web: page on', 'guard: all is well',
+  'recording: playing', 'TX: end, ', 'TX: rested', 'TX: on the air for', 'TX: the radio transmits', 'TX: writing to',
+  'TX: the transmit watchdog works', 'TX: the packet from'];
+// After "TX: " a fault goes on in small letters, or is about a setting of the Pluto. A callsign has neither.
+const TX_FAULT = /^TX: ([a-z]|\/dev|SX1255_|TX (gain|LO (is|powerdown)) )/;
+const isFault = t => ((FAULTS.some(f => t.startsWith(f)) || TX_FAULT.test(t)) && !NO_FAULTS.some(f => t.startsWith(f)) &&
+  !t.includes(', listening on ') && t !== 'recording: finished') ||
+  (t.startsWith('reflector: ') && t.includes(' refused the link: '));
+
+function link(url, label) {
+  const a = el('a', '', label);
+  a.href = DOCS + url;
+  a.target = '_blank';
+  a.rel = 'noreferrer';
+  return a;
+}
+// A row of `show` with the sentence and the link of a state.
+const tip = name => [TRY[name][2], 'sub', 'docs/troubleshooting.md#' + TRY[name][0], TRY[name][1]];
 
 // Text only ever goes in as text nodes, never as markup.
 function el(tag, cls, ...kids) {
@@ -25,11 +63,17 @@ function put(id, key, make) {
   $(id).replaceChildren(...make());
 }
 
-// Shows rows of [text, class] as paragraphs.
-const show = (id, rows) => put(id, rows, () => rows.map(([text, cls]) => el('p', cls || 'sub', text)));
+// Shows rows of [text, class, link, its name] as paragraphs.
+const show = (id, rows) => put(id, rows, () => rows.map(([text, cls, url, label]) =>
+  el('p', cls || 'sub', text, url && ' ', url && link(url, label))));
 
 const time = ms => new Date(ms).toLocaleTimeString();
-const at = t => time(boot + t);
+// With the date, if it is not today.
+function when(ms) {
+  const d = new Date(ms);
+  return (d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString() + ' ') + time(ms);
+}
+const at = t => when(boot + t);
 const num = (v, unit, digits = 0) => v == null ? 'unknown' : v.toFixed(digits) + '\u00a0' + unit;
 const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
 const mhz = hz => (hz / 1e6).toFixed(4) + '\u00a0MHz';
@@ -140,8 +184,8 @@ function linkRows(l, now) {
     [LINK[l.state] || l.state, l.state === 'linked' ? 'big' : 'big warn'],
     [l.target + ', module ' + l.module + (l.listen_only ? ', listen only' : '')],
   ];
+  if (TRY[l.state]) rows.push(tip(l.state));
   if (l.state === 'rejected') {
-    rows.push(['Check the module, and whether your callsign is allowed there.']);
     rows.push([l.next_try_ms > now ? 'Next try at ' + at(l.next_try_ms) : 'Trying again now']);
   }
   if (l.since_ms != null) rows.push(['Since ' + at(l.since_ms)]);
@@ -156,6 +200,8 @@ function radioRows(r) {
   const up = r.state === 'up';
   const rows = [[up ? 'Radio up' : r.state === 'down' ? 'Radio DOWN' : 'Radio: ' + (r.state || 'unknown'), up ? 'big' : 'big warn']];
   if (r.detail) rows.push([r.detail]);
+  // Not in the first moments, before the radio was tried.
+  if (r.state === 'down' && r.detail !== 'not connected yet') rows.push(tip('radio'));
   rows.push([r.overruns ? plural(r.overruns, 'receive overrun') + ' since start' : 'No receive overruns']);
   return rows;
 }
@@ -163,7 +209,7 @@ function radioRows(r) {
 const onAir = t => t.on_air && t.mode !== 'file';
 
 // What the transmit guard of a board complains about, if it has one.
-const guardRows = t => t.guard ? [['The board\'s transmit guard: ' + t.guard + '.']] : [];
+const guardRows = t => t.guard ? [['The board\'s transmit guard: ' + t.guard + '.'], tip('guard')] : [];
 
 function txRows(t) {
   return [...stateRows(t), ...guardRows(t)];
@@ -178,21 +224,22 @@ function stateRows(t) {
       : 'Set to write to a file instead of the radio.'], ...from];
   }
   if (t.on_air) return [['On the air' + who, 'big on'], ...from];
-  if (t.refused && t.guard) {
-    return [['Transmitting refused', 'big warn'], ['Receiving goes on. The log below says more.']];
-  }
   if (t.refused) {
-    return [['Transmitting refused', 'big warn'],
-      ['The transmit watchdog did not pass its last check.'],
-      ['Is the radio connected, and does its watchdog run? The log below says more. ' +
-        'The hotspot checks again every 5 minutes, and transmits once the watchdog passes.']];
+    return [['Transmitting refused', 'big warn'], ['This stops only sending, not receiving.'],
+      ...(t.guard ? [] : [['Most often the hotspot checks again by itself. With an SX1255 board this is normal ' +
+        'for about 11 seconds after a start.'], tip('refused')])];
   }
   if (t.resting) {
     return [['Transmitter resting', 'big warn'],
       ['It was on the air for 10 of the last 15 minutes, which is the limit.'],
-      ['It can send again after 6 minutes at most. Receiving goes on.']];
+      ['It can send again after 6 minutes at most. This stops only sending.'], tip('resting')];
   }
-  if (t.mode === 'off') return [['Transmitter off', 'big off'], ['The hotspot only receives.']];
+  if (t.mode === 'off') {
+    return [['Transmitter off', 'big off'], ['The hotspot only receives, because it was started without --transmit.'],
+      ['', 'sub', 'README.md#transmitting', 'Read this before you transmit'],
+      ['Then first set enabled = true under [transmit] in hotspot.toml, if it is not.'],
+      ['After that, add --transmit where the hotspot is started. On a Pluto that is the end of its line in /mnt/jffs2/autorun.sh.']];
+  }
   return [['Not on the air', 'big'], ['Transmitter enabled, waiting.']];
 }
 
@@ -228,7 +275,9 @@ const COLUMNS = ['Time', 'Station', 'Heard', 'Length', 'Lost', 'Offset', 'Deviat
 
 // A table that stays one for screen readers when the phone layout unstacks it.
 function heardNodes(list) {
-  if (!list.length) return [el('p', 'sub', 'Nobody heard since start')];
+  const kept = el('p', 'sub', 'The last 20 since the hotspot started, ' + when(boot) +
+    '. Times are by this computer’s clock.');
+  if (!list.length) return [kept, el('p', 'sub', 'Nobody heard yet')];
   const as = (role, e) => (e.setAttribute('role', role), e);
   const cell = (i, cls, ...kids) => {
     const td = as('cell', el('td', cls, ...kids));
@@ -257,7 +306,7 @@ function heardNodes(list) {
   });
   const head = as('row', el('tr', '', ...COLUMNS.map((c, i) =>
     as('columnheader', el('th', i > 2 && i < 7 ? 'n' : '', c)))));
-  return [as('table', el('table', '',
+  return [kept, as('table', el('table', '',
     as('rowgroup', el('thead', '', head)), as('rowgroup', el('tbody', '', ...rows))))];
 }
 
@@ -274,7 +323,7 @@ function addLog(log) {
   list.querySelector('.none')?.remove();
   for (const line of log.lines) {
     if (line.n < since) continue;
-    list.prepend(el('li', '', at(line.t_ms) + '  ' + line.text));
+    list.prepend(el('li', isFault(line.text) ? 'bad' : '', at(line.t_ms) + '  ' + line.text));
   }
   while (list.children.length > 100) list.lastChild.remove();
   const n = list.children.length;
@@ -309,7 +358,7 @@ function render(d) {
   show('link', rows[0]);
   show('radio', rows[1]);
   show('tx', rows[2]);
-  put('heard', [d.heard, boot], () => heard);
+  put('heard', [d.heard, boot, new Date().toDateString()], () => heard);
   $('load').textContent = loadText(d.load);
   if (again) {
     // Ask for the new log from its beginning next time.
@@ -333,6 +382,34 @@ function announce() {
   if ($('say').textContent !== text) $('say').textContent = text;
 }
 
+// The log and the present state as text, for a bug report.
+function report() {
+  const box = id => [...$(id).children].map(p => p.firstChild?.textContent.trim()).filter(Boolean).join('\n');
+  return ['M17 hotspot report, ' + new Date().toLocaleString(), $('call').textContent + ' ' + $('freq').textContent,
+    $('about').textContent, $('news').textContent, 'Reflector:', box('link'), 'Radio:', box('radio'),
+    'Transmitter:', box('tx'), 'Log, newest first:',
+    ...[...$('log').children].map(li => (li.className === 'bad' ? '▲ ' : '') + li.textContent),
+  ].filter(Boolean).join('\n');
+}
+
+// Without https the new way to copy is missing, so the old one comes first. The text is shown too.
+async function copy() {
+  const area = $('copy');
+  area.value = report();
+  area.hidden = false;
+  area.focus();
+  area.select();
+  let done = 'Copied.';
+  if (!document.execCommand('copy')) {
+    try {
+      await navigator.clipboard.writeText(area.value);
+    } catch {
+      done = 'Selected. Copy it with Ctrl+C, or hold your finger on it.';
+    }
+  }
+  $('copied').textContent = done;
+}
+
 function banner() {
   let text = '';
   if (failed) {
@@ -341,7 +418,10 @@ function banner() {
   } else if (!data) {
     text = 'Connecting…';
   }
-  $('alert').textContent = text;
+  $('alert').hidden = !text;
+  $('news').textContent = text;
+  const why = failed && advice;
+  put('fix', why, () => why ? [TRY[why][2] + ' ', link('docs/troubleshooting.md#' + TRY[why][0], TRY[why][1])] : []);
   document.body.classList.toggle('stale', !!failed);
   air();
   // A hidden page does not ask, so it cannot tell.
@@ -352,41 +432,54 @@ async function poll() {
   clearTimeout(timer);
   if (busy || document.hidden) return;
   busy = true;
-  let wait = 1000;
-  stalled = false;
+  // Kept until the end, so that the banner stays as it is while this asks.
+  let wait = 1000, hint = '', stuck = false;
+  // On a new day the log is asked for anew, so that yesterday's lines get their date.
+  const today = new Date().toDateString();
+  if (day !== today) [day, since] = [today, 0];
   try {
     const r = await fetch('api/status?since=' + since, { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     if (r.status === 401) {
       // Asking often with a wrong password would lock out a right one.
       wait = 10000;
       failed = 'The hotspot wants the password: reload this page.';
+      hint = 'password';
     } else if (r.status === 429) {
       wait = 10000;
       failed = 'Too many wrong passwords were tried. Waiting.';
+      hint = 'tries';
     } else if (!r.ok) {
       failed = 'The hotspot answered with error ' + r.status + '.';
+      hint = 'answer';
     } else {
       const d = await r.json();
       // The page is served apart from the main loop, which does the work.
       const age = d.loop_age_ms || 0;
-      try {
-        if (d.v !== 1) throw 0;
-        // While it stands still, what was shown last stays.
-        stalled = age > 2000;
-        if (!stalled || !data) render(d);
-      } catch {
-        stalled = false;
-        throw new SyntaxError();
+      if (d.v !== 1) {
+        failed = 'The hotspot’s answer has a version this page does not know.';
+        hint = 'answer';
+      } else {
+        try {
+          // While it stands still, what was shown last stays.
+          if (age <= 2000 || !data) render(d);
+        } catch {
+          throw new SyntaxError();
+        }
+        stuck = age > 2000;
+        lastOk = Date.now() - (stuck ? age : 0);
+        failed = stuck ? 'The hotspot is not responding.' : '';
+        if (stuck) hint = 'stalled';
       }
-      lastOk = Date.now() - (stalled ? age : 0);
-      failed = stalled ? 'The hotspot is not responding.' : '';
     }
   } catch (e) {
     failed = e.name === 'TypeError' || e.name === 'TimeoutError'
       ? 'No contact with the hotspot.'
       : 'The hotspot sent an answer this page does not understand.';
+    hint = 'answer';
+    if (e.name === 'TypeError' || e.name === 'TimeoutError') hint = 'contact';
   }
   busy = false;
+  [advice, stalled] = [hint, stuck];
   banner();
   announce();
   if (!document.hidden) timer = setTimeout(poll, wait);
@@ -394,4 +487,5 @@ async function poll() {
 
 document.addEventListener('visibilitychange', () => { banner(); poll(); });
 setInterval(() => { if (failed) banner(); }, 1000);
+$('report').addEventListener('click', copy);
 poll();

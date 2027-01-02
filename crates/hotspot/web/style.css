@@ -1,12 +1,12 @@
 :root {
   color-scheme: light dark;
-  --bg: #f3f1ea; --panel: #fffdf8; --ink: #1d1c1a; --dim: #5c5a55; --line: #d3cfc3;
+  --bg: #f3f1ea; --panel: #fffdf8; --ink: #1d1c1a; --dim: #5c5a55; --line: #d3cfc3; --track: #8a877f;
   --ok: #0a6650; --warn: #8f4a00; --air: #b7261b; --rf: #0a6650; --net: #2c4fa3;
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #121417; --panel: #1b1e23; --ink: #ebe8e1; --dim: #a9adb5; --line: #3a4049;
+    --bg: #121417; --panel: #1b1e23; --ink: #ebe8e1; --dim: #a9adb5; --line: #3a4049; --track: #6c737e;
     --ok: #63d2b0; --warn: #f0b354; --air: #c4302a; --rf: #63d2b0; --net: #9bb8ff;
   }
 }
@@ -42,7 +42,6 @@ h1, #freq { font-size: 1.6rem; line-height: 1.2; font-weight: 700; }
   background: var(--panel); border: 2px solid var(--warn); border-left-width: .6rem; border-radius: .4rem;
 }
 .alert::before { content: "▲ "; color: var(--warn); }
-.alert:empty { display: none; }
 
 section, details {
   margin-top: 1rem; min-width: 0;
@@ -83,7 +82,7 @@ section, details {
 .meter .v { font-weight: 700; font-variant-numeric: tabular-nums; }
 .meter svg, .ends { grid-column: 1 / -1; }
 .meter svg { width: 100%; height: .8rem; margin: .15rem 0; }
-.track { fill: var(--line); }
+.track { fill: var(--track); }
 .nom { fill: var(--dim); }
 .at { fill: var(--ink); }
 .ends { display: flex; justify-content: space-between; }
@@ -133,6 +132,14 @@ ol { list-style: none; }
 #log { max-height: 20rem; margin-top: .5rem; overflow-y: auto; font-size: .8rem; }
 li { padding: .25rem 0; border-top: 1px solid var(--line); }
 #load { margin-top: 1rem; }
+a { color: var(--net); }
+.bad::before { content: "▲ "; color: var(--warn); }
+.bug { margin-top: 1rem; font-size: .85rem; color: var(--dim); }
+button, textarea { font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--dim); border-radius: .4rem; }
+button { padding: .3rem .8rem; cursor: pointer; }
+textarea { width: 100%; font: .8rem var(--mono); }
+dt { margin-top: .5rem; font-weight: 700; }
+dd { margin: 0; }
 
 @media (prefers-reduced-motion: no-preference) {
   body:not(.stale) #air b::before { animation: beat 1.6s ease-in-out infinite alternate; }

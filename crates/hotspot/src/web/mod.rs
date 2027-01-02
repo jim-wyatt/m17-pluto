@@ -384,9 +384,10 @@ fn advice(code: u16) -> &'static str {
              This page needs a user name and a password.\n\n\
              User name: m17\n\
              Password:  in hotspot.toml, below [web], after \"password =\"\n\n\
-             Reload this page to type them. If the browser never asks, the rules of this\n\
-             computer may forbid it, as this page has no encryption. device/README.md has a\n\
-             way through ssh, without a password: see \"Web page on the Pluto\".\n"
+             Reload this page to type them. After 5 wrong ones, wait a few seconds first.\n\n\
+             If the browser never asks, the rules of this computer may forbid it, as this\n\
+             page has no encryption. device/README.md has a way through ssh, without a\n\
+             password: see \"Web page on the Pluto\".\n"
         }
         421 => {
             "\n\
@@ -396,7 +397,11 @@ fn advice(code: u16) -> &'static str {
         429 => {
             "\n\
              Too many wrong passwords came from this computer. Wait a few seconds, then\n\
-             reload this page.\n"
+             reload this page.\n\n\
+             User name: m17\n\
+             Password:  in hotspot.toml, below [web], after \"password =\"\n\n\
+             If the browser never asks for them, device/README.md has a way through ssh,\n\
+             without a password: see \"Web page on the Pluto\".\n"
         }
         _ => "",
     }

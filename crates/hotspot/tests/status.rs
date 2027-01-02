@@ -643,17 +643,17 @@ fn a_million_reports_take_no_more_room() {
     assert_eq!(
         get(
             &json,
-            "max(len(l['text']) for l in d['log']['lines']) <= 200, \
+            "max(len(l['text']) for l in d['log']['lines']) <= 320, \
              d['log']['lines'][0]['text'][-1] == '…', \
-             d['net']['text'] == '\u{fffd}' * 52, len(d['radio']['detail']) <= 200"
+             d['net']['text'] == '\u{fffd}' * 52, len(d['radio']['detail']) <= 320"
         ),
         "(True, True, True, True)"
     );
     // Escapes make this larger than what is stored.
-    assert!(json.len() < 128 * 1024, "{}", json.len());
+    assert!(json.len() < 160 * 1024, "{}", json.len());
 
     // What fits is not touched.
-    let line = "x".repeat(200);
+    let line = "x".repeat(320);
     p.at(0, Report::Log(line.clone()));
     assert!(p.json(0, 0, &Load::default()).contains(&line));
 }
