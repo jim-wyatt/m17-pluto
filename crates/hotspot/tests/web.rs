@@ -620,7 +620,7 @@ fn too_many_guesses_say_what_to_do() {
     let now = Instant::now();
     let local = "192.168.2.1:8017";
     let mut guard = Guard::new(&settings(local, &format!("password = \"{PASSWORD}\"")), now);
-    let request = get("/", local, &login("wrong"));
+    let request = get("/", local, &login(&PASSWORD[1..]));
     let mut answers: Vec<Response> = (0..6)
         .map(|_| ask(&mut guard, now, local, &request))
         .collect();
