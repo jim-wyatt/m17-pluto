@@ -25,8 +25,9 @@ const QUEUE: usize = 1024;
 const HEARD: usize = 20;
 /// Log lines remembered.
 const LINES: usize = 100;
-/// Longest text kept, in characters.
-const TEXT: usize = 200;
+/// Longest text kept, in characters. The longest refusals to transmit have about 310, and
+/// their ends matter.
+const TEXT: usize = 320;
 /// Longest callsign kept. Real ones have 9 characters at most.
 const CALLSIGN: usize = 16;
 /// Longest reflector address kept: a host name, a colon and a port.

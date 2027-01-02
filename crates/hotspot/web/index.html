@@ -19,7 +19,7 @@
   <p id="freq"></p>
 </header>
 <noscript><p class="alert">This page needs JavaScript.</p></noscript>
-<p id="alert" class="alert">Connecting…</p>
+<p id="alert" class="alert"><span id="news">Connecting…</span> <span id="fix"></span></p>
 <p id="say" class="hidden" role="status"></p>
 <main id="main" hidden>
   <section class="now">
@@ -36,6 +36,33 @@
   <details>
     <summary><h2>Log</h2> <span id="lines"></span></summary>
     <ol id="log" tabindex="0" aria-label="Log, newest first"></ol>
+  </details>
+  <p class="bug"><button type="button" id="report">Copy for a bug report</button> Callsigns, network addresses and perhaps file names are in it. Look before you post it.</p>
+  <textarea id="copy" rows="10" readonly hidden aria-label="Bug report"></textarea>
+  <p id="copied" role="status"></p>
+  <details>
+    <summary><h2>What the words mean</h2></summary>
+    <dl>
+      <dt>Reflector</dt><dd>A server on the internet. What a station sends to it reaches the others on the same module. The connection to it is the link.</dd>
+      <dt>Module</dt><dd>A room on a reflector, named by a letter from A to Z.</dd>
+      <dt>Listen only</dt><dd>The hotspot hears the reflector but sends it nothing from the radio.</dd>
+      <dt>m17-tunnel</dt><dd>A program on your computer that gives a hotspot on a Pluto its way to the reflector.</dd>
+      <dt>Relayed</dt><dd>Passed on from your radio to the reflector. Only your own callsign is, unless relay_from in hotspot.toml lists others.</dd>
+      <dt>Echo</dt><dd>Send voice from your callsign to the destination ECHO, and the hotspot sends it back on the air. Transmitting must be on.</dd>
+      <dt>@ALL</dt><dd>The destination that means everybody.</dd>
+      <dt>CAN</dt><dd>Channel access number, 0 to 15, sent with each transmission. A radio can be set to hear only its own. Shown if not 0.</dd>
+      <dt>Packet</dt><dd>Data sent in one piece, not voice, such as a text message.</dd>
+      <dt>Frame</dt><dd>A 40 ms piece of a transmission. Lost or missing ones did not arrive, or could not be read.</dd>
+      <dt>Carrier offset</dt><dd>How far the frequency of what is heard is from the hotspot’s. It includes the error of both radios.</dd>
+      <dt>Deviation</dt><dd>How far the signal swings to each side of its frequency. About 2400 Hz is right for M17.</dd>
+      <dt>Overrun</dt><dd>The computer was too slow to read the radio, so some signal was lost.</dd>
+      <dt>Dropped</dt><dd>Data on the link that was thrown away: damaged, repeated, late, from a second station at the same time, or too much at once.</dd>
+      <dt>Resting</dt><dd>The transmitter was on for 10 of the last 15 minutes, the limit, so it pauses. Receiving goes on.</dd>
+      <dt>Transmit watchdog</dt><dd>A separate program that switches the transmitter off if the hotspot stops or hangs.</dd>
+      <dt>Transmit guard</dt><dd>Hardware on some SX1255 boards that can switch the transmitter off by itself.</dd>
+      <dt>Reports missed</dt><dd>The page fell behind the hotspot, so counts and lists may be incomplete.</dd>
+      <dt>Load average</dt><dd>How many tasks wanted the processor lately. More than it has processor cores means it is busy.</dd>
+    </dl>
   </details>
   <p id="load"></p>
 </main>

@@ -222,6 +222,11 @@ so occasional overruns there say little about other machines.
 If the line ends with `it cannot be looked up or reached: check the host name and
 your network`, the host name is wrong or there is no network.
 
+### `reflector: link lost (...), trying again`
+
+The link worked and then stopped. The hotspot links again by itself. If it does not, check
+your network, and on a Pluto that `m17-tunnel` still runs on the computer.
+
 ### `reflector: ... refused the link: check the module, ...`
 
 The reflector said no. Check the module letter and whether your callsign is
@@ -541,6 +546,12 @@ The page still answers, but the rest of the hotspot has stood still for more tha
 it carries on. One cause is a log that is not being read, for example a paused
 terminal or `| less`. If it stays, restart the hotspot, and report it in an issue
 with the log.
+
+### `The hotspot sent an answer this page does not understand.`
+
+Or `... has a version this page does not know.`, or `... answered with error ...`. Reload
+the page: after an update the browser may still run the old one. If it stays, report it in
+an issue with the log.
 
 ## Configuration errors
 

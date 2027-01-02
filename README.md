@@ -352,6 +352,8 @@ Legal notes:
 The page shows who is talking, the reflector link, the radio, the transmitter,
 the last twenty transmissions with their signal quality, the load and the log. Text
 messages appear there with their text, whoever they are for.
+When something is wrong it says what to try first, and it explains its words. A button
+copies the log for a bug report. Callsigns, network addresses and perhaps file names are in it.
 It is off unless `hotspot.toml` has a `[web]` section:
 
 ```toml
