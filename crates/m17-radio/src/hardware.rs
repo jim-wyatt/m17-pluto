@@ -25,6 +25,8 @@ pub trait Device: Sized {
     type Output: Output<Device = Self>;
 
     fn channel(&self, id: &str, direction: Direction) -> Result<Self::Channel>;
+    fn read(&self, attr: &str) -> Result<String>;
+    fn write(&self, attr: &str, value: impl Display) -> Result<()>;
     fn read_register(&self, address: u32) -> Result<u32>;
     fn write_register(&self, address: u32, value: u32) -> Result<()>;
     fn stream_iq(
@@ -90,6 +92,12 @@ impl<'a> Device for iio::Device<'a> {
 
     fn channel(&self, id: &str, direction: Direction) -> Result<Self::Channel> {
         iio::Device::channel(self, id, direction)
+    }
+    fn read(&self, attr: &str) -> Result<String> {
+        iio::Device::read(self, attr)
+    }
+    fn write(&self, attr: &str, value: impl Display) -> Result<()> {
+        iio::Device::write(self, attr, value)
     }
     fn read_register(&self, address: u32) -> Result<u32> {
         iio::Device::read_register(self, address)

@@ -19,7 +19,11 @@ use m17_phy::{Complex32, IQ_RATE, rx, tx};
 use m17_radio::file::{Format, write_cs16};
 use m17_sys::{Lsf, TYPE_META_CALLSIGNS, TYPE_META_POSITION, TYPE_VOICE_STREAM as VOICE};
 use std::{
+    cell::RefCell,
+    fs::File,
+    io::Write,
     net::UdpSocket,
+    process::Command,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering::Relaxed},
@@ -143,11 +147,44 @@ fn payloads(events: &[rx::Event]) -> Vec<[u8; 16]> {
 }
 
 fn hotspot(port: u16, relay_from: &str, antenna: &Antenna) -> (Steps, Vec<String>, Vec<Report>) {
-    hotspot_hears(from_another_program(RECORDING), port, relay_from, antenna)
+    hotspot_hears(once_linked(RECORDING), port, relay_from, antenna)
 }
 
 fn from_another_program(recording: &str) -> Source {
     Source::recording(recording, Format::Cs16, 125_000, 0.0).unwrap()
+}
+
+thread_local! {
+    /// Lets the signal of `once_linked` begin.
+    static LINKED: RefCell<Option<mpsc::Sender<()>>> = const { RefCell::new(None) };
+}
+
+/// The same, but the signal begins only when the hotspot of this thread is linked: what it
+/// hears before, it cannot pass on. That takes long on a busy computer. Without a link the
+/// recording ends empty after 30 s.
+fn once_linked(recording: &'static str) -> Source {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let id = (std::process::id(), COUNT.fetch_add(1, Relaxed));
+    let path = std::env::temp_dir().join(format!("m17-linked-{}-{}", id.0, id.1));
+    assert!(
+        Command::new("mkfifo")
+            .arg(&path)
+            .status()
+            .unwrap()
+            .success()
+    );
+    // Open for both, neither end waits for the other.
+    let mut pipe = File::options().read(true).write(true).open(&path).unwrap();
+    let source = from_another_program(path.to_str().unwrap());
+    std::fs::remove_file(path).unwrap();
+    let (linked, wait) = mpsc::channel();
+    LINKED.set(Some(linked));
+    thread::spawn(move || {
+        if wait.recv_timeout(Duration::from_secs(30)).is_ok() {
+            let _ = pipe.write_all(&std::fs::read(recording).unwrap());
+        }
+    });
+    source
 }
 
 fn hotspot_hears(
@@ -208,6 +245,11 @@ fn hotspot_through(
         Some(transmitter),
         &mut output,
         &mut |t| {
+            if t.contains("linked to ")
+                && let Some(linked) = LINKED.take()
+            {
+                let _ = linked.send(());
+            }
             watch(&t);
             log.push(t);
         },
@@ -368,7 +410,7 @@ fn packets_go_to_the_reflector_and_not_back_unless_switched_on() {
     let program = thread::spawn({
         let antenna = antenna.clone();
         move || {
-            let source = from_another_program(PACKET);
+            let source = once_linked(PACKET);
             hotspot_hears(source, port, "\"N0CALL\"", &antenna)
         }
     });
@@ -423,7 +465,7 @@ fn a_packet_from_the_reflector_goes_on_the_air_after_the_voice() {
     let program = thread::spawn({
         let antenna = antenna.clone();
         move || {
-            let source = from_another_program(PACKET);
+            let source = once_linked(PACKET);
             let settings = ["name = \"M17-TST A\"\nbuffer_ms = 1500", "packets = true"];
             hotspot_set(settings, source, port, "\"N0CALL\"", &antenna)
         }
@@ -520,7 +562,7 @@ fn a_packet_that_was_cut_off_is_not_called_transmitted() {
                     thread::sleep(Duration::from_millis(400));
                 }
             };
-            let source = from_another_program(PACKET);
+            let source = once_linked(PACKET);
             let settings = ["", "packets = true"];
             hotspot_through(sink, watch, settings, source, port, "\"N0CALL\"")
         });
@@ -600,7 +642,12 @@ fn a_packet_to_echo_goes_nowhere() {
 #[test]
 fn a_refused_link_is_explained_at_once() {
     let server = Server::with("BC");
-    let (_, log, reports) = hotspot(server.port, "", &Antenna::default());
+    let (_, log, reports) = hotspot_hears(
+        from_another_program(RECORDING),
+        server.port,
+        "",
+        &Antenna::default(),
+    );
     let lines: Vec<_> = log.iter().filter(|l| l.contains("refused")).collect();
     let target = format!("127.0.0.1:{} module A", server.port);
     let expected = format!(
