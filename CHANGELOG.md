@@ -55,6 +55,8 @@ All notable changes to this project are written here. The layout follows
   not. It never transmits. It plays nothing, or only zeros if you ask for that.
 - Bench tools for an SX1255: `pace` prints how fast its samples come, and `signal_tx` sends
   test signals into a dummy load.
+- A bench tool, `loop_check.py`, judges a [test loop](device/bench/README.md#judging-a-test-loop)
+  by the list of what was sent and the report of another receiver. It uses no radio.
 
 ## [0.1.0-alpha.1] - 2026-12-31
 
