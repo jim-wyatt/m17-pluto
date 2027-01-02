@@ -155,14 +155,19 @@ fn from_another_program(recording: &str) -> Source {
 }
 
 thread_local! {
-    /// Lets the signal of `once_linked` begin.
+    /// Lets the signal of `after_the_link` begin.
     static LINKED: RefCell<Option<mpsc::Sender<()>>> = const { RefCell::new(None) };
 }
 
-/// The same, but the signal begins only when the hotspot of this thread is linked: what it
-/// hears before, it cannot pass on. That takes long on a busy computer. Without a link the
-/// recording ends empty after 30 s.
-fn once_linked(recording: &'static str) -> Source {
+/// The same, but the signal begins only when the hotspot is linked.
+fn once_linked(recording: &str) -> Source {
+    after_the_link(std::fs::read(recording).unwrap(), 125_000)
+}
+
+/// The signal begins only when the hotspot of this thread is linked: what it hears before, it
+/// cannot pass on. That takes long on a busy computer. Without a link the recording ends
+/// empty after 30 s.
+fn after_the_link(signal: Vec<u8>, rate: u32) -> Source {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let id = (std::process::id(), COUNT.fetch_add(1, Relaxed));
     let path = std::env::temp_dir().join(format!("m17-linked-{}-{}", id.0, id.1));
@@ -175,13 +180,13 @@ fn once_linked(recording: &'static str) -> Source {
     );
     // Open for both, neither end waits for the other.
     let mut pipe = File::options().read(true).write(true).open(&path).unwrap();
-    let source = from_another_program(path.to_str().unwrap());
+    let source = Source::recording(path.to_str().unwrap(), Format::Cs16, rate, 0.0).unwrap();
     std::fs::remove_file(path).unwrap();
     let (linked, wait) = mpsc::channel();
     LINKED.set(Some(linked));
     thread::spawn(move || {
         if wait.recv_timeout(Duration::from_secs(30)).is_ok() {
-            let _ = pipe.write_all(&std::fs::read(recording).unwrap());
+            let _ = pipe.write_all(&signal);
         }
     });
     source
@@ -610,7 +615,7 @@ fn nothing_comes_of_a_packet_that_is_cut_short() {
     let half = iq.len() * 2 / 3;
     iq[half..].fill(Complex32::default());
     iq.extend([Complex32::default(); 200_000]);
-    let source = recording(&iq, "cut-packet");
+    let source = linked_recording(&iq);
     let antenna = Antenna::default();
     let (_, log, reports) = hotspot_hears(source, server.port, "\"W1AW\"", &antenna);
     let line = "RF: packet damaged, nothing of it is used";
@@ -697,10 +702,17 @@ fn recording(iq: &[Complex32], name: &str) -> Source {
     source.unwrap()
 }
 
+/// The same, but it begins only when the hotspot is linked.
+fn linked_recording(iq: &[Complex32]) -> Source {
+    let mut signal = Vec::new();
+    write_cs16(&mut signal, iq).unwrap();
+    after_the_link(signal, IQ_RATE as u32)
+}
+
 /// What another client gets, and the log, when the radio hears `kind` for a second.
 fn relayed(server: &Server, settings: &str, kind: u16) -> (Vec<StreamPacket>, Vec<String>) {
     let mut other = other_client(server.port);
-    let source = recording(&frames_with("@ALL", &[(kind, b""), (kind, b"")]), "kind");
+    let source = linked_recording(&frames_with("@ALL", &[(kind, b""), (kind, b"")]));
     let antenna = Antenna::default();
     let (_, log, _) = hotspot_with(settings, source, server.port, "\"W1AW\"", &antenna);
     // None of it is sent back.
@@ -797,10 +809,11 @@ fn text_and_position_get_to_the_page() {
         (VOICE | 3 << 7, b"\x32AW           "),
         (VOICE | 3 << 7, b"\x31CQ CQ from W1"),
     ];
-    let source = recording(&frames_with("@ALL", &metas), "text-and-position");
+    let iq = frames_with("@ALL", &metas);
     let port = server.port;
-    let program =
-        thread::spawn(move || hotspot_hears(source, port, "\"W1AW\"", &Antenna::default()));
+    let program = thread::spawn(move || {
+        hotspot_hears(linked_recording(&iq), port, "\"W1AW\"", &Antenna::default())
+    });
     let mut heard = Vec::new();
     while !heard.last().is_some_and(StreamPacket::is_last) {
         match other.next(Duration::from_secs(5)) {
@@ -836,7 +849,7 @@ fn another_hotspot_stays_off_the_reflector() {
         (VOICE | TYPE_META_CALLSIGNS, &[0, 0, 0, 0, 0, 1]),
         (VOICE, b""),
     ];
-    let source = recording(&frames_with("@ALL", &metas), "another-hotspot");
+    let source = linked_recording(&frames_with("@ALL", &metas));
     let antenna = Antenna::default();
     let (_, log, reports) = hotspot_hears(source, server.port, "\"W1AW\"", &antenna);
     let why = "stopped relaying: sent by another hotspot or a repeater";
