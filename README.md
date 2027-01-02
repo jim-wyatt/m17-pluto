@@ -58,10 +58,10 @@ What to know before you start:
   a dummy load on the transmit port, also to receive only.
 - **The published `v0.1.0-alpha.1` makes the Pluto send a burst at every start**, also to
   receive only: about 11 ms, far stronger than the limits below allow. It is the radio
-  chip's own calibration. Later versions prevent it.
+  chip's own calibration. The development version prevents it. No release has the fix yet.
 - Packets, such as text messages, go from the radio to the reflector. The other way
   they are only [shown](#status-page), unless you
-  [switch it on](docs/configuration.md#packets-from-the-reflector). No radio has
+  [switch it on](docs/configuration.md#packets-from-the-reflector). No M17 radio has
   received one yet.
 <!-- /site:warnings -->
 
@@ -537,11 +537,38 @@ transmitter cabled to its own receiver at -40 dB:
 - In all of these tests the transmitter stopped by itself. Steps 1.1 to 1.4 of the
   [bench tests](docs/bench-tests.md), which are there to show that, have all been passed.
 
+Also on 1 January 2027, a separate USB receiver listened to one Pluto, on 441.150 MHz,
+through a cable and 60 dB of attenuators. Programs that are not ours read what it
+recorded: SDRangel 8.4.0, m17-demod, which has the same M17 code, and dsd-neo. The level
+setting was -40 dB unless said otherwise.
+[How it was done, and the numbers](docs/bench-tests.md#a-loop-into-another-receiver).
+
+- In a blind test, three voice transmissions and two text messages with random contents all
+  arrived right. Only SDRangel read the texts.
+- 170 s of voice and 20 transmissions of 1 s: all 4750 frames were read right by at least
+  one of the programs.
+- Bit error rate tests, at five level settings from -40 to -20 dB: m17-demod counted no wrong
+  bit. The level
+  followed the setting in steps of 4.95 to 5.08 dB, for steps of 5 dB.
+- A transmission of 181 s ended by itself after 179.96 s, with an end marker. This was tried
+  once.
+- When the reflector's stream stopped without an end, the hotspot sent 1 s of silence and an
+  end marker. This was tried once.
+- With the hotspot killed, the signal stopped about 0.3 s later. A weak carrier, 29 dB below
+  the signal, stayed for 0.7 s more, until the watchdog had switched it off. This was tried
+  once.
+- After a power cut the hotspot started by itself, to receive only. The receiver saw nothing on
+  the channel or near it. It cannot see 2.45 GHz, where the Pluto itself transmits at power-up.
+  The first voice after that arrived whole, but its image (a weak mirror copy of the signal)
+  was stronger: 35 dB below the signal. Before the power cut it was more than 41 dB below.
+  This was one power cut.
+
 Decoding signals made by other M17 programs (jancona/m17, OpenRTX and SDRangel) is
 tested in software. The other way round, OpenRTX's receiver has
 [decoded this transmitter's signal](firmware/rt950pro/README.md#check-the-hotspots-transmitter),
 and so has [SDRangel's](docs/bench-tests.md#sdrangel): the callsigns, the end, 11.7 s of
-speech and a text message. That was in software, and no radio has yet.
+speech and a text message. Those two tests were in software, without a radio. No M17 radio
+has received the transmitter yet.
 <!-- /site:measured -->
 
 Not done or not measured:
@@ -549,6 +576,8 @@ Not done or not measured:
 <!-- site:not-done -->
 - No real handheld has been received.
 - Nothing has been transmitted into an antenna.
+- The output power in dBm has not been measured.
+- Receiving has not been tested with a transmitter of another make over a cable or the air.
 - Frequency accuracy has not been measured, and harmonics not with an instrument. The
   Pluto's own receiver heard the third harmonic (1323 MHz) only about 5 dB below the
   signal: use a 70 cm filter before any antenna.

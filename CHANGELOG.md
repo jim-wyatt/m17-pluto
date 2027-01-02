@@ -21,11 +21,21 @@ All notable changes to this project are written here. The layout follows
   above the limit of -20 dB and whatever the attenuation was. An independent receiver on the
   cable found it on 1 January 2027. `v0.1.0-alpha.1` and everything before it does this.
   Now every program here switches that calibration off before it sets anything, and the same
-  receiver saw nothing in three starts. The signal measured as before, but not yet after a
-  fresh power-up, when the chip has no calibration for our frequency.
+  receiver saw nothing in three starts. The signal measured as before.
+  After a power cut, when the chip has no calibration for our frequency, the hotspot started
+  by itself, to receive only, and the receiver saw nothing on the channel or near it: a burst
+  left over would be at least 51 dB weaker than the old one. The first voice then arrived whole, 250 of 250
+  frames, with a deviation of 2395 Hz. But the image, a weak mirror copy of the signal
+  inside the channel, was 35 dB below the signal, where it had been more than 41 dB below
+  before the power cut. The probable reason is that the chip then has only a calibration
+  made for 2.45 GHz. That is concluded from the driver's source, not measured. This was one
+  power cut.
   The Pluto still transmits for some seconds at every power-up, before any program of ours runs.
   The setting stays until the Pluto restarts, so another program, such as SDRangel, then
   transmits without this calibration, too.
+- The transmitter was measured through a cable and attenuators into that receiver: voice,
+  text messages and bit error rate tests were read by programs that are not ours. The
+  numbers are in [Status and limits](README.md#status-and-limits).
 - After the watchdog has failed its check, the hotspot checks it again after 5, 10, 20 and 40
   minutes and then every hour, instead of every 5 minutes.
   The log then says `the transmit watchdog works` where it said `works again`.

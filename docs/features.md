@@ -24,7 +24,7 @@ load, not yet with a real radio.
 | BERT preamble and sync burst | Received and sent by bench tools. The hotspot ignores such a transmission | Done |
 | Randomizer, interleaver, puncturing, convolutional code, Golay, CRC | libm17's, sent and received | Done. Agrees with [independent vectors](conformance.md) |
 | Fixed polarity | A signal of inverted polarity is rejected | Done |
-| Tolerances (carrier 1 kHz, symbol rate 100 ppm, deviation 5 %) | The receiver is tested with carrier and clock errors in simulation. Our transmitter is not measured | 9 |
+| Tolerances (carrier 1 kHz, symbol rate 100 ppm, deviation 5 %) | The receiver is tested with carrier and clock errors in simulation. Of our transmitter, only the deviation is [measured](bench-tests.md#a-loop-into-another-receiver), on one Pluto: about 2395 Hz. Its carrier and symbol rate errors are not, for want of a reference | 9 |
 | Carrier sense before transmitting (CSMA) | Voice from the reflector waits up to 2 s for a quiet channel. Packets wait up to 30 s and then use the specification's random method. Only M17 signals count as a busy channel | Done in software |
 
 ## Link setup
@@ -81,7 +81,7 @@ load, not yet with a real radio.
 | Receiving a packet from the radio | Decoded and checked with its CRC. The log says who sent it, its size and its type. Agrees with [independent vectors](conformance.md) | Done. With a radio: 16 |
 | Passing it to the reflector | If its callsign is in `relay_from`, unchanged. `ECHO` does not answer packets | Done. With a radio: 16 |
 | A packet from the reflector | Checked, because reflectors pass on damaged ones. Shown in the log and on the status page, with what became of it | Done |
-| Transmitting a packet | Those from the reflector, if [switched on](configuration.md#packets-from-the-reflector): at most 6 a minute, on a clear channel, after voice. In software, OpenRTX's receiver gets every byte | Done in software. With a radio: 16 |
+| Transmitting a packet | Those from the reflector, if [switched on](configuration.md#packets-from-the-reflector): at most 6 a minute, on a clear channel, after voice. In software, OpenRTX's receiver gets every byte. From one Pluto, SDRangel read two text messages [through attenuators](bench-tests.md#a-loop-into-another-receiver) | Done. With a radio: 16 |
 | Packet types: raw, AX.25, APRS, 6LoWPAN, IPv4, SMS, Winlink, and any other number | To the reflector, unchanged whatever the type. The status page names these and shows the text of a text message. On the air go text messages and APRS, others only if you list them | Done |
 | Metadata in a packet's link setup | To the reflector, unchanged. On the air it is replaced by the sender's callsign and the reflector's name | Done |
 | Encrypted packets (not allowed by the specification) | Dropped, from the radio and from the reflector | Done |
@@ -91,7 +91,7 @@ load, not yet with a real radio.
 | Feature | Today | Stage |
 |---|---|---|
 | Receiving a bit error rate test | A [bench tool](bench-tests.md#bit-error-rate) finds the place in the sequence and counts wrong bits, from the Pluto or a recording. Agrees with [independent vectors](conformance.md) and with a signal from another M17 program | Done. With a radio: 16 |
-| Transmitting one | A [bench tool](bench-tests.md#send-one-into-a-load), into a dummy load or a file. In a file, the preamble, the first four frames and the end marker equal [independent vectors](conformance.md), a test checks the other frames against the sequence in the specification, and SDRangel recognises it. Not tried with a radio | 16. Never from or to a reflector |
+| Transmitting one | A [bench tool](bench-tests.md#send-one-into-a-load), into a dummy load or a file. In a file, the preamble, the first four frames and the end marker equal [independent vectors](conformance.md), a test checks the other frames against the sequence in the specification, and SDRangel recognises it. Sent by one Pluto [into another receiver](bench-tests.md#a-loop-into-another-receiver), where m17-demod counted no wrong bit. Not tried with an M17 radio | 16. Never from or to a reflector |
 
 ## Reflector link
 
