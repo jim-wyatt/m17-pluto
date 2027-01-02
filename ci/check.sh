@@ -59,6 +59,7 @@ test)
     cat "$logs"/*.log
     python3 device/r1/test_make_card.py || bad=1
     python3 ci/test_release.py || bad=1
+    python3 device/bench/test_loop_check.py || bad=1
     exit $bad
     ;;
 cross)
